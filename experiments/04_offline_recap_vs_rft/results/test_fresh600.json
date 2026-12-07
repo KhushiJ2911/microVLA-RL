@@ -1,0 +1,884 @@
+{
+  "arms": {
+    "recap:recap": {
+      "successes": 434,
+      "episodes": 600,
+      "rate": 0.7233333333333334,
+      "wilson95": [
+        0.6862035019339724,
+        0.7576216049465748
+      ],
+      "modal_cost": 0.3306627404563937
+    },
+    "tiny:matched-rft": {
+      "successes": 448,
+      "episodes": 600,
+      "rate": 0.7466666666666667,
+      "wilson95": [
+        0.710372621099191,
+        0.7798222730673834
+      ],
+      "modal_cost": 0.3306627404563937
+    },
+    "tiny:online-rft-r2": {
+      "successes": 440,
+      "episodes": 600,
+      "rate": 0.7333333333333333,
+      "wilson95": [
+        0.6965463953009372,
+        0.7671514775593358
+      ],
+      "modal_cost": 0.3306627404563937
+    },
+    "tiny:v1": {
+      "successes": 428,
+      "episodes": 600,
+      "rate": 0.7133333333333334,
+      "wilson95": [
+        0.6758826937153306,
+        0.7480696471854906
+      ],
+      "modal_cost": 0.3306627404563937
+    }
+  },
+  "per_task": {
+    "0": {
+      "task_text": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+      "recap:recap": {
+        "successes": 48,
+        "episodes": 60,
+        "wilson95": [
+          0.6821819419437211,
+          0.8817149467710251
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 51,
+        "episodes": 60,
+        "wilson95": [
+          0.7388541093022145,
+          0.9190255941983225
+        ]
+      },
+      "tiny:online-rft-r2": {
+        "successes": 49,
+        "episodes": 60,
+        "wilson95": [
+          0.7008024625353194,
+          0.8944220311080237
+        ]
+      },
+      "tiny:v1": {
+        "successes": 48,
+        "episodes": 60,
+        "wilson95": [
+          0.6821819419437211,
+          0.8817149467710251
+        ]
+      }
+    },
+    "1": {
+      "task_text": "pick up the black bowl next to the ramekin and place it on the plate",
+      "recap:recap": {
+        "successes": 49,
+        "episodes": 60,
+        "wilson95": [
+          0.7008024625353194,
+          0.8944220311080237
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 50,
+        "episodes": 60,
+        "wilson95": [
+          0.7196838683638547,
+          0.9068682302080855
+        ]
+      },
+      "tiny:online-rft-r2": {
+        "successes": 50,
+        "episodes": 60,
+        "wilson95": [
+          0.7196838683638547,
+          0.9068682302080855
+        ]
+      },
+      "tiny:v1": {
+        "successes": 47,
+        "episodes": 60,
+        "wilson95": [
+          0.6637997242680521,
+          0.868769559518097
+        ]
+      }
+    },
+    "2": {
+      "task_text": "pick up the black bowl from table center and place it on the plate",
+      "recap:recap": {
+        "successes": 58,
+        "episodes": 60,
+        "wilson95": [
+          0.886362257256914,
+          0.9908106807438021
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 58,
+        "episodes": 60,
+        "wilson95": [
+          0.886362257256914,
+          0.9908106807438021
+        ]
+      },
+      "tiny:online-rft-r2": {
+        "successes": 55,
+        "episodes": 60,
+        "wilson95": [
+          0.8193105798166558,
+          0.9638795433982692
+        ]
+      },
+      "tiny:v1": {
+        "successes": 55,
+        "episodes": 60,
+        "wilson95": [
+          0.8193105798166558,
+          0.9638795433982692
+        ]
+      }
+    },
+    "3": {
+      "task_text": "pick up the black bowl on the cookie box and place it on the plate",
+      "recap:recap": {
+        "successes": 53,
+        "episodes": 60,
+        "wilson95": [
+          0.7782121197582914,
+          0.9423227935994396
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 55,
+        "episodes": 60,
+        "wilson95": [
+          0.8193105798166558,
+          0.9638795433982692
+        ]
+      },
+      "tiny:online-rft-r2": {
+        "successes": 57,
+        "episodes": 60,
+        "wilson95": [
+          0.8629948352365147,
+          0.9828504978356043
+        ]
+      },
+      "tiny:v1": {
+        "successes": 53,
+        "episodes": 60,
+        "wilson95": [
+          0.7782121197582914,
+          0.9423227935994396
+        ]
+      }
+    },
+    "4": {
+      "task_text": "pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate",
+      "recap:recap": {
+        "successes": 25,
+        "episodes": 60,
+        "wilson95": [
+          0.30064278558341617,
+          0.5427191897735989
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 26,
+        "episodes": 60,
+        "wilson95": [
+          0.3157239680468677,
+          0.5589656122387444
+        ]
+      },
+      "tiny:online-rft-r2": {
+        "successes": 24,
+        "episodes": 60,
+        "wilson95": [
+          0.2856949053488255,
+          0.5263394650795924
+        ]
+      },
+      "tiny:v1": {
+        "successes": 20,
+        "episodes": 60,
+        "wilson95": [
+          0.2272926152352268,
+          0.4594313354788031
+        ]
+      }
+    },
+    "5": {
+      "task_text": "pick up the black bowl on the ramekin and place it on the plate",
+      "recap:recap": {
+        "successes": 12,
+        "episodes": 60,
+        "wilson95": [
+          0.11828505322897494,
+          0.317818058056279
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 17,
+        "episodes": 60,
+        "wilson95": [
+          0.18506828428432714,
+          0.4076728516439118
+        ]
+      },
+      "tiny:online-rft-r2": {
+        "successes": 15,
+        "episodes": 60,
+        "wilson95": [
+          0.15776522530056675,
+          0.37232070077047824
+        ]
+      },
+      "tiny:v1": {
+        "successes": 15,
+        "episodes": 60,
+        "wilson95": [
+          0.15776522530056675,
+          0.37232070077047824
+        ]
+      }
+    },
+    "6": {
+      "task_text": "pick up the black bowl next to the cookie box and place it on the plate",
+      "recap:recap": {
+        "successes": 56,
+        "episodes": 60,
+        "wilson95": [
+          0.8407464268680283,
+          0.9737713012754938
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 56,
+        "episodes": 60,
+        "wilson95": [
+          0.8407464268680283,
+          0.9737713012754938
+        ]
+      },
+      "tiny:online-rft-r2": {
+        "successes": 59,
+        "episodes": 60,
+        "wilson95": [
+          0.9114487027240993,
+          0.9970518402052136
+        ]
+      },
+      "tiny:v1": {
+        "successes": 58,
+        "episodes": 60,
+        "wilson95": [
+          0.886362257256914,
+          0.9908106807438021
+        ]
+      }
+    },
+    "7": {
+      "task_text": "pick up the black bowl on the stove and place it on the plate",
+      "recap:recap": {
+        "successes": 57,
+        "episodes": 60,
+        "wilson95": [
+          0.8629948352365147,
+          0.9828504978356043
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 57,
+        "episodes": 60,
+        "wilson95": [
+          0.8629948352365147,
+          0.9828504978356043
+        ]
+      },
+      "tiny:online-rft-r2": {
+        "successes": 57,
+        "episodes": 60,
+        "wilson95": [
+          0.8629948352365147,
+          0.9828504978356043
+        ]
+      },
+      "tiny:v1": {
+        "successes": 58,
+        "episodes": 60,
+        "wilson95": [
+          0.886362257256914,
+          0.9908106807438021
+        ]
+      }
+    },
+    "8": {
+      "task_text": "pick up the black bowl next to the plate and place it on the plate",
+      "recap:recap": {
+        "successes": 37,
+        "episodes": 60,
+        "wilson95": [
+          0.49017595824099924,
+          0.7291172762591798
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 38,
+        "episodes": 60,
+        "wilson95": [
+          0.5068300063010303,
+          0.7437908331277456
+        ]
+      },
+      "tiny:online-rft-r2": {
+        "successes": 37,
+        "episodes": 60,
+        "wilson95": [
+          0.49017595824099924,
+          0.7291172762591798
+        ]
+      },
+      "tiny:v1": {
+        "successes": 37,
+        "episodes": 60,
+        "wilson95": [
+          0.49017595824099924,
+          0.7291172762591798
+        ]
+      }
+    },
+    "9": {
+      "task_text": "pick up the black bowl on the wooden cabinet and place it on the plate",
+      "recap:recap": {
+        "successes": 39,
+        "episodes": 60,
+        "wilson95": [
+          0.5236261884175486,
+          0.7583222559398244
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 40,
+        "episodes": 60,
+        "wilson95": [
+          0.5405686645211968,
+          0.7727073847647731
+        ]
+      },
+      "tiny:online-rft-r2": {
+        "successes": 37,
+        "episodes": 60,
+        "wilson95": [
+          0.49017595824099924,
+          0.7291172762591798
+        ]
+      },
+      "tiny:v1": {
+        "successes": 37,
+        "episodes": 60,
+        "wilson95": [
+          0.49017595824099924,
+          0.7291172762591798
+        ]
+      }
+    }
+  },
+  "paired": {
+    "recap:recap vs tiny:matched-rft": {
+      "arm_a": "recap:recap",
+      "arm_b": "tiny:matched-rft",
+      "table": {
+        "both_succeed": 401,
+        "only_a": 33,
+        "only_b": 47,
+        "both_fail": 119
+      },
+      "complete_pairs": 600,
+      "incomplete_pairs": 0,
+      "rate_difference_a_minus_b": -0.023333333333333334,
+      "per_task": {
+        "5": {
+          "both_succeed": 11,
+          "only_a": 1,
+          "only_b": 6,
+          "both_fail": 42
+        },
+        "0": {
+          "both_succeed": 46,
+          "only_a": 2,
+          "only_b": 5,
+          "both_fail": 7
+        },
+        "6": {
+          "both_succeed": 53,
+          "only_a": 3,
+          "only_b": 3,
+          "both_fail": 1
+        },
+        "2": {
+          "both_succeed": 58,
+          "only_a": 0,
+          "only_b": 0,
+          "both_fail": 2
+        },
+        "3": {
+          "both_succeed": 50,
+          "only_a": 3,
+          "only_b": 5,
+          "both_fail": 2
+        },
+        "8": {
+          "both_succeed": 33,
+          "only_a": 4,
+          "only_b": 5,
+          "both_fail": 18
+        },
+        "9": {
+          "both_succeed": 32,
+          "only_a": 7,
+          "only_b": 8,
+          "both_fail": 13
+        },
+        "4": {
+          "both_succeed": 20,
+          "only_a": 5,
+          "only_b": 6,
+          "both_fail": 29
+        },
+        "1": {
+          "both_succeed": 43,
+          "only_a": 6,
+          "only_b": 7,
+          "both_fail": 4
+        },
+        "7": {
+          "both_succeed": 55,
+          "only_a": 2,
+          "only_b": 2,
+          "both_fail": 1
+        }
+      },
+      "mcnemar_exact_p": 0.1456354544029827,
+      "task_stratified_paired95": [
+        -0.05266866711206516,
+        0.006002000445398489
+      ]
+    },
+    "recap:recap vs tiny:online-rft-r2": {
+      "arm_a": "recap:recap",
+      "arm_b": "tiny:online-rft-r2",
+      "table": {
+        "both_succeed": 379,
+        "only_a": 55,
+        "only_b": 61,
+        "both_fail": 105
+      },
+      "complete_pairs": 600,
+      "incomplete_pairs": 0,
+      "rate_difference_a_minus_b": -0.01,
+      "per_task": {
+        "5": {
+          "both_succeed": 7,
+          "only_a": 5,
+          "only_b": 8,
+          "both_fail": 40
+        },
+        "0": {
+          "both_succeed": 43,
+          "only_a": 5,
+          "only_b": 6,
+          "both_fail": 6
+        },
+        "6": {
+          "both_succeed": 55,
+          "only_a": 1,
+          "only_b": 4,
+          "both_fail": 0
+        },
+        "2": {
+          "both_succeed": 55,
+          "only_a": 3,
+          "only_b": 0,
+          "both_fail": 2
+        },
+        "3": {
+          "both_succeed": 51,
+          "only_a": 2,
+          "only_b": 6,
+          "both_fail": 1
+        },
+        "8": {
+          "both_succeed": 28,
+          "only_a": 9,
+          "only_b": 9,
+          "both_fail": 14
+        },
+        "9": {
+          "both_succeed": 26,
+          "only_a": 13,
+          "only_b": 11,
+          "both_fail": 10
+        },
+        "4": {
+          "both_succeed": 17,
+          "only_a": 8,
+          "only_b": 7,
+          "both_fail": 28
+        },
+        "1": {
+          "both_succeed": 42,
+          "only_a": 7,
+          "only_b": 8,
+          "both_fail": 3
+        },
+        "7": {
+          "both_succeed": 55,
+          "only_a": 2,
+          "only_b": 2,
+          "both_fail": 1
+        }
+      },
+      "task_stratified_paired95": [
+        -0.04535231341836248,
+        0.025352313418362478
+      ]
+    },
+    "recap:recap vs tiny:v1": {
+      "arm_a": "recap:recap",
+      "arm_b": "tiny:v1",
+      "table": {
+        "both_succeed": 374,
+        "only_a": 60,
+        "only_b": 54,
+        "both_fail": 112
+      },
+      "complete_pairs": 600,
+      "incomplete_pairs": 0,
+      "rate_difference_a_minus_b": 0.01,
+      "per_task": {
+        "5": {
+          "both_succeed": 5,
+          "only_a": 7,
+          "only_b": 10,
+          "both_fail": 38
+        },
+        "0": {
+          "both_succeed": 43,
+          "only_a": 5,
+          "only_b": 5,
+          "both_fail": 7
+        },
+        "6": {
+          "both_succeed": 54,
+          "only_a": 2,
+          "only_b": 4,
+          "both_fail": 0
+        },
+        "2": {
+          "both_succeed": 55,
+          "only_a": 3,
+          "only_b": 0,
+          "both_fail": 2
+        },
+        "3": {
+          "both_succeed": 48,
+          "only_a": 5,
+          "only_b": 5,
+          "both_fail": 2
+        },
+        "8": {
+          "both_succeed": 30,
+          "only_a": 7,
+          "only_b": 7,
+          "both_fail": 16
+        },
+        "9": {
+          "both_succeed": 29,
+          "only_a": 10,
+          "only_b": 8,
+          "both_fail": 13
+        },
+        "4": {
+          "both_succeed": 14,
+          "only_a": 11,
+          "only_b": 6,
+          "both_fail": 29
+        },
+        "1": {
+          "both_succeed": 41,
+          "only_a": 8,
+          "only_b": 6,
+          "both_fail": 5
+        },
+        "7": {
+          "both_succeed": 55,
+          "only_a": 2,
+          "only_b": 3,
+          "both_fail": 0
+        }
+      },
+      "task_stratified_paired95": [
+        -0.02502851569061639,
+        0.045028515690616396
+      ]
+    },
+    "tiny:matched-rft vs tiny:online-rft-r2": {
+      "arm_a": "tiny:matched-rft",
+      "arm_b": "tiny:online-rft-r2",
+      "table": {
+        "both_succeed": 396,
+        "only_a": 52,
+        "only_b": 44,
+        "both_fail": 108
+      },
+      "complete_pairs": 600,
+      "incomplete_pairs": 0,
+      "rate_difference_a_minus_b": 0.013333333333333334,
+      "per_task": {
+        "5": {
+          "both_succeed": 10,
+          "only_a": 7,
+          "only_b": 5,
+          "both_fail": 38
+        },
+        "0": {
+          "both_succeed": 47,
+          "only_a": 4,
+          "only_b": 2,
+          "both_fail": 7
+        },
+        "6": {
+          "both_succeed": 55,
+          "only_a": 1,
+          "only_b": 4,
+          "both_fail": 0
+        },
+        "2": {
+          "both_succeed": 55,
+          "only_a": 3,
+          "only_b": 0,
+          "both_fail": 2
+        },
+        "3": {
+          "both_succeed": 53,
+          "only_a": 2,
+          "only_b": 4,
+          "both_fail": 1
+        },
+        "8": {
+          "both_succeed": 29,
+          "only_a": 9,
+          "only_b": 8,
+          "both_fail": 14
+        },
+        "9": {
+          "both_succeed": 29,
+          "only_a": 11,
+          "only_b": 8,
+          "both_fail": 12
+        },
+        "4": {
+          "both_succeed": 18,
+          "only_a": 8,
+          "only_b": 6,
+          "both_fail": 28
+        },
+        "1": {
+          "both_succeed": 45,
+          "only_a": 5,
+          "only_b": 5,
+          "both_fail": 5
+        },
+        "7": {
+          "both_succeed": 55,
+          "only_a": 2,
+          "only_b": 2,
+          "both_fail": 1
+        }
+      },
+      "task_stratified_paired95": [
+        -0.018819920215065872,
+        0.045486586881732544
+      ]
+    },
+    "tiny:matched-rft vs tiny:v1": {
+      "arm_a": "tiny:matched-rft",
+      "arm_b": "tiny:v1",
+      "table": {
+        "both_succeed": 383,
+        "only_a": 65,
+        "only_b": 45,
+        "both_fail": 107
+      },
+      "complete_pairs": 600,
+      "incomplete_pairs": 0,
+      "rate_difference_a_minus_b": 0.03333333333333333,
+      "per_task": {
+        "5": {
+          "both_succeed": 8,
+          "only_a": 9,
+          "only_b": 7,
+          "both_fail": 36
+        },
+        "0": {
+          "both_succeed": 47,
+          "only_a": 4,
+          "only_b": 1,
+          "both_fail": 8
+        },
+        "6": {
+          "both_succeed": 54,
+          "only_a": 2,
+          "only_b": 4,
+          "both_fail": 0
+        },
+        "2": {
+          "both_succeed": 55,
+          "only_a": 3,
+          "only_b": 0,
+          "both_fail": 2
+        },
+        "3": {
+          "both_succeed": 50,
+          "only_a": 5,
+          "only_b": 3,
+          "both_fail": 2
+        },
+        "8": {
+          "both_succeed": 28,
+          "only_a": 10,
+          "only_b": 9,
+          "both_fail": 13
+        },
+        "9": {
+          "both_succeed": 31,
+          "only_a": 9,
+          "only_b": 6,
+          "both_fail": 14
+        },
+        "4": {
+          "both_succeed": 15,
+          "only_a": 11,
+          "only_b": 5,
+          "both_fail": 29
+        },
+        "1": {
+          "both_succeed": 40,
+          "only_a": 10,
+          "only_b": 7,
+          "both_fail": 3
+        },
+        "7": {
+          "both_succeed": 55,
+          "only_a": 2,
+          "only_b": 3,
+          "both_fail": 0
+        }
+      },
+      "task_stratified_paired95": [
+        -0.0009910459499497606,
+        0.06765771261661643
+      ]
+    },
+    "tiny:online-rft-r2 vs tiny:v1": {
+      "arm_a": "tiny:online-rft-r2",
+      "arm_b": "tiny:v1",
+      "table": {
+        "both_succeed": 384,
+        "only_a": 56,
+        "only_b": 44,
+        "both_fail": 116
+      },
+      "complete_pairs": 600,
+      "incomplete_pairs": 0,
+      "rate_difference_a_minus_b": 0.02,
+      "per_task": {
+        "5": {
+          "both_succeed": 9,
+          "only_a": 6,
+          "only_b": 6,
+          "both_fail": 39
+        },
+        "0": {
+          "both_succeed": 44,
+          "only_a": 5,
+          "only_b": 4,
+          "both_fail": 7
+        },
+        "6": {
+          "both_succeed": 58,
+          "only_a": 1,
+          "only_b": 0,
+          "both_fail": 1
+        },
+        "2": {
+          "both_succeed": 52,
+          "only_a": 3,
+          "only_b": 3,
+          "both_fail": 2
+        },
+        "3": {
+          "both_succeed": 51,
+          "only_a": 6,
+          "only_b": 2,
+          "both_fail": 1
+        },
+        "8": {
+          "both_succeed": 31,
+          "only_a": 6,
+          "only_b": 6,
+          "both_fail": 17
+        },
+        "9": {
+          "both_succeed": 27,
+          "only_a": 10,
+          "only_b": 10,
+          "both_fail": 13
+        },
+        "4": {
+          "both_succeed": 13,
+          "only_a": 11,
+          "only_b": 7,
+          "both_fail": 29
+        },
+        "1": {
+          "both_succeed": 43,
+          "only_a": 7,
+          "only_b": 4,
+          "both_fail": 6
+        },
+        "7": {
+          "both_succeed": 56,
+          "only_a": 1,
+          "only_b": 2,
+          "both_fail": 1
+        }
+      },
+      "task_stratified_paired95": [
+        -0.012821328787118991,
+        0.052821328787118996
+      ]
+    }
+  },
+  "co_located_jobs": 600,
+  "settled_jobs_checked": 600,
+  "settled_mismatches": 0,
+  "modal_cost": 1.3226509618255748,
+  "primary_comparison": "recap:recap vs tiny:matched-rft",
+  "shared_noise_starts_verified": 600,
+  "suite": "libero_spatial",
+  "noise_seed": 0,
+  "noise_replicates": 1,
+  "init_indices": [],
+  "protocol": "recap-test"
+}

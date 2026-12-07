@@ -1,0 +1,937 @@
+{
+  "arms": {
+    "tiny:v1": {
+      "successes": 163,
+      "episodes": 240,
+      "rate": 0.6791666666666667,
+      "wilson95": [
+        0.6176863093160275,
+        0.7350018693715806
+      ],
+      "modal_cost": 0.14241234030693015
+    },
+    "tiny:v1 [SDE]": {
+      "successes": 175,
+      "episodes": 240,
+      "rate": 0.7291666666666666,
+      "wilson95": [
+        0.6696622097821726,
+        0.7814505769112795
+      ],
+      "modal_cost": 0.14241234030693015
+    }
+  },
+  "per_task": {
+    "0": {
+      "task_text": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+      "tiny:v1": {
+        "successes": 18,
+        "episodes": 24,
+        "wilson95": [
+          0.55100555994846,
+          0.8800063377140499
+        ]
+      },
+      "tiny:v1 [SDE]": {
+        "successes": 20,
+        "episodes": 24,
+        "wilson95": [
+          0.6414692935030095,
+          0.9332132367136705
+        ]
+      }
+    },
+    "1": {
+      "task_text": "pick up the black bowl next to the ramekin and place it on the plate",
+      "tiny:v1": {
+        "successes": 21,
+        "episodes": 24,
+        "wilson95": [
+          0.6899611872949993,
+          0.9565566591987655
+        ]
+      },
+      "tiny:v1 [SDE]": {
+        "successes": 22,
+        "episodes": 24,
+        "wilson95": [
+          0.741511978067893,
+          0.9768411847029567
+        ]
+      }
+    },
+    "2": {
+      "task_text": "pick up the black bowl from table center and place it on the plate",
+      "tiny:v1": {
+        "successes": 20,
+        "episodes": 24,
+        "wilson95": [
+          0.6414692935030095,
+          0.9332132367136705
+        ]
+      },
+      "tiny:v1 [SDE]": {
+        "successes": 23,
+        "episodes": 24,
+        "wilson95": [
+          0.7975819352134406,
+          0.9926065438344942
+        ]
+      }
+    },
+    "3": {
+      "task_text": "pick up the black bowl on the cookie box and place it on the plate",
+      "tiny:v1": {
+        "successes": 22,
+        "episodes": 24,
+        "wilson95": [
+          0.741511978067893,
+          0.9768411847029567
+        ]
+      },
+      "tiny:v1 [SDE]": {
+        "successes": 22,
+        "episodes": 24,
+        "wilson95": [
+          0.741511978067893,
+          0.9768411847029567
+        ]
+      }
+    },
+    "4": {
+      "task_text": "pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate",
+      "tiny:v1": {
+        "successes": 10,
+        "episodes": 24,
+        "wilson95": [
+          0.24467602609811764,
+          0.6116533413477124
+        ]
+      },
+      "tiny:v1 [SDE]": {
+        "successes": 10,
+        "episodes": 24,
+        "wilson95": [
+          0.24467602609811764,
+          0.6116533413477124
+        ]
+      }
+    },
+    "5": {
+      "task_text": "pick up the black bowl on the ramekin and place it on the plate",
+      "tiny:v1": {
+        "successes": 6,
+        "episodes": 24,
+        "wilson95": [
+          0.11999366228595004,
+          0.44899444005154004
+        ]
+      },
+      "tiny:v1 [SDE]": {
+        "successes": 8,
+        "episodes": 24,
+        "wilson95": [
+          0.1797219032729775,
+          0.5329368316186824
+        ]
+      }
+    },
+    "6": {
+      "task_text": "pick up the black bowl next to the cookie box and place it on the plate",
+      "tiny:v1": {
+        "successes": 21,
+        "episodes": 24,
+        "wilson95": [
+          0.6899611872949993,
+          0.9565566591987655
+        ]
+      },
+      "tiny:v1 [SDE]": {
+        "successes": 22,
+        "episodes": 24,
+        "wilson95": [
+          0.741511978067893,
+          0.9768411847029567
+        ]
+      }
+    },
+    "7": {
+      "task_text": "pick up the black bowl on the stove and place it on the plate",
+      "tiny:v1": {
+        "successes": 20,
+        "episodes": 24,
+        "wilson95": [
+          0.6414692935030095,
+          0.9332132367136705
+        ]
+      },
+      "tiny:v1 [SDE]": {
+        "successes": 23,
+        "episodes": 24,
+        "wilson95": [
+          0.7975819352134406,
+          0.9926065438344942
+        ]
+      }
+    },
+    "8": {
+      "task_text": "pick up the black bowl next to the plate and place it on the plate",
+      "tiny:v1": {
+        "successes": 13,
+        "episodes": 24,
+        "wilson95": [
+          0.3507486535891948,
+          0.72108666268789
+        ]
+      },
+      "tiny:v1 [SDE]": {
+        "successes": 14,
+        "episodes": 24,
+        "wilson95": [
+          0.3883466586522876,
+          0.7553239739018824
+        ]
+      }
+    },
+    "9": {
+      "task_text": "pick up the black bowl on the wooden cabinet and place it on the plate",
+      "tiny:v1": {
+        "successes": 12,
+        "episodes": 24,
+        "wilson95": [
+          0.3142742581957335,
+          0.6857257418042665
+        ]
+      },
+      "tiny:v1 [SDE]": {
+        "successes": 11,
+        "episodes": 24,
+        "wilson95": [
+          0.2789133373121099,
+          0.6492513464108051
+        ]
+      }
+    }
+  },
+  "paired": {
+    "tiny:v1 vs tiny:v1 [SDE]": {
+      "arm_a": "tiny:v1",
+      "arm_b": "tiny:v1 [SDE]",
+      "table": {
+        "both_succeed": 145,
+        "only_a": 18,
+        "only_b": 30,
+        "both_fail": 47
+      },
+      "complete_pairs": 240,
+      "incomplete_pairs": 0,
+      "rate_difference_a_minus_b": -0.05,
+      "paired_normal95": [
+        -0.10634309126285488,
+        0.006343091262854872
+      ],
+      "per_task": {
+        "1": {
+          "both_succeed": 21,
+          "only_a": 0,
+          "only_b": 1,
+          "both_fail": 2
+        },
+        "2": {
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 4,
+          "both_fail": 0
+        },
+        "0": {
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 4,
+          "both_fail": 2
+        },
+        "6": {
+          "both_succeed": 21,
+          "only_a": 0,
+          "only_b": 1,
+          "both_fail": 2
+        },
+        "7": {
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 3,
+          "both_fail": 1
+        },
+        "8": {
+          "both_succeed": 9,
+          "only_a": 4,
+          "only_b": 5,
+          "both_fail": 6
+        },
+        "5": {
+          "both_succeed": 4,
+          "only_a": 2,
+          "only_b": 4,
+          "both_fail": 14
+        },
+        "9": {
+          "both_succeed": 8,
+          "only_a": 4,
+          "only_b": 3,
+          "both_fail": 9
+        },
+        "4": {
+          "both_succeed": 6,
+          "only_a": 4,
+          "only_b": 4,
+          "both_fail": 10
+        },
+        "3": {
+          "both_succeed": 21,
+          "only_a": 1,
+          "only_b": 1,
+          "both_fail": 1
+        }
+      },
+      "mcnemar_exact_p": 0.11140289106101875
+    }
+  },
+  "co_located_jobs": 240,
+  "settled_jobs_checked": 240,
+  "settled_mismatches": 0,
+  "modal_cost": 0.2848246806138603,
+  "suite": "libero_spatial",
+  "noise_seed": 0,
+  "init_indices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+  ],
+  "protocol": "dev",
+  "strata": {
+    "bench": {
+      "arms": {
+        "tiny:v1": {
+          "successes": 136,
+          "episodes": 200,
+          "rate": 0.68,
+          "wilson95": [
+            0.6124810156588646,
+            0.7407346668453195
+          ],
+          "modal_cost": 0.11606259239392892
+        },
+        "tiny:v1 [SDE]": {
+          "successes": 147,
+          "episodes": 200,
+          "rate": 0.735,
+          "wilson95": [
+            0.6698242380737758,
+            0.7913184585289088
+          ],
+          "modal_cost": 0.11606259239392892
+        }
+      },
+      "per_task": {
+        "0": {
+          "task_text": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+          "tiny:v1": {
+            "successes": 15,
+            "episodes": 20,
+            "wilson95": [
+              0.531299122381256,
+              0.8881382985923343
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 17,
+            "episodes": 20,
+            "wilson95": [
+              0.6395811352592431,
+              0.9476312541037835
+            ]
+          }
+        },
+        "1": {
+          "task_text": "pick up the black bowl next to the ramekin and place it on the plate",
+          "tiny:v1": {
+            "successes": 17,
+            "episodes": 20,
+            "wilson95": [
+              0.6395811352592431,
+              0.9476312541037835
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 18,
+            "episodes": 20,
+            "wilson95": [
+              0.6989663547715128,
+              0.9721335187862319
+            ]
+          }
+        },
+        "2": {
+          "task_text": "pick up the black bowl from table center and place it on the plate",
+          "tiny:v1": {
+            "successes": 17,
+            "episodes": 20,
+            "wilson95": [
+              0.6395811352592431,
+              0.9476312541037835
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 19,
+            "episodes": 20,
+            "wilson95": [
+              0.763868806553258,
+              0.9911185511992047
+            ]
+          }
+        },
+        "3": {
+          "task_text": "pick up the black bowl on the cookie box and place it on the plate",
+          "tiny:v1": {
+            "successes": 18,
+            "episodes": 20,
+            "wilson95": [
+              0.6989663547715128,
+              0.9721335187862319
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 18,
+            "episodes": 20,
+            "wilson95": [
+              0.6989663547715128,
+              0.9721335187862319
+            ]
+          }
+        },
+        "4": {
+          "task_text": "pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate",
+          "tiny:v1": {
+            "successes": 8,
+            "episodes": 20,
+            "wilson95": [
+              0.21880653237281705,
+              0.6134184992377469
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 8,
+            "episodes": 20,
+            "wilson95": [
+              0.21880653237281705,
+              0.6134184992377469
+            ]
+          }
+        },
+        "5": {
+          "task_text": "pick up the black bowl on the ramekin and place it on the plate",
+          "tiny:v1": {
+            "successes": 6,
+            "episodes": 20,
+            "wilson95": [
+              0.1454772448676043,
+              0.5189728183535235
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 7,
+            "episodes": 20,
+            "wilson95": [
+              0.18119182410108206,
+              0.5671457233147638
+            ]
+          }
+        },
+        "6": {
+          "task_text": "pick up the black bowl next to the cookie box and place it on the plate",
+          "tiny:v1": {
+            "successes": 18,
+            "episodes": 20,
+            "wilson95": [
+              0.6989663547715128,
+              0.9721335187862319
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 19,
+            "episodes": 20,
+            "wilson95": [
+              0.763868806553258,
+              0.9911185511992047
+            ]
+          }
+        },
+        "7": {
+          "task_text": "pick up the black bowl on the stove and place it on the plate",
+          "tiny:v1": {
+            "successes": 16,
+            "episodes": 20,
+            "wilson95": [
+              0.5839825677481064,
+              0.919342337420202
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 19,
+            "episodes": 20,
+            "wilson95": [
+              0.763868806553258,
+              0.9911185511992047
+            ]
+          }
+        },
+        "8": {
+          "task_text": "pick up the black bowl next to the plate and place it on the plate",
+          "tiny:v1": {
+            "successes": 10,
+            "episodes": 20,
+            "wilson95": [
+              0.2992980081982123,
+              0.7007019918017877
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 12,
+            "episodes": 20,
+            "wilson95": [
+              0.3865815007622531,
+              0.781193467627183
+            ]
+          }
+        },
+        "9": {
+          "task_text": "pick up the black bowl on the wooden cabinet and place it on the plate",
+          "tiny:v1": {
+            "successes": 11,
+            "episodes": 20,
+            "wilson95": [
+              0.34208534245034233,
+              0.7418021417443759
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 10,
+            "episodes": 20,
+            "wilson95": [
+              0.2992980081982123,
+              0.7007019918017877
+            ]
+          }
+        }
+      },
+      "paired": {
+        "tiny:v1 vs tiny:v1 [SDE]": {
+          "arm_a": "tiny:v1",
+          "arm_b": "tiny:v1 [SDE]",
+          "table": {
+            "both_succeed": 121,
+            "only_a": 15,
+            "only_b": 26,
+            "both_fail": 38
+          },
+          "complete_pairs": 200,
+          "incomplete_pairs": 0,
+          "rate_difference_a_minus_b": -0.055,
+          "paired_normal95": [
+            -0.11744222093082426,
+            0.007442220930824271
+          ],
+          "per_task": {
+            "1": {
+              "both_succeed": 17,
+              "only_a": 0,
+              "only_b": 1,
+              "both_fail": 2
+            },
+            "2": {
+              "both_succeed": 16,
+              "only_a": 1,
+              "only_b": 3,
+              "both_fail": 0
+            },
+            "0": {
+              "both_succeed": 13,
+              "only_a": 2,
+              "only_b": 4,
+              "both_fail": 1
+            },
+            "6": {
+              "both_succeed": 18,
+              "only_a": 0,
+              "only_b": 1,
+              "both_fail": 1
+            },
+            "7": {
+              "both_succeed": 16,
+              "only_a": 0,
+              "only_b": 3,
+              "both_fail": 1
+            },
+            "8": {
+              "both_succeed": 7,
+              "only_a": 3,
+              "only_b": 5,
+              "both_fail": 5
+            },
+            "5": {
+              "both_succeed": 4,
+              "only_a": 2,
+              "only_b": 3,
+              "both_fail": 11
+            },
+            "9": {
+              "both_succeed": 8,
+              "only_a": 3,
+              "only_b": 2,
+              "both_fail": 7
+            },
+            "4": {
+              "both_succeed": 5,
+              "only_a": 3,
+              "only_b": 3,
+              "both_fail": 9
+            },
+            "3": {
+              "both_succeed": 17,
+              "only_a": 1,
+              "only_b": 1,
+              "both_fail": 1
+            }
+          },
+          "mcnemar_exact_p": 0.11727520595741225
+        }
+      },
+      "co_located_jobs": 200,
+      "settled_jobs_checked": 200,
+      "settled_mismatches": 0,
+      "modal_cost": 0.23212518478785785
+    },
+    "random": {
+      "arms": {
+        "tiny:v1": {
+          "successes": 27,
+          "episodes": 40,
+          "rate": 0.675,
+          "wilson95": [
+            0.5201774618987768,
+            0.799154977682173
+          ],
+          "modal_cost": 0.026349747913001226
+        },
+        "tiny:v1 [SDE]": {
+          "successes": 28,
+          "episodes": 40,
+          "rate": 0.7,
+          "wilson95": [
+            0.5456998118185507,
+            0.8192515477025347
+          ],
+          "modal_cost": 0.026349747913001226
+        }
+      },
+      "per_task": {
+        "0": {
+          "task_text": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+          "tiny:v1": {
+            "successes": 3,
+            "episodes": 4,
+            "wilson95": [
+              0.30064184258240184,
+              0.9544127391902995
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 3,
+            "episodes": 4,
+            "wilson95": [
+              0.30064184258240184,
+              0.9544127391902995
+            ]
+          }
+        },
+        "1": {
+          "task_text": "pick up the black bowl next to the ramekin and place it on the plate",
+          "tiny:v1": {
+            "successes": 4,
+            "episodes": 4,
+            "wilson95": [
+              0.5101091635454027,
+              1.0
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 4,
+            "episodes": 4,
+            "wilson95": [
+              0.5101091635454027,
+              1.0
+            ]
+          }
+        },
+        "2": {
+          "task_text": "pick up the black bowl from table center and place it on the plate",
+          "tiny:v1": {
+            "successes": 3,
+            "episodes": 4,
+            "wilson95": [
+              0.30064184258240184,
+              0.9544127391902995
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 4,
+            "episodes": 4,
+            "wilson95": [
+              0.5101091635454027,
+              1.0
+            ]
+          }
+        },
+        "3": {
+          "task_text": "pick up the black bowl on the cookie box and place it on the plate",
+          "tiny:v1": {
+            "successes": 4,
+            "episodes": 4,
+            "wilson95": [
+              0.5101091635454027,
+              1.0
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 4,
+            "episodes": 4,
+            "wilson95": [
+              0.5101091635454027,
+              1.0
+            ]
+          }
+        },
+        "4": {
+          "task_text": "pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate",
+          "tiny:v1": {
+            "successes": 2,
+            "episodes": 4,
+            "wilson95": [
+              0.15003898915214947,
+              0.8499610108478506
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 2,
+            "episodes": 4,
+            "wilson95": [
+              0.15003898915214947,
+              0.8499610108478506
+            ]
+          }
+        },
+        "5": {
+          "task_text": "pick up the black bowl on the ramekin and place it on the plate",
+          "tiny:v1": {
+            "successes": 0,
+            "episodes": 4,
+            "wilson95": [
+              0.0,
+              0.4898908364545973
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 1,
+            "episodes": 4,
+            "wilson95": [
+              0.04558726080970055,
+              0.6993581574175981
+            ]
+          }
+        },
+        "6": {
+          "task_text": "pick up the black bowl next to the cookie box and place it on the plate",
+          "tiny:v1": {
+            "successes": 3,
+            "episodes": 4,
+            "wilson95": [
+              0.30064184258240184,
+              0.9544127391902995
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 3,
+            "episodes": 4,
+            "wilson95": [
+              0.30064184258240184,
+              0.9544127391902995
+            ]
+          }
+        },
+        "7": {
+          "task_text": "pick up the black bowl on the stove and place it on the plate",
+          "tiny:v1": {
+            "successes": 4,
+            "episodes": 4,
+            "wilson95": [
+              0.5101091635454027,
+              1.0
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 4,
+            "episodes": 4,
+            "wilson95": [
+              0.5101091635454027,
+              1.0
+            ]
+          }
+        },
+        "8": {
+          "task_text": "pick up the black bowl next to the plate and place it on the plate",
+          "tiny:v1": {
+            "successes": 3,
+            "episodes": 4,
+            "wilson95": [
+              0.30064184258240184,
+              0.9544127391902995
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 2,
+            "episodes": 4,
+            "wilson95": [
+              0.15003898915214947,
+              0.8499610108478506
+            ]
+          }
+        },
+        "9": {
+          "task_text": "pick up the black bowl on the wooden cabinet and place it on the plate",
+          "tiny:v1": {
+            "successes": 1,
+            "episodes": 4,
+            "wilson95": [
+              0.04558726080970055,
+              0.6993581574175981
+            ]
+          },
+          "tiny:v1 [SDE]": {
+            "successes": 1,
+            "episodes": 4,
+            "wilson95": [
+              0.04558726080970055,
+              0.6993581574175981
+            ]
+          }
+        }
+      },
+      "paired": {
+        "tiny:v1 vs tiny:v1 [SDE]": {
+          "arm_a": "tiny:v1",
+          "arm_b": "tiny:v1 [SDE]",
+          "table": {
+            "both_succeed": 24,
+            "only_a": 3,
+            "only_b": 4,
+            "both_fail": 9
+          },
+          "complete_pairs": 40,
+          "incomplete_pairs": 0,
+          "rate_difference_a_minus_b": -0.025,
+          "paired_normal95": [
+            -0.1560587067515341,
+            0.10605870675153412
+          ],
+          "per_task": {
+            "8": {
+              "both_succeed": 2,
+              "only_a": 1,
+              "only_b": 0,
+              "both_fail": 1
+            },
+            "1": {
+              "both_succeed": 4,
+              "only_a": 0,
+              "only_b": 0,
+              "both_fail": 0
+            },
+            "7": {
+              "both_succeed": 4,
+              "only_a": 0,
+              "only_b": 0,
+              "both_fail": 0
+            },
+            "2": {
+              "both_succeed": 3,
+              "only_a": 0,
+              "only_b": 1,
+              "both_fail": 0
+            },
+            "3": {
+              "both_succeed": 4,
+              "only_a": 0,
+              "only_b": 0,
+              "both_fail": 0
+            },
+            "0": {
+              "both_succeed": 3,
+              "only_a": 0,
+              "only_b": 0,
+              "both_fail": 1
+            },
+            "5": {
+              "both_succeed": 0,
+              "only_a": 0,
+              "only_b": 1,
+              "both_fail": 3
+            },
+            "4": {
+              "both_succeed": 1,
+              "only_a": 1,
+              "only_b": 1,
+              "both_fail": 1
+            },
+            "6": {
+              "both_succeed": 3,
+              "only_a": 0,
+              "only_b": 0,
+              "both_fail": 1
+            },
+            "9": {
+              "both_succeed": 0,
+              "only_a": 1,
+              "only_b": 1,
+              "both_fail": 2
+            }
+          },
+          "mcnemar_exact_p": 1.0
+        }
+      },
+      "co_located_jobs": 40,
+      "settled_jobs_checked": 40,
+      "settled_mismatches": 0,
+      "modal_cost": 0.05269949582600245
+    }
+  },
+  "zero_update_gate": {
+    "euler_minus_sde": -0.04999999999999993,
+    "recalibrate": false
+  }
+}

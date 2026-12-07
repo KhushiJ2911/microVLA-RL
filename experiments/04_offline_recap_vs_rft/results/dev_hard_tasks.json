@@ -1,0 +1,178 @@
+{
+  "arms": {
+    "recap:recap": {
+      "successes": 50,
+      "episodes": 96,
+      "rate": 0.5208333333333334,
+      "wilson95": [
+        0.4220376770680893,
+        0.6180258401045079
+      ],
+      "modal_cost": 0.0661604024028273
+    },
+    "tiny:matched-rft": {
+      "successes": 49,
+      "episodes": 96,
+      "rate": 0.5104166666666666,
+      "wilson95": [
+        0.41196037089885484,
+        0.6080713876874437
+      ],
+      "modal_cost": 0.0661604024028273
+    }
+  },
+  "per_task": {
+    "4": {
+      "task_text": "pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate",
+      "recap:recap": {
+        "successes": 13,
+        "episodes": 24,
+        "wilson95": [
+          0.3507486535891948,
+          0.72108666268789
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 15,
+        "episodes": 24,
+        "wilson95": [
+          0.42709962442674276,
+          0.7884063244045122
+        ]
+      }
+    },
+    "5": {
+      "task_text": "pick up the black bowl on the ramekin and place it on the plate",
+      "recap:recap": {
+        "successes": 8,
+        "episodes": 24,
+        "wilson95": [
+          0.1797219032729775,
+          0.5329368316186824
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 8,
+        "episodes": 24,
+        "wilson95": [
+          0.1797219032729775,
+          0.5329368316186824
+        ]
+      }
+    },
+    "8": {
+      "task_text": "pick up the black bowl next to the plate and place it on the plate",
+      "recap:recap": {
+        "successes": 14,
+        "episodes": 24,
+        "wilson95": [
+          0.3883466586522876,
+          0.7553239739018824
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 11,
+        "episodes": 24,
+        "wilson95": [
+          0.2789133373121099,
+          0.6492513464108051
+        ]
+      }
+    },
+    "9": {
+      "task_text": "pick up the black bowl on the wooden cabinet and place it on the plate",
+      "recap:recap": {
+        "successes": 15,
+        "episodes": 24,
+        "wilson95": [
+          0.42709962442674276,
+          0.7884063244045122
+        ]
+      },
+      "tiny:matched-rft": {
+        "successes": 15,
+        "episodes": 24,
+        "wilson95": [
+          0.42709962442674276,
+          0.7884063244045122
+        ]
+      }
+    }
+  },
+  "paired": {
+    "recap:recap vs tiny:matched-rft": {
+      "arm_a": "recap:recap",
+      "arm_b": "tiny:matched-rft",
+      "table": {
+        "both_succeed": 38,
+        "only_a": 12,
+        "only_b": 11,
+        "both_fail": 35
+      },
+      "complete_pairs": 96,
+      "incomplete_pairs": 0,
+      "rate_difference_a_minus_b": 0.010416666666666666,
+      "per_task": {
+        "5": {
+          "both_succeed": 5,
+          "only_a": 3,
+          "only_b": 3,
+          "both_fail": 13
+        },
+        "9": {
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 1,
+          "both_fail": 8
+        },
+        "8": {
+          "both_succeed": 9,
+          "only_a": 5,
+          "only_b": 2,
+          "both_fail": 8
+        },
+        "4": {
+          "both_succeed": 10,
+          "only_a": 3,
+          "only_b": 5,
+          "both_fail": 6
+        }
+      },
+      "task_stratified_paired95": [
+        -0.0884193656913278,
+        0.10925269902466114
+      ]
+    }
+  },
+  "co_located_jobs": 96,
+  "settled_jobs_checked": 96,
+  "settled_mismatches": 0,
+  "modal_cost": 0.1323208048056546,
+  "shared_noise_starts_verified": 96,
+  "suite": "libero_spatial",
+  "noise_seed": 0,
+  "noise_replicates": 1,
+  "init_indices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+  ],
+  "protocol": "recap-dev"
+}
