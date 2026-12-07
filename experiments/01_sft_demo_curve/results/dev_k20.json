@@ -1,0 +1,140 @@
+{
+  "arms": {
+    "tiny:sft-k20": {
+      "successes": 27,
+      "episodes": 100,
+      "rate": 0.27,
+      "wilson95": [
+        0.1926958414957634,
+        0.36432116767944994
+      ]
+    }
+  },
+  "per_task": {
+    "0": {
+      "task_text": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+      "tiny:sft-k20": {
+        "successes": 2,
+        "episodes": 10,
+        "wilson95": [
+          0.05668215145437519,
+          0.5098375284633583
+        ]
+      }
+    },
+    "1": {
+      "task_text": "pick up the black bowl next to the ramekin and place it on the plate",
+      "tiny:sft-k20": {
+        "successes": 3,
+        "episodes": 10,
+        "wilson95": [
+          0.10779126740630099,
+          0.6032218525388546
+        ]
+      }
+    },
+    "2": {
+      "task_text": "pick up the black bowl from table center and place it on the plate",
+      "tiny:sft-k20": {
+        "successes": 3,
+        "episodes": 10,
+        "wilson95": [
+          0.10779126740630099,
+          0.6032218525388546
+        ]
+      }
+    },
+    "3": {
+      "task_text": "pick up the black bowl on the cookie box and place it on the plate",
+      "tiny:sft-k20": {
+        "successes": 2,
+        "episodes": 10,
+        "wilson95": [
+          0.05668215145437519,
+          0.5098375284633583
+        ]
+      }
+    },
+    "4": {
+      "task_text": "pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate",
+      "tiny:sft-k20": {
+        "successes": 0,
+        "episodes": 10,
+        "wilson95": [
+          0.0,
+          0.2775327998628892
+        ]
+      }
+    },
+    "5": {
+      "task_text": "pick up the black bowl on the ramekin and place it on the plate",
+      "tiny:sft-k20": {
+        "successes": 0,
+        "episodes": 10,
+        "wilson95": [
+          0.0,
+          0.2775327998628892
+        ]
+      }
+    },
+    "6": {
+      "task_text": "pick up the black bowl next to the cookie box and place it on the plate",
+      "tiny:sft-k20": {
+        "successes": 6,
+        "episodes": 10,
+        "wilson95": [
+          0.31267376973365824,
+          0.8318196702937638
+        ]
+      }
+    },
+    "7": {
+      "task_text": "pick up the black bowl on the stove and place it on the plate",
+      "tiny:sft-k20": {
+        "successes": 5,
+        "episodes": 10,
+        "wilson95": [
+          0.236593090512564,
+          0.7634069094874361
+        ]
+      }
+    },
+    "8": {
+      "task_text": "pick up the black bowl next to the plate and place it on the plate",
+      "tiny:sft-k20": {
+        "successes": 5,
+        "episodes": 10,
+        "wilson95": [
+          0.236593090512564,
+          0.7634069094874361
+        ]
+      }
+    },
+    "9": {
+      "task_text": "pick up the black bowl on the wooden cabinet and place it on the plate",
+      "tiny:sft-k20": {
+        "successes": 1,
+        "episodes": 10,
+        "wilson95": [
+          0.017876213095072896,
+          0.4041500267952385
+        ]
+      }
+    }
+  },
+  "paired": {},
+  "suite": "libero_spatial",
+  "noise_seed": 0,
+  "init_indices": [
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+  ]
+}

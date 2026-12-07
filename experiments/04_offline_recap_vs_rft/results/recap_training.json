@@ -1,0 +1,132 @@
+{
+ "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+ "rollout_episodes": 2720,
+ "kept_decisions": 75644,
+ "rollout_pack_bytes": 2550615365,
+ "demo_pack_bytes": 369844214,
+ "pool_sha256": "ef6badac896cab3faad4c3bc18e7df91c288952167442bf007a093371d101d6d",
+ "pool_episodes": 2720,
+ "pool_starts": 480,
+ "rollout_pack_seconds": 6.392215252002643,
+ "demo_pack_sha256": "53497465116c813d5901c8915c18e3eb9e784adc4c72a2d507eb773580178b57",
+ "config": {
+  "mode": "recap",
+  "seed": 0,
+  "steps": 400,
+  "batch_size": 64,
+  "demo_frac": 0.25,
+  "lr": 0.0001,
+  "freeze": "vision+prefix",
+  "ema": 0.999
+ },
+ "gpu": "L4",
+ "gpu_seconds": 441.600586456,
+ "modal_cost": 0.12715545419877722,
+ "checkpoint_sha256": "d46689f0910903ada958324cc4e150d6c16bacfdcff5b5e92318dbdb07996cd0",
+ "recap": {
+  "critic": {
+   "oof_auc": 0.8803648735238345,
+   "oof_brier": 0.13807322084903717,
+   "baseline_oof_auc": 0.7415065288066406,
+   "baseline_oof_brier": 0.21468016505241394,
+   "folds": [
+    {
+     "episodes": 528,
+     "starts": 96
+    },
+    {
+     "episodes": 552,
+     "starts": 96
+    },
+    {
+     "episodes": 560,
+     "starts": 96
+    },
+    {
+     "episodes": 540,
+     "starts": 96
+    },
+    {
+     "episodes": 540,
+     "starts": 96
+    }
+   ]
+  },
+  "labels": {
+   "thresholds": {
+    "0": 0.04098638892173767,
+    "1": 0.0381854772567749,
+    "2": 0.023197470232844353,
+    "3": 0.025615692138671875,
+    "4": 0.04802125692367554,
+    "5": 0.005783355329185724,
+    "6": 0.03246104344725609,
+    "7": 0.01893603801727295,
+    "8": 0.04877762496471405,
+    "9": 0.06884779036045074
+   },
+   "by_outcome": {
+    "success": {
+     "decisions": 42952,
+     "positive_rate": 0.358586328925312
+    },
+    "failure": {
+     "decisions": 32692,
+     "positive_rate": 0.22305151107304538
+    }
+   },
+   "by_phase": {
+    "early": {
+     "decisions": 26116,
+     "positive_rate": 0.31348598560269564,
+     "success": {
+      "decisions": 14971,
+      "positive_rate": 0.34186093113352484
+     },
+     "failure": {
+      "decisions": 11145,
+      "positive_rate": 0.2753701211305518
+     }
+    },
+    "middle": {
+     "decisions": 25464,
+     "positive_rate": 0.25192428526547284,
+     "success": {
+      "decisions": 14319,
+      "positive_rate": 0.275089042530903
+     },
+     "failure": {
+      "decisions": 11145,
+      "positive_rate": 0.2221624046657694
+     }
+    },
+    "late": {
+     "decisions": 24064,
+     "positive_rate": 0.33626994680851063,
+     "success": {
+      "decisions": 13662,
+      "positive_rate": 0.4644268774703557
+     },
+     "failure": {
+      "decisions": 10402,
+      "positive_rate": 0.1679484714477985
+     }
+    }
+   },
+   "terminal_bootstrap": {
+    "decisions": 8160,
+    "positive_rate": 0.6088235294117647
+   },
+   "nonterminal_bootstrap": {
+    "decisions": 67484,
+    "positive_rate": 0.2626696698476676
+   },
+   "demo_label": 1
+  },
+  "action_prefix_label_flip": {
+   "decisions": 64,
+   "mean_abs_executed_action_delta": 0.000443881843239069,
+   "max_abs_executed_action_delta": 0.005859375
+  }
+ }
+}

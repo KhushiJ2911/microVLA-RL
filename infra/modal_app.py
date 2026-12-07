@@ -1,0 +1,526 @@
+"""CPU and GPU LIBERO rollout workers with mounted checkpoints and streamed results."""
+import argparse
+import base64
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass
+import json
+import itertools
+import os
+from pathlib import Path
+import shutil
+import site
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+from core.common import microvla_root
+from infra.spend import DEFAULT_CAP, DEFAULT_MAX_CONTAINERS
+
+
+def import_modal():
+    try:
+        import modal
+    except ModuleNotFoundError as exc:
+        if exc.name != "modal":
+            raise
+        # The standalone `uv tool install modal` client can share Python 3.12 with microVLA.
+        cli = Path(shutil.which("modal") or "~/.local/bin/modal").expanduser().resolve()
+        site.addsitedir(str(cli.parents[1] / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}"
+                            / "site-packages"))
+        import modal
+    return modal
+
+
+modal = import_modal()
+app = modal.App("microvla-rl-local")
+CPU, MEMORY = 2.0, 3072
+GPU_HOURLY_COST = {None: 0, "T4": 0.59, "L4": 0.80}
+MOUNTED_CHECKPOINT = "/checkpoints/tiny.pt"
+MOUNTED_NOISE = "/checkpoints/noise.pt"
+ASSET_REVISION = "0b3ea86be5fe169d0fd036ae63d1070ec09e90f6"
+MESA_VENDOR = "/usr/share/glvnd/egl_vendor.d/50_mesa.json"
+
+
+@dataclass(frozen=True)
+class RolloutConfig:
+    cpu: float = CPU
+    memory: int = MEMORY  # MiB
+    num_envs: int = 1
+    gpu: str | None = None
+    lp_threads: int | None = None
+    render_on_demand: bool = True
+
+    def __post_init__(self):
+        if min(self.cpu, self.memory, self.num_envs, self.mesa_threads) <= 0 or self.gpu not in GPU_HOURLY_COST:
+            raise ValueError("Use positive CPU, memory, environment and thread counts, with GPU T4 or L4")
+
+    @property
+    def mesa_threads(self):
+        return self.lp_threads if self.lp_threads is not None else max(1, int(self.cpu) // self.num_envs)
+
+    @property
+    def hourly_cost(self):
+        return self.cpu * 0.0473 + self.memory / 1024 * 0.008 + GPU_HOURLY_COST[self.gpu]
+
+
+HOURLY_COST = RolloutConfig().hourly_cost
+ROLLOUT_TIMEOUT = 2400
+STARTUP_ALLOWANCE = 15
+BASELINE_EPISODE_COST = .00072
+
+
+def rollout_charge(config, durations, episode_count):
+    from infra.spend import MARGIN, dollars
+
+    floor = float(dollars(os.environ.get("MICROVLA_ROLLOUT_COST_FLOOR", BASELINE_EPISODE_COST)))
+    rate = config.hourly_cost / 3600
+    return MARGIN * max(max(BASELINE_EPISODE_COST, floor) * episode_count,
+                        sum(duration + STARTUP_ALLOWANCE for duration in durations) * rate)
+
+
+def rollout_reservation(config, wave_size):
+    from infra.spend import MARGIN
+
+    return MARGIN * wave_size * (ROLLOUT_TIMEOUT + STARTUP_ALLOWANCE) * config.hourly_cost / 3600
+
+
+def rollout_config(args):
+    num_envs = args.rollout_num_envs
+    memory = args.rollout_memory if args.rollout_memory is not None else max(MEMORY, num_envs * 2048)
+    return RolloutConfig(args.rollout_cpu, memory, num_envs, args.rollout_gpu,
+                         args.rollout_lp_threads, not args.render_every_step)
+
+
+def image_for(root, checkpoint, config=RolloutConfig(), noise_checkpoint=None, *, files=()):
+    lock = tomllib.loads((root / "uv.lock").read_text())
+    versions = {p["name"]: p["version"] for p in lock["package"]}
+
+    def pins(names):
+        return [f"{name}=={versions[name]}" for name in names.split()]
+
+    backend = "egl" if config.gpu else os.environ.get("MUJOCO_GL", "egl")
+    if backend not in ("egl", "osmesa"):
+        raise ValueError("Modal software rendering supports MUJOCO_GL=egl or osmesa")
+    build_assets = f"""
+import importlib.util
+import json
+import os
+from pathlib import Path
+from huggingface_hub import snapshot_download
+
+package = Path(next(iter(importlib.util.find_spec("libero").submodule_search_locations))) / "libero"
+assets = package / "assets"
+snapshot_download("lerobot/libero-assets", repo_type="dataset", revision={ASSET_REVISION!r}, local_dir=assets)
+assert (assets / "scenes").is_dir()
+config = Path(os.environ["LIBERO_CONFIG_PATH"])
+config.mkdir(parents=True, exist_ok=True)
+# JSON is valid YAML and avoids importing LIBERO's interactive configuration.
+(config / "config.yaml").write_text(json.dumps(dict(benchmark_root=str(package), assets=str(assets),
+    init_states=str(package / "init_files"), bddl_files=str(package / "bddl_files"), datasets=str(package.parent / "datasets"))))
+"""
+    # Keep the generated Dockerfile RUN command on a single line.
+    encoded_assets = base64.b64encode(build_assets.encode("utf-8"))
+    image = (modal.Image.debian_slim(python_version="3.12")
+             .apt_install("libegl1", "libegl-mesa0", "libgl1", "libgl1-mesa-dri", "libosmesa6",
+                          "libopengl0", "libglib2.0-0", "libgomp1", "cmake", "build-essential"))
+    if config.gpu:
+        image = image.pip_install(*pins("torch torchvision"), index_url="https://pypi.org/simple")
+        renderer_env = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility,graphics"}
+    else:
+        image = image.pip_install(f"torch=={versions['torch']}+cpu", f"torchvision=={versions['torchvision']}+cpu",
+                          index_url="https://download.pytorch.org/whl/cpu",
+                          extra_index_url="https://pypi.org/simple")
+        renderer_env = {
+            "LIBGL_ALWAYS_SOFTWARE": "1", "__EGL_VENDOR_LIBRARY_FILENAMES": MESA_VENDOR,
+            # Keep llvmpipe on its 256-bit shader path even on AVX-512 hosts.
+            "GALLIUM_OVERRIDE_CPU_CAPS": "avx", "LP_NATIVE_VECTOR_WIDTH": "256",
+        }
+    image = (image
+             .pip_install(*pins("lerobot hf-libero robosuite mujoco numpy pillow huggingface-hub gymnasium "
+                                "numba scipy pyopengl opencv-python opencv-python-headless transformers av"))
+             .env({**renderer_env, "MUJOCO_GL": backend,
+                   "LIBERO_CONFIG_PATH": "/opt/libero-config", "MICROVLA_ROOT": "/opt/microvla",
+                   # OSC torques during LIBERO settling depend on OpenBLAS's CPU dispatch.
+                   "OPENBLAS_CORETYPE": "HASWELL",
+                   "NUMBA_CACHE_DIR": "/tmp/numba", "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"})
+             .run_commands(f"python -c \"import base64; exec(base64.b64decode({encoded_assets!r}))\"")
+             .add_local_python_source("infra.modal_app", "infra.spend", "core.common", "core.rollout",
+                                      "core.envs", "core.policies", "methods.dsrl", "methods.recap_policy")
+             .add_local_file(root / "train.py", "/opt/microvla/train.py")
+             .add_local_file(root / "bench" / "__init__.py", "/opt/microvla/bench/__init__.py")
+             .add_local_file(root / "bench" / "eval_libero.py", "/opt/microvla/bench/eval_libero.py"))
+    if checkpoint is not None:
+        image = image.add_local_file(checkpoint, MOUNTED_CHECKPOINT)
+    if noise_checkpoint is not None:
+        image = image.add_local_file(noise_checkpoint, MOUNTED_NOISE)
+    for source, target in files:
+        image = image.add_local_file(source, target)
+    return image
+
+
+_EGL_PROBE = """
+import ctypes
+import json
+
+try:
+    ctypes.CDLL("libEGL_nvidia.so.0")
+    driver = "loadable"
+except OSError as exc:
+    driver = str(exc)
+print(json.dumps({"libEGL_nvidia": driver}), flush=True)
+
+from robosuite.utils.binding_utils import MjRenderContextOffscreen, MjSim
+from OpenGL import GL
+
+sim = MjSim.from_xml_string('<mujoco><worldbody><camera name="probe" pos="0 0 2"/></worldbody></mujoco>')
+context = MjRenderContextOffscreen(sim, device_id=-1)
+sim.render(16, 16, camera_name="probe")
+print(json.dumps({"vendor": GL.glGetString(GL.GL_VENDOR).decode(),
+                  "renderer": GL.glGetString(GL.GL_RENDERER).decode()}), flush=True)
+"""
+
+
+def probe_egl(overrides):
+    env = dict(os.environ)
+    for key, value in overrides.items():
+        if value is None:
+            env.pop(key, None)
+        else:
+            env[key] = value
+    try:
+        result = subprocess.run([sys.executable, "-c", _EGL_PROBE], env=env, capture_output=True, text=True,
+                                timeout=20)
+    except subprocess.TimeoutExpired:
+        return {"error": "EGL probe timed out"}
+    details = {}
+    for line in result.stdout.splitlines():
+        if line.startswith("{"):
+            details.update(json.loads(line))
+    if result.returncode:
+        stderr = result.stderr.split("Exception ignored in:", 1)[0].strip()
+        details["error"] = stderr.splitlines()[-1] if stderr else (
+            f"EGL probe exited with code {result.returncode}")
+    return details
+
+
+def gpu_renderer(folder):
+    # EGL and CUDA device enumeration can differ. The single-GPU render subprocess needs no CUDA filter.
+    settings = dict(MUJOCO_GL="egl", MUJOCO_EGL_DEVICE_ID=None, CUDA_VISIBLE_DEVICES=None,
+                    LIBGL_ALWAYS_SOFTWARE=None, __EGL_VENDOR_LIBRARY_FILENAMES=None)
+    probe = probe_egl(settings)
+    if "nvidia" not in probe.get("vendor", "").lower() and probe.get("libEGL_nvidia") == "loadable":
+        # The driver can be mounted without its GLVND manifest, or Mesa can enumerate first.
+        manifest = Path(folder) / "10_nvidia.json"
+        manifest.write_text(json.dumps({"file_format_version": "1.0.0",
+                                        "ICD": {"library_path": "libEGL_nvidia.so.0"}}))
+        settings["__EGL_VENDOR_LIBRARY_FILENAMES"] = str(manifest)
+        probe = probe_egl(settings)
+    if "nvidia" in probe.get("vendor", "").lower() and "error" not in probe:
+        return settings, probe
+    settings.update(LIBGL_ALWAYS_SOFTWARE="1", __EGL_VENDOR_LIBRARY_FILENAMES=MESA_VENDOR)
+    software = probe_egl(settings)
+    if "error" in software or "llvmpipe" not in software.get("renderer", "").lower():
+        raise RuntimeError(f"NVIDIA EGL and llvmpipe probes failed: {probe!r}, {software!r}")
+    return settings, {**software, "hardware_probe": probe}
+
+
+def _rollout_runtime(config, folder):
+    from core.rollout import setup_threads
+
+    os.environ["LP_NUM_THREADS"] = str(config.mesa_threads)
+    policy_threads = max(1, min(4, int(config.cpu) - config.num_envs)) if config.num_envs > 1 else config.mesa_threads
+    setup_threads(1 if config.gpu else policy_threads)
+    software_renderer = {"renderer": "llvmpipe" if os.environ.get("MUJOCO_GL", "egl") == "egl" else "osmesa"}
+    if config.gpu:
+        settings, renderer = gpu_renderer(folder)
+        print(f"MuJoCo EGL probe {json.dumps(renderer)}", flush=True)
+        return "cuda", settings, renderer
+    return "cpu", None, software_renderer
+
+
+def rollout_shard(policy_spec, jobs, record, success_only=False, config=RolloutConfig(), behavior_sha256=None):
+    start = time.perf_counter()
+    from core.rollout import Runner, VectorRunner, rollout_groups, shard_metadata
+
+    if any("group_id" in job for job in jobs):
+        rollout_groups(jobs)
+    metadata = shard_metadata()
+    with tempfile.TemporaryDirectory(prefix="rollout-egl-") as folder:
+        device, settings, renderer = _rollout_runtime(config, folder)
+        if config.gpu or config.num_envs > 1:
+            runner = VectorRunner(policy_spec, device, config.num_envs, render_on_demand=config.render_on_demand,
+                                  render_env=settings, base_sha256=behavior_sha256)
+            outputs = list(runner.run_many(jobs, record, success_only))
+        else:
+            runner = Runner(policy_spec, device, render_on_demand=config.render_on_demand, base_sha256=behavior_sha256)
+            try:
+                outputs = [runner.run(job, record, success_only) for job in jobs]
+            finally:
+                runner.close()
+    for row, _, _ in outputs:
+        row.update(metadata)
+    return outputs, time.perf_counter() - start, renderer
+
+
+def evaluation_shard(arms, bundles, config):
+    start = time.perf_counter()
+    from core.rollout import evaluation_runner
+
+    with tempfile.TemporaryDirectory(prefix="rollout-egl-") as folder:
+        device, settings, renderer = _rollout_runtime(config, folder)
+        with evaluation_runner(arms, device, config.num_envs, config.render_on_demand, settings) as run:
+            outputs = list(run(bundles))
+    return outputs, time.perf_counter() - start, renderer
+
+
+def rollout_function(remote_app, root, checkpoint, config, noise_checkpoint=None, *,
+                     max_containers=DEFAULT_MAX_CONTAINERS, worker=rollout_shard, files=()):
+    return remote_app.function(image=image_for(root, checkpoint, config, noise_checkpoint, files=files),
+                               cpu=config.cpu, memory=config.memory,
+                               gpu=config.gpu, timeout=ROLLOUT_TIMEOUT, serialized=True,
+                               single_use_containers=True, max_containers=max_containers)(worker)
+
+
+def slim_weights(ckpt):
+    return dict(phase="train", model={**ckpt["model"], **(ckpt.get("ema") or {})},
+                config=ckpt["config"], norm=ckpt["norm"], tokenizer=ckpt["tokenizer"])
+
+
+def slim_checkpoint(source, target):
+    import torch
+    from core.policies import read_tiny
+
+    ckpt, digest = read_tiny(source)
+    torch.save(slim_weights(ckpt), target)
+    return digest
+
+
+def _worker_signature(config):
+    return dict(asdict(config), mujoco_gl="egl" if config.gpu else os.environ.get("MUJOCO_GL", "egl"))
+
+
+def _mount_policies(specs, folder):
+    from core.policies import checkpoint_digest, dsrl_digest, dsrl_paths
+
+    arms, digests, bases, files = {}, {}, {}, []
+    for spec in specs:
+        if spec.startswith("dsrl:"):
+            source, noise_source = dsrl_paths(spec)
+        elif spec.startswith(("tiny:", "recap:")):
+            source, noise_source = Path(spec.split(":", 1)[1]).expanduser(), None
+        else:
+            raise ValueError("Modal rollout supports TinyVLA checkpoints")
+        if source not in bases:
+            name = f"tiny-{len(bases)}.pt"
+            target, mounted = folder / name, f"/checkpoints/{name}"
+            bases[source] = mounted, slim_checkpoint(source, target)
+            files.append((target, mounted))
+        mounted, base_digest = bases[source]
+        kind = "recap" if spec.startswith("recap:") else "tiny"
+        worker_spec, digest = f"{kind}:{mounted}", base_digest
+        if noise_source is not None:
+            name = f"noise-{len(arms)}.pt"
+            target, mounted = folder / name, f"/checkpoints/{name}"
+            shutil.copyfile(noise_source, target)
+            files.append((target, mounted))
+            worker_spec = f"dsrl:{worker_spec}@{mounted}"
+            digest = dsrl_digest(base_digest, checkpoint_digest(target))
+        arms[spec], digests[spec] = (worker_spec, base_digest), digest
+    return arms, digests, files
+
+
+def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, max_containers):
+    from core.rollout import job_key
+    from infra.spend import reserve
+
+    signature = _worker_signature(config)
+    start = time.perf_counter()
+    seconds, episodes = 0., 0
+    total = sum(len(keys) for _, keys in shards)
+    for wave in itertools.batched(shards, max_containers):
+        calls, keys = zip(*wave)
+        pending = set().union(*keys)
+        expected_episodes = len(pending)
+        durations = []
+        estimated = max(rollout_reservation(config, len(wave)), rollout_charge(config, [], expected_episodes))
+        remote_app = modal.App("microvla-rl")
+        remote = build(remote_app)
+        with reserve(spend_cap, estimated, app_name=remote_app.name) as receipt:
+            with (nullcontext() if quiet else modal.enable_output()), remote_app.run():
+                for outputs, duration, renderer in remote.starmap(calls, order_outputs=False):
+                    if not outputs:
+                        raise RuntimeError("Modal returned an empty rollout shard")
+                    durations.append(duration)
+                    seconds += duration
+                    share = duration * config.hourly_cost / (3600 * len(outputs))
+                    for row, trajectory, video in outputs:
+                        spec, digest = policies[row["policy_spec"]]
+                        if row["checkpoint_sha256"] != digest:
+                            raise ValueError("Rollout worker checkpoint disagrees with the submitted policy")
+                        key = job_key(spec, row)
+                        if key not in pending:
+                            raise RuntimeError(f"Unexpected or duplicate Modal rollout result for {key}")
+                        pending.remove(key)
+                        prior = results.rows.get(key, {})
+                        row.update(policy_spec=spec, modal_renderer=renderer, modal_worker=signature,
+                                   modal_cost=prior.get("modal_cost", 0.) + share)
+                        results.commit(row, trajectory, video)
+                        episodes += 1
+                        if not quiet:
+                            print(f"{episodes}/{total} episodes", flush=True)
+            if pending or len(durations) != len(wave):
+                raise RuntimeError("Modal returned an incomplete rollout wave")
+            receipt(sum(durations) * config.hourly_cost / 3600)
+    if not quiet:
+        throughput = 60 * episodes / (time.perf_counter() - start)
+        print(f"{episodes} episodes, {throughput:.2f} episodes/min, "
+              f"estimated compute ${seconds * config.hourly_cost / 3600:.4f}", flush=True)
+
+
+def collect_modal(results, spec, jobs, record=False, success_only=False, shard_size=10, *, quiet=False,
+                  config=RolloutConfig(), spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS):
+    from core.rollout import job_key, rollout_groups, same_shard
+
+    if not spec.startswith(("tiny:", "recap:", "dsrl:")):
+        raise ValueError("Modal rollout supports TinyVLA checkpoints")
+    if min(shard_size, max_containers) < 1:
+        raise ValueError("Shard size and maximum containers must be positive")
+    signature = _worker_signature(config)
+    for job in jobs:
+        row = results.rows.get(job_key(spec, job))
+        if row is not None:
+            worker = row.get("modal_worker")
+            legacy = worker is None and not ("group_id" in job or job.get("verify_reset"))
+            if not legacy and worker != signature:
+                raise ValueError("Cached Modal rollout uses a different or unverified worker configuration")
+    pending = list(results.pending(spec, jobs, record, success_only))
+    if any("group_id" in job for job in jobs):
+        pending_keys = {job_key(spec, job) for job in pending}
+        groups = []
+        for group in rollout_groups(jobs):
+            keys = [job_key(spec, job) for job in group]
+            if pending_keys.intersection(keys) or not same_shard([results.rows.get(key, {}) for key in keys]):
+                groups.append(group)
+        chunks = ([job for group in batch for job in group]
+                  for batch in itertools.batched(groups, max(1, shard_size // 4)))
+    else:
+        chunks = itertools.batched(pending, shard_size)
+    chunks = list(chunks)
+    if not chunks:
+        return
+    with tempfile.TemporaryDirectory(prefix="microvla-modal-") as folder:
+        arms, digests, files = _mount_policies([spec], Path(folder))
+        worker_spec, base_digest = arms[spec]
+
+        def build(remote_app):
+            return rollout_function(remote_app, microvla_root(), None, config, max_containers=max_containers, files=files)
+
+        shards = [((worker_spec, chunk, record, success_only, config, base_digest),
+                   {job_key(spec, job) for job in chunk}) for chunk in chunks]
+        _collect_waves(results, shards, build, {worker_spec: (spec, digests[spec])},
+                       config, quiet, spend_cap, max_containers)
+
+
+def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConfig(),
+                             spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS):
+    from core.rollout import job_key, pending_evaluation
+
+    if min(shard_size, max_containers) < 1:
+        raise ValueError("Shard size and maximum containers must be positive")
+    pending = list(pending_evaluation(results, bundles, _worker_signature(config)))
+    if not pending:
+        return
+    with tempfile.TemporaryDirectory(prefix="microvla-modal-") as folder:
+        arms, digests, files = _mount_policies(dict.fromkeys(spec for spec, _ in pending[0]), Path(folder))
+
+        def build(remote_app):
+            return rollout_function(remote_app, microvla_root(), None, config, max_containers=max_containers,
+                                    worker=evaluation_shard, files=files)
+
+        shards = [((arms, chunk, config), {job_key(spec, job) for bundle in chunk for spec, job in bundle})
+                  for chunk in itertools.batched(pending, shard_size)]
+        _collect_waves(results, shards, build, {spec: (spec, digest) for spec, digest in digests.items()},
+                       config, False, spend_cap, max_containers)
+
+
+@app.local_entrypoint()
+def main(policy: str, out: str, suite: str = "libero_spatial", tasks: str = "0-9",
+         inits: str = "bench:0-19", noise_seed: int = 0, shard_size: int = 10,
+         record: bool = False, success_only_record: bool = False, smoke: bool = False,
+         cpu: float = CPU, memory: int = 0, num_envs: int = 1, gpu: str = "", lp_threads: int = 0,
+         render_every_step: bool = False, grpo_pilot: bool = False, record_images: bool = False,
+         spend_cap: float = DEFAULT_CAP, max_containers: int = DEFAULT_MAX_CONTAINERS,
+         sde_sigma_scale: float = .3, sde_times: str = "0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9"):
+    record = record or record_images
+    if success_only_record and not record:
+        raise ValueError("Combine --success-only-record with --record")
+    # The modal CLI may start in its own venv; import the local model with microVLA's Python packages.
+    if modal.is_local():
+        root = microvla_root()
+        if ".venv" not in sys.prefix:
+            site.addsitedir(str(root / ".venv" / "lib" / "python3.12" / "site-packages"))
+    from core.rollout import Results, index_range, make_jobs
+
+    config = RolloutConfig(cpu, memory or max(MEMORY, num_envs * 2048), num_envs, gpu or None,
+                           lp_threads or None, not render_every_step)
+    if grpo_pilot:
+        from core.protocols import training_jobs, write_manifest
+
+        if smoke or success_only_record or suite != "libero_spatial" or policy.startswith("dsrl:"):
+            raise ValueError("The GRPO pilot records all replicas on LIBERO-Spatial")
+        from core.policies import sde_indices
+
+        times = [float(t) for t in sde_times.split(",")] if isinstance(sde_times, str) else sde_times
+        sde = dict(sigma_scale=sde_sigma_scale, times=times)
+        sde_indices(**sde)
+        jobs = training_jobs(-1, noise_seed, 1, 1, index_range(tasks), sde=sde)
+        record = True
+    else:
+        jobs = make_jobs(suite, index_range(tasks), inits, noise_seed)
+    recorded_jobs = [dict(job, record_images=True) for job in jobs] if record_images else jobs
+    with Results(out) as results:
+        if grpo_pilot:
+            write_manifest(Path(out) / "manifest.json", jobs)
+        tick = time.perf_counter()
+        collect_modal(results, policy, recorded_jobs[:1] if smoke else recorded_jobs, record, success_only_record, shard_size,
+                      config=config, spend_cap=spend_cap, max_containers=max_containers)
+        if grpo_pilot:
+            from scripts.rl_loop import verify_group_resets
+            from core.rollout import atomic_bytes, job_key
+
+            if list(results.pending(policy, recorded_jobs, record=True)):
+                raise RuntimeError("Incomplete GRPO pilot")
+            rows = [results.rows[job_key(policy, job)] for job in jobs]
+            verify_group_resets(jobs, rows)
+            cost = sum(row["modal_cost"] for row in rows)
+            summary = dict(episodes=len(rows), estimated_modal_cost=cost, estimated_cost_per_episode=cost / len(rows),
+                           elapsed_seconds_this_invocation=time.perf_counter() - tick,
+                           shard_bytes=sum((results.out / row["trajectory"]).stat().st_size for row in rows),
+                           behavior_sha256=rows[0]["checkpoint_sha256"])
+            atomic_bytes(results.out / "pilot.json", (json.dumps(summary, indent=2) + "\n").encode())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--policy", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--suite", default="libero_spatial")
+    parser.add_argument("--tasks", default="0-9")
+    parser.add_argument("--inits", default="bench:0-19")
+    parser.add_argument("--noise-seed", type=int, default=0)
+    parser.add_argument("--shard-size", type=int, default=10)
+    parser.add_argument("--cpu", type=float, default=CPU)
+    parser.add_argument("--memory", type=int, default=0, help="MiB, defaults to sizing by environment count")
+    parser.add_argument("--num-envs", type=int, default=1)
+    parser.add_argument("--gpu", choices=("T4", "L4"), default="")
+    from core.policies import add_sde_args
+
+    add_sde_args(parser)
+    parser.add_argument("--spend-cap", type=float, default=DEFAULT_CAP)
+    parser.add_argument("--max-containers", type=int, default=DEFAULT_MAX_CONTAINERS)
+    parser.add_argument("--lp-threads", type=int, default=0, help="llvmpipe threads per simulator")
+    for flag in ("record", "record-images", "success-only-record", "smoke", "render-every-step", "grpo-pilot"):
+        parser.add_argument(f"--{flag}", action="store_true")
+    main(**vars(parser.parse_args()))
