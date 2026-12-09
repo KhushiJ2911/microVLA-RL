@@ -1,0 +1,11 @@
+**MUST-FIX**
+
+1. **Items 3 and 4 — Missing receipts bypass the per-seed gate.** If the three trained checkpoints are copied without their `training.json` files, practice evaluation finds no seed and treats the run as pilot practice. It can spend on 200 starts despite a 100-start PLAN amendment, then exit successfully without checking collapse or RECAP good > bad. Require a matching receipt for every non-v1 practice checkpoint before submission. Add a regression asserting zero Modal submissions when receipts are absent. `core/evaluate.py:226`, `core/evaluate.py:313`, `core/evaluate.py:385`
+
+2. **Item 5 — A completed final can spend again under the same run ID.** If `summary.json`, `results.jsonl`, and the marker survive but `commits/results.jsonl` is missing or truncated, reopening `Results` creates or repairs the journal. Collection then resubmits the missing starts and can overwrite the completed outcomes. Check completion before collection. A completed run with inconsistent artifacts should stop with zero submissions. Preserve resume for genuinely interrupted runs. `core/rollout.py:382`, `core/evaluate.py:345`, `core/evaluate.py:358`, `core/evaluate.py:395`
+
+3. **Item 5 — Analysis trusts whichever admission files accompany `--results`.** It reads `arms.json`, `lock.json`, and `run-id.json` from the input directory and takes the selection digest from that same marker. A different internally consistent bundle can therefore pass as the admitted final. Anchor analysis to the canonical final marker and frozen selection. Add a case where an alternate bundle is internally consistent but differs from the canonical admission. `experiments/05_comparison/analysis.py:133`, `experiments/05_comparison/analysis.py:138`, `core/protocols.py:33`
+
+4. **Item 1 — A finite stored proposal can become an infinite training target.** A correctly shaped float64 prefix containing `1e100` passes sealing and overflows when replay assigns it to float32. Enforce the recorder’s float16 proposal dtype or validate finiteness after conversion to the training dtype. Add a proposal-only corruption case that must fail before receipt creation. `core/rollout.py:155`, `methods/recap.py:115`, `methods/recap.py:342`
+
+Static review only. No shell commands, project code, tests, or Modal jobs ran.

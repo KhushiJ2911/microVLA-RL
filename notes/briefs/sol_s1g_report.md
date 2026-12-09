@@ -1,0 +1,8 @@
+Fixed all four S1g findings and the RECAP fixture. No tests, project code, or Modal jobs ran.
+
+- **Practice evaluation** requires a matching `training.json` for every non-v1 checkpoint before submission. Regression cases remove one or all three receipts and assert zero Modal submissions. [Tests](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_evaluate.py:487)
+- **Final evaluation** checks completion before opening the commits journal for repair. Tests cover a missing journal, a torn final line, and truncation at a line boundary. Each case asserts zero submissions and unchanged published artifacts. The interrupted-run test now includes a torn line and verifies resume under the same marker. [Tests](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_evaluate.py:367)
+- **Analysis** uses the admission files in `runs/stage1/final` and verifies them against the frozen selection. Tests reject an internally consistent alternate bundle and a marker rebuilt with a different selection digest. [Tests](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_evaluate.py:328)
+- **Pool sealing** requires the recorder’s `float16` proposal dtype. Euler and Flow-SDE regression cases put `1e100` in a `float64` proposal prefix and assert that no receipt is created. [Tests](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_recap.py:388)
+
+The fixture now keeps the replay arrays and tampered JSONL bytes in separate variables. S1f added proposal-corruption cases in the same test. The reported S1e failures already show the shadowing, and the checkout has no separate S1e and S1f revisions for a direct diff.

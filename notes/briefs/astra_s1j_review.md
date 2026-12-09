@@ -1,0 +1,7 @@
+**MUST-FIX**
+
+1. **An interrupted final can spend on remaining Modal jobs after a committed audit clip is lost.** If a v1 MP4 from a fully committed start is missing or corrupt at resume, the evaluator skips that start, submits the remaining work, and discovers the damage only at finalization. Verify already-committed audit clips under the results lock before collection. Cover this with an interrupted run that has both a damaged clip and pending starts, and assert zero new submissions. [core/rollout.py:452](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/core/rollout.py:452) · [core/evaluate.py:386](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/core/evaluate.py:386) · [core/evaluate.py:424](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/core/evaluate.py:424)
+
+Both S1i fixes are present. The run ID binds the audit seed and count before collection, and resume rejects a mismatch. Finalization and analysis hash every locked source clip, including v1, before publishing their respective outputs. [core/stage_evidence.py:234](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/core/stage_evidence.py:234) · [core/evaluate.py:383](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/core/evaluate.py:383) · [core/stage_audit.py:28](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/core/stage_audit.py:28) · [core/stage_audit.py:97](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/core/stage_audit.py:97)
+
+Static review only. I used `nl` to read the three briefs. No project code, tests, or Modal jobs ran, and no files changed.

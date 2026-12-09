@@ -396,3 +396,38 @@ Workspace compute so far (`modal billing summary`, 2026-12-10, all sessions this
    was wrong.
 4. New locked final test: deferred until the PLAN's power analysis sets its size (spec order). Will be created before any
    phase-2 training (not yet created).
+
+## 2026-12-10 — PLAN v2, decisions, Stage 1 code (no experiment spend)
+- User rule: no local compute at all. Tests now run on Modal (`python -m infra.modal_tests`): first run 114 passed,
+  1 skipped, $0.0134 (190 worker-seconds).
+- Astra red-team of PLAN v1 (notes/briefs/astra_p0b_plan_review.md): 7 MUST-FIX items, all applied in PLAN v2 (pairing
+  and inference scope, a withdrawn 4-point power claim, the decision rule, a real compute cap, gates on deployed
+  checkpoints, costs, spec checkpoints).
+- MDE (80% power, α = .01, per-seed SD 2–3 points): 5 seeds 5.3–7.9 points, 8 seeds 3.2–4.8. **User chose 8 seeds.**
+  Stage 1 estimate ≈ $31.7 (superseded below: $39.05 with per-seed practice gates).
+- Credits: November $94.73 used, December so far $32.10, billed $0. The remaining balance isn't visible from the
+  CLI; asked the user.
+- Sol S1a: fixed RECAP (label_embed in the time condition, dropout, own lr, outside the EMA, CFG, legacy loader),
+  SFT-continue, matched budgets, gates, group spend reconciliation. Astra S1a review: 3 MUST-FIX (failed gates still
+  publish checkpoints; pool not bound to its seed and to v1; β missing from one Modal identity path), sent to Sol
+  (S1c) together with the S1b build.
+- Round-1 sharing (Stage 2): Astra says it's valid for GRPO/PPO and for RFT/RECAP training if the pool is collected
+  with Flow-SDE and the full likelihood fields are recorded. It is **not** valid for DSRL (Euler, initial-noise
+  policy), so DSRL collects its own round 1. Awaiting the user's decision. The pool collector will support both
+  samplers.
+- User approved round-1 sharing (Stage 2 GRPO/PPO reuse 200 preselected groups of the Stage 1 Flow-SDE pool). DSRL:
+  its own round 1 on the identical 200 starts and replica indices, with the same budgets and Euler deployment
+  (PLAN §1.3a). Added the pool-sampler parity gate (v1 Euler vs v1 Flow-SDE on the practice test).
+
+## 2026-12-10 — Review rounds S1c–S1f (no experiment spend)
+- Astra S1c (5 MUST-FIX): pool default sampler, sampler-parity gate on the practice lock and precision, Flow-SDE
+  receipt validation, final admission bound to the frozen recipe and practice gates, gate-failure tests. Modal tests
+  independently confirmed the gate-test bug (2 failed, AttributeError gate_pack).
+- Sol S1d fixed them → Modal: 163 passed, 1 skipped ($0.0269). Astra S1d: 3 still open (shard numeric validation,
+  critic budget not pinned, selection path overridable) + costs missing per-seed practice gates.
+- Sol S1e fixed them (critic pinned: 300 steps/fold, 5 folds, lr 1e-3, batch 256, bf16 features; one selection file
+  + sha256). Astra S1e audit: 4 more (validate proposal[:m]; enforce the PLAN starts-per-task before spend; stop on a
+  failed per-seed gate; bind locks/final run/analysis via a checkpoint-hash arm mapping) → Sol S1f in progress.
+- Stage 1 cost (PLAN §4, recomputed after the audit): **$39.05** with full 200-start per-seed practice gates, $36.13
+  with 100. Pending user decisions: practice gate size, keep 400 steps, keep 1,600 episodes, credit balance.
+- Modal test runs so far: ≈ $0.08 total.
