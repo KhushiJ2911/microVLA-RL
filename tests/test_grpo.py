@@ -52,6 +52,44 @@ def test_euler_identity_and_sde_replay(synthetic_replay):
             torch.testing.assert_close(shuffled_record[key], record[key][shuffled])
 
 
+def test_cpu_flow_sde_uses_fp32_euler_updates_at_unselected_steps(synthetic_replay, monkeypatch):
+    base, _, _, data = synthetic_replay
+    policy = load_policy(f"tiny:{base}", "cpu")
+    batch = policy.collate(observations(data)[:1])
+    generator = torch.Generator().manual_seed(17)
+    noise = policy.sample_noise(1, generator)
+    cached_velocity = policy.model.cached_velocity
+    calls = []
+
+    def trace(x, t, *prefix):
+        velocity = cached_velocity(x, t, *prefix)
+        calls.append((x.clone(), t.clone(), velocity.clone(), torch.is_autocast_enabled("cpu")))
+        return velocity
+
+    monkeypatch.setattr(policy.model, "cached_velocity", trace)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        euler, _ = policy.act(batch, noise=noise)
+        hybrid, _, record = policy.act(batch, noise=noise, generator=generator, sde=FLOW_SDE)
+
+    n = policy.flow_steps
+    assert len(calls) == 2 * n
+    assert all(x.dtype == t.dtype == v.dtype == torch.float32 and not amp for x, t, v, amp in calls)
+    euler_path, hybrid_path = calls[:n], calls[n:]
+    selected = record["t_index"].item()
+    for i, ((x_euler, t_euler, v_euler, _), (x_hybrid, t_hybrid, v_hybrid, _)) in enumerate(
+            zip(euler_path, hybrid_path, strict=True)):
+        next_euler = euler_path[i + 1][0] if i + 1 < n else euler
+        next_hybrid = hybrid_path[i + 1][0] if i + 1 < n else hybrid
+        assert torch.equal(next_euler, x_euler - v_euler / n)
+        if i == selected:
+            assert torch.equal(next_hybrid, record["y"])
+        else:
+            assert torch.equal(t_euler, t_hybrid)
+            assert torch.equal(next_hybrid, x_hybrid - v_hybrid / n)
+        if i <= selected:
+            assert torch.equal(x_euler, x_hybrid)
+
+
 @pytest.mark.parametrize("rewards,expected", [
     ([1, 1, 1, 1], [0, 0, 0, 0]), ([0, 0, 0, 0], [0, 0, 0, 0]),
     ([1, 0, 1, 0], [1, -1, 1, -1]), ([1, 0, 0, 0], [3**0.5, -3**-.5, -3**-.5, -3**-.5]),

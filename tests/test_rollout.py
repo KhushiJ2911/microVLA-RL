@@ -2,6 +2,7 @@ import hashlib
 import os
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -15,6 +16,7 @@ from core.rollout import (
     Results, VectorRunner, _Episode, chunk_seed, job_key, make_jobs, read_trajectory, run_episode, setup_threads,
     trajectory_bytes,
 )
+from test_posttrain import synthetic_replay  # noqa: F401
 
 
 def test_trajectory_npz_round_trip(tmp_path):
@@ -95,6 +97,119 @@ def test_short_libero_episode(tiny_checkpoint, libero_env):
     assert data["images"].dtype == np.uint8 and data["proposal"].dtype == np.float16
     assert data["done"][-1] and not data["done"][:-1].any()
     assert bool(data["reward"].any()) == row["success"]
+
+
+@pytest.mark.parametrize(("success", "predicate_trace"), [
+    (True, [True] + [False] * 9),
+    (True, [True] * 10),
+    (True, [False] + [True] * 9),
+    (False, []),
+], ids=["transient", "persistent", "recovered", "failure"])
+def test_stage_success_hold_preserves_policy_stream(monkeypatch, success, predicate_trace):
+    actions = np.ones((4, 7), dtype=np.float32)
+    actions[:, -1] = [-1, -.5, .625, -1]
+    image_key = "observation.images.image"
+
+    class Cameras:
+        def __init__(self, env):
+            self.env = env
+
+        @contextmanager
+        def stepping(self, decision):
+            self.env.camera_gate = decision
+            try:
+                yield
+            finally:
+                self.env.camera_gate = None
+
+        def finish(self, obs):
+            obs.update(self.env.observation())
+
+    monkeypatch.setattr(envs, "OnDemandCameras", Cameras)
+    monkeypatch.setattr(envs, "reset", lambda env, *_: env.observation())
+    monkeypatch.setattr(envs, "settled_pose_hash", lambda env: str(env.observation()[image_key][0, 0, 0, 0]))
+    monkeypatch.setattr(envs, "task_text", lambda _: "task")
+    monkeypatch.setattr(envs, "audit_frame", lambda env: env.capture())
+    job = dict(suite="libero_spatial", task_id=0, init=("random", 1), noise_seed=0, _stage_eval=True,
+               _eval=True, _fingerprint=True, verify_reset=True, _arm="v1")
+
+    def run(on_demand, frames):
+        domain = SimpleNamespace(done=False, ignore_done=False)
+        wrapped, held, queries, noise = [], [], [], []
+
+        def observation():
+            pixels = np.full((1, 2, 2, 3), len(wrapped), dtype=np.uint8)
+            return {image_key: pixels}
+
+        def step(batch):
+            assert batch.shape == (1, 7) and not domain.done
+            wrapped.append(batch[0].copy())
+            domain.done = len(wrapped) == 3
+            won = domain.done and success
+            obs = observation()
+            if env.camera_gate is not None:
+                obs[image_key].fill(255)
+            return obs, [0], [won], [False], {"is_success": [won]}
+
+        def inner_step(action):
+            assert not domain.done and domain.ignore_done
+            held.append(action.copy())
+
+        def predicate():
+            queries.append(len(held))
+            return predicate_trace[len(held) - 1]
+
+        def capture():
+            assert env.camera_gate is None
+            return np.full((256, 256, 3), len(wrapped) + len(held), dtype=np.uint8)
+
+        def act(batch, *, generator):
+            step_index = int(batch[0][image_key][0, 0, 0, 0])
+            noise.append(generator.initial_seed())
+            return torch.zeros((1, 2, 7)), actions[None, step_index:step_index + 2]
+
+        inner = SimpleNamespace(env=domain, step=inner_step, check_success=predicate)
+        raw = SimpleNamespace(init_state_id=0, _env=inner)
+        env = SimpleNamespace(num_envs=1, use_async_envs=False, step=step, call=lambda _: (3,), _envs=[raw],
+                              camera_gate=None, observation=observation, capture=capture)
+        policy = SimpleNamespace(reset=lambda: None, observe=lambda obs, _: obs, collate=lambda obs: obs, act=act,
+                                 name="tiny", checkpoint_sha256="checkpoint", horizon=2, n_exec=2,
+                                 needs_step_observations=False)
+        row, data = run_episode(policy, env, dict(job, _frames=frames), record=True, render_on_demand=on_demand)
+        assert domain.done and not domain.ignore_done
+        return row, data, wrapped, held, queries, noise
+
+    frames = []
+    row, data, wrapped, held, queries, noise = run(True, frames)
+    for on_demand, other_frames in ((True, None), (False, None), (False, [])):
+        comparison, other_data, other_wrapped, other_held, other_queries, other_noise = run(on_demand, other_frames)
+        timing_fields = {"wall_time_s", "mean_policy_latency_s"}
+        assert {k: v for k, v in row.items() if k not in timing_fields} == {
+            k: v for k, v in comparison.items() if k not in timing_fields}
+        assert data.keys() == other_data.keys()
+        for key in data:
+            np.testing.assert_array_equal(data[key], other_data[key])
+        np.testing.assert_array_equal(wrapped, other_wrapped)
+        np.testing.assert_array_equal(held, other_held)
+        assert queries == other_queries and noise == other_noise
+        if other_frames is not None:
+            np.testing.assert_array_equal(frames, other_frames)
+
+    assert row["success"] is success
+    assert row["persistent_success"] is bool(predicate_trace and predicate_trace[-1])
+    assert row["success_trace"] == predicate_trace
+    assert len(held) == len(predicate_trace) and queries == list(range(1, len(held) + 1))
+    for hold in held:
+        assert hold.shape == (7,) and hold.dtype == actions.dtype and hold[-1] == .625
+        np.testing.assert_array_equal(hold[:-1], np.zeros(6))
+    np.testing.assert_array_equal(wrapped, actions[:3])
+    assert len(frames) == 1 + len(wrapped) + len(held)
+    assert all(frame.shape == (256, 256, 3) for frame in frames)
+    assert [int(frame[0, 0, 0]) for frame in frames] == list(range(len(frames)))
+    assert row["episode_length"] == 3 and row["policy_calls"] == 2 and data["m"].tolist() == [2, 1]
+    assert row["actions_sha256"] == hashlib.sha256(actions[:3].tobytes()).hexdigest()
+    assert row["mean_abs_action"] == pytest.approx(np.abs(actions[:3]).mean())
+    assert row["gripper_flips"] == 1
 
 
 @pytest.mark.parametrize("libero_env", [(4, 128), (0, 128)], ids=["task4", "task0"], indirect=True)
@@ -207,24 +322,30 @@ def test_render_on_demand_bitwise(libero_env, monkeypatch):
 
     monkeypatch.setattr(mujoco, "mjr_render", count_render)
 
-    def collect(env, on_demand):
-        episode = _Episode(env, job, 5, on_demand)
+    def collect(env, on_demand, audit_frames=None):
+        episode = _Episode(env, dict(job, verify_reset=True, _stage_eval=audit_frames is not None, _frames=audit_frames),
+                           5, on_demand)
         observations, status = [episode.obs], []
         for chunk in np.split(actions, 3):
             obs, *flags = episode.execute(chunk)
             status.append(flags)
             if obs is not None:
                 observations.append(obs)
-        return observations, status
+        return observations, status, (episode.pose_hash, envs.settled_pose_hash(env))
 
-    legacy, legacy_status = collect(libero_env, False)
+    legacy, legacy_status, legacy_poses = collect(libero_env, False)
     assert len(renders) > 2 * 13
     libero_env.close()
     renders.clear()
     fresh = envs.make_env("libero_spatial", 0, resolution=256)
     try:
-        on_demand, on_demand_status = collect(fresh, True)
+        on_demand, on_demand_status, on_demand_poses = collect(fresh, True)
         assert len(renders) == 2 * len(on_demand) == 6
+        renders.clear()
+        audit_frames = []
+        recorded, recorded_status, recorded_poses = collect(fresh, True, audit_frames)
+        assert len(renders) == 2 * len(recorded) + len(audit_frames)
+        assert len(audit_frames) == 14 and all(frame.shape == (256, 256, 3) for frame in audit_frames)
         renders.clear()
         frames = []
         video = _Episode(fresh, {**job, "_frames": frames, "max_steps": 2}, 5, True)
@@ -233,12 +354,14 @@ def test_render_on_demand_bitwise(libero_env, monkeypatch):
         np.testing.assert_array_equal(frames[0], legacy[0]["observation.images.image"][0])
     finally:
         fresh.close()
-    assert legacy_status == on_demand_status
-    for old, new in zip(legacy, on_demand, strict=True):
-        assert old.keys() == new.keys()
+    assert legacy_status == on_demand_status == recorded_status
+    assert legacy_poses == on_demand_poses == recorded_poses
+    for old, demand, audit in zip(legacy, on_demand, recorded, strict=True):
+        assert old.keys() == demand.keys() == audit.keys()
         assert sum(value.shape == (1, 256, 256, 3) for value in old.values()) == 2
         for key in old:
-            np.testing.assert_array_equal(old[key], new[key], err_msg=key)
+            np.testing.assert_array_equal(old[key], demand[key], err_msg=key)
+            np.testing.assert_array_equal(old[key], audit[key], err_msg=key)
 
 
 class _SmallSimulator:
@@ -262,10 +385,43 @@ class _SmallSimulator:
             assert command == "step" and len(value) == self.n_exec
             m = min(len(value), self.remaining)
             self.remaining -= m
-            self.result = (self.obs if self.remaining else None, m, False, self.remaining == 0), None
+            self.result = (self.obs if self.remaining else None, m, False, self.remaining == 0), None, []
 
     def receive(self):
         return self.result
+
+
+def test_stage_flow_sde_record_retains_reusable_transition(synthetic_replay, monkeypatch):
+    import json
+
+    from core.policies import FLOW_SDE, SDE_FIELDS
+    from core.protocols import stage_collection_jobs
+
+    base, _, _, observations = synthetic_replay
+    job, = make_jobs("libero_spatial", [0], "random:12-12", 99, max_steps=7)
+    job.update(group_id="one", reset_seed=12, replica_id=0, verify_reset=True)
+    job, = stage_collection_jobs({"jobs": [job]}, "flow-sde")
+    monkeypatch.setattr(rollout, "_SimProcess", _SmallSimulator)
+    runner = VectorRunner(f"tiny:{base}", "cpu", 1)
+    monkeypatch.setattr(runner.policy, "observe", lambda *_: {key: observations[key][0]
+                                                            for key in ("images", "state", "tokens")})
+    (row, payload, _), = list(runner.run_many([job], record=True))
+    data = read_trajectory(payload)
+    assert set(SDE_FIELDS).issubset(data)
+    assert data["images"].shape[0] == data["state"].shape[0] == data["tokens"].shape[0] == 2
+    assert data["proposal"].shape == data["executed_actions"].shape == (2, 5, 7)
+    assert data["m"].tolist() == [5, 2]
+    assert data["done"].tolist() == [False, True] and data["reward"].tolist() == [0, 0]
+    assert data["chunk_seed"].tolist() == [chunk_seed(job, i) for i in range(2)]
+    assert data["task_id"].tolist() == [0, 0]
+    assert row["sampler"] == data["sampler"].item() == "flow-sde"
+    assert json.loads(data["sampler_settings"].item()) == dict(FLOW_SDE, times=list(FLOW_SDE["times"]))
+    for field in (*rollout.GROUP_FIELDS, *rollout.SETTLED_FIELDS, "behavior_sha256"):
+        assert row[field] == data[field].item()
+    batch = runner.policy.collate([{key: data[key][i] for key in ("images", "state", "tokens")} for i in range(2)])
+    transitions = {key: torch.from_numpy(data[key]) for key in SDE_FIELDS}
+    logp, _ = runner.policy.logprob(batch, transitions)
+    torch.testing.assert_close(logp, transitions["logp_old"], atol=1e-4, rtol=0)
 
 
 def test_vector_rollout_keeps_job_noise(tiny_checkpoint, monkeypatch):
@@ -319,8 +475,8 @@ def test_vector_evaluation_keeps_each_jobs_arms_in_one_slot(tiny_checkpoint, mon
     jobs = make_jobs("libero_spatial", [0], "random:3", 9, max_steps=2)
     bundles = []
     for job in jobs:
-        job.update(_fingerprint=True, _eval=True, verify_reset=True)
-        bundles.append([(tiny_checkpoint, job), (tiny_checkpoint, dict(job, sde=FLOW_SDE))])
+        job.update(_fingerprint=True, _eval=True, _stage_eval=True, _arm="euler", verify_reset=True)
+        bundles.append([(tiny_checkpoint, job), (tiny_checkpoint, dict(job, sde=FLOW_SDE, _arm="flow-sde"))])
     with rollout.evaluation_runner({tiny_checkpoint: (tiny_checkpoint, None)}, "cpu", 2, True) as run:
         rows = [row for row, _, _ in run(bundles)]
     assert len(slots) == 2
@@ -330,4 +486,6 @@ def test_vector_evaluation_keeps_each_jobs_arms_in_one_slot(tiny_checkpoint, mon
         euler, sde = [row for row in rows if row["init"] == list(job["init"])]
         assert euler["noise_sha256"] == sde["noise_sha256"]
         assert euler["settled_obs_sha256"] == sde["settled_obs_sha256"]
+        assert euler["first_frame_sha256"] == sde["first_frame_sha256"]
+        assert (euler["arm"], sde["arm"]) == ("euler", "flow-sde")
         assert rollout.same_shard([euler, sde])

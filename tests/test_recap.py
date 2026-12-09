@@ -1,5 +1,6 @@
 from collections import Counter
 from contextlib import nullcontext
+from hashlib import sha256
 import json
 import random
 from types import SimpleNamespace
@@ -14,10 +15,11 @@ from infra import modal_app
 from infra import modal_posttrain
 from core import protocols
 from methods import recap
-from core.common import V1_CHECKPOINT
-from core.policies import checkpoint_digest, load_policy, read_tiny
-from methods.recap_policy import RecapVLA, conditioning
-from core.rollout import chunk_seed, shard_metadata
+from core.policies import (checkpoint_digest, flow_sde_mean, flow_sde_variance, gaussian_logprob, load_policy,
+                           read_tiny, sde_indices)
+from methods.recap_policy import (BAD, EMBED, GOOD, NULL, RecapModel, RecapVLA, drop_labels,
+                                  update_recap_ema)
+from core.rollout import chunk_seed, shard_metadata, trajectory_bytes
 from test_evaluate import modal_workers  # noqa: F401
 from test_posttrain import synthetic_replay  # noqa: F401
 
@@ -123,52 +125,136 @@ def test_advantages_use_future_or_terminal_and_strict_thresholds():
     assert metrics["terminal_bootstrap"]["decisions"] == 7
 
 
-def test_zero_init_matches_v1_forward_and_cached_sampler(tmp_path, synthetic_replay):
-    # Use the real v1 weights when available and a synthetic observation without a simulator.
-    fallback, _, _, _ = synthetic_replay
-    v1 = V1_CHECKPOINT if V1_CHECKPOINT.is_file() else fallback
-    base = load_policy(f"tiny:{v1}", "cpu")
-    conditioned = RecapVLA.load(v1, initialize=True)
-    model = conditioned.model_config
-    batch = dict(images=torch.ones(2, model.num_cameras, 3, model.image_size, model.image_size, dtype=torch.uint8),
-                 state=torch.zeros(2, model.state_dim), tokens=torch.full((2, conditioned.adapter.tok["length"]), 2))
-    noise = base.sample_noise(2, torch.Generator().manual_seed(4))
-    inputs = batch["images"], batch["state"], batch["tokens"]
-    t = torch.tensor([.2, .8])
+@pytest.fixture
+def tiny_models(synthetic_replay):
+    path, base, _, data = synthetic_replay
+    inputs = tuple(torch.from_numpy(data[key]) for key in ("images", "state", "tokens"))
+    noise = torch.from_numpy(data["proposal"]).float()
+    t = torch.tensor([.2, .8, .5])
     with torch.no_grad():
-        expected = base.model(*inputs, noise, t)
-        expected_actions = base.act(batch, noise=noise)
-        for label in (0, 1):
-            labels = torch.full((2,), label)
-            with conditioning(labels):
-                assert torch.equal(conditioned.model(*inputs, noise, t), expected)
-            proposal, commands = conditioned.act(dict(batch, label=labels), noise=noise)
-            assert torch.equal(proposal, expected_actions[0])
-            np.testing.assert_array_equal(commands, expected_actions[1])
+        # Make conditioning visible with randomly initialized expert weights.
+        base.final_norm.modulation.weight.normal_(generator=torch.Generator().manual_seed(11))
+    ckpt, _ = read_tiny(path)
+    ckpt["model"] = base.state_dict()
+    return base.eval(), RecapVLA(ckpt, initialize=True), ckpt, inputs, noise, t
 
-        # Simulate a trained EMA offset and round-trip the exact format mounted by Modal.
-        conditioned.model.label_offset[1, ::2] = 1
-    params = conditioned.trainable("vision+prefix")[0]["params"]
-    assert any(param is conditioned.model.label_offset for param in params)
-    assert not conditioned.model.tokens.weight.requires_grad
+
+def test_zero_init_matches_v1_forward_and_cached_velocity(tiny_models):
+    base, policy, _, inputs, noise, t = tiny_models
+    assert isinstance(policy.model, RecapModel)
+    assert policy.model.label_embed.weight.shape == (3, base.config.expert_width)
+    assert torch.count_nonzero(policy.model.label_embed.weight) == 0
+    with torch.no_grad():
+        expected = base(*inputs, noise, t).view(torch.uint8)
+        expected_cached = base.cached_velocity(noise, t, *base.prefix_cache(*inputs)).view(torch.uint8)
+        prefix = policy.model.prefix_cache(*inputs)
+        for label in (BAD, GOOD, NULL):
+            labels = torch.full((len(t),), label)
+            assert torch.equal(policy.model(*inputs, noise, t, labels=labels).view(torch.uint8), expected)
+            assert torch.equal(policy.model.cached_velocity(noise, t, *prefix, labels=labels).view(torch.uint8),
+                               expected_cached)
+
+
+def test_label_dropout_uses_seeded_training_rng():
+    labels = torch.arange(10_000) % 2
+    p = .2
+    torch.manual_seed(7)
+    result = drop_labels(labels, p)
+    torch.manual_seed(7)
+    assert torch.equal(result, drop_labels(labels, p))
+    null = result == NULL
+    expected = len(labels) * p
+    assert abs(null.sum().item() - expected) < 4 * (expected * (1 - p)) ** .5
+    assert torch.equal(result[~null], labels[~null])
+    assert torch.equal(drop_labels(labels, 0.), labels)
+    assert torch.all(drop_labels(labels, 1.) == NULL)
+
+
+def test_label_group_and_ema_exclusion(tiny_models):
+    _, policy, _, _, _, _ = tiny_models
+    lr, label_lr = 3e-5, 1e-3
+    optimizer = torch.optim.AdamW(policy.trainable("vision+prefix", label_lr=label_lr), lr=lr)
+    normal, label = optimizer.param_groups
+    embed = policy.model.label_embed.weight
+    assert label["lr"] == label_lr and len(label["params"]) == 1 and label["params"][0] is embed
+    assert normal["lr"] == lr
+    assert {id(p) for p in normal["params"]} == {id(p) for p in policy.parameters() if p.requires_grad and p is not embed}
+    assert not policy.model.tokens.weight.requires_grad
+    ema = {key: value.clone() for key, value in policy.model.state_dict().items()}
+    with torch.no_grad():
+        embed.fill_(2)
+        policy.model.action_out.bias.add_(1)
+    previous = ema["action_out.bias"].clone()
+    update_recap_ema(ema, policy.model, .999)
+    assert torch.equal(ema[EMBED], embed)
+    torch.testing.assert_close(ema["action_out.bias"], previous + .001)
+
+
+def test_cfg_endpoints_and_shared_prefix(tmp_path, tiny_models):
+    _, policy, _, inputs, noise, _ = tiny_models
+    with torch.no_grad():
+        policy.model.label_embed.weight[GOOD, ::2] = 1
+        policy.model.label_embed.weight[NULL, 1::2] = -.5
+    path = tmp_path / "recap.pt"
+    policy.save(path, {})
+    default = load_policy(f"recap:{path}", "cpu")
+    null = load_policy(f"recap:{path}@beta=0", "cpu")
+    guided = load_policy(f"recap:{path}@beta=1.5", "cpu")
+    bad = load_policy(f"recap-bad:{path}", "cpu")
+    batch = dict(zip(("images", "state", "tokens"), inputs, strict=True))
+    good_output, _ = default.act(dict(batch, label=torch.full((len(noise),), GOOD)), noise=noise)
+    null_output, _ = default.act(dict(batch, label=torch.full((len(noise),), NULL)), noise=noise)
+    bad_output, _ = default.act(dict(batch, label=torch.full((len(noise),), BAD)), noise=noise)
+    assert not torch.equal(good_output, null_output)
+    assert torch.equal(default.act(batch, noise=noise)[0], good_output)
+    assert torch.equal(null.act(batch, noise=noise)[0], null_output)
+    assert torch.equal(bad.act(batch, noise=noise)[0], bad_output)
+    calls = Counter()
+
+    def track(name):
+        def count(*_):
+            calls[name] += 1
+        return count
+
+    for model, multiplier in ((default, 1), (null, 2), (guided, 2)):
+        calls.clear()
+        with model.model.vision.register_forward_hook(track("prefix")), \
+                model.model.action_in.register_forward_hook(track("expert")):
+            model.act(batch, noise=noise)
+        assert calls == {"prefix": 1, "expert": multiplier * model.flow_steps}
+    arms, digests, files = modal_app._mount_policies([f"recap:{path}@beta=1.5", f"recap:{path}"], tmp_path)
+    assert len(files) == 1 and len(set(digests.values())) == 1
+    assert arms[f"recap:{path}@beta=1.5"][0].endswith("@beta=1.5")
+    assert arms[f"recap:{path}"][0].endswith("@beta=1.0")
+
+
+def test_legacy_checkpoint_layout_loads(tmp_path, tiny_models):
+    from core.policies import torch_save
+
+    base, _, ckpt, inputs, noise, _ = tiny_models
+    offset = torch.zeros(2, base.config.width)
+    offset[GOOD, ::2] = 1
+    with torch.no_grad():
+        base.layers[0].action.attn_norm.modulation.bias[-base.config.expert_width:].fill_(1)
     path, slim = tmp_path / "recap.pt", tmp_path / "slim.pt"
-    conditioned.save(path, {"ema": {"label_offset": conditioned.model.label_offset * 2}})
+    torch_save(path, {**ckpt, "model": {**ckpt["model"], "label_offset": offset},
+                      "ema": {"label_offset": offset * 2}})
     digest = modal_app.slim_checkpoint(path, slim)
     assert digest == checkpoint_digest(path)
-    deployed = load_policy(f"recap:{slim}", "cpu")
-    assert torch.equal(deployed.model.label_offset, conditioned.model.label_offset * 2)
+    deployed = load_policy(f"recap-legacy:{slim}", "cpu")
+    assert torch.equal(deployed.model.label_offset, offset * 2)
+    batch = dict(zip(("images", "state", "tokens"), inputs, strict=True))
     proposal, _ = deployed.act(batch, noise=noise)
-    for label in (0, 1):
-        explicit, _ = deployed.act(dict(batch, label=torch.full((2,), label)), noise=noise)
+    for label in (BAD, GOOD):
+        explicit, _ = deployed.act(dict(batch, label=torch.full((len(noise),), label)), noise=noise)
         assert torch.equal(proposal, explicit) == bool(label)
 
 
 def test_masked_flow_loss_ignores_unexecuted_suffix(synthetic_replay):
     path, _, _, data = synthetic_replay
-    policy = RecapVLA.load(path, initialize=True)
+    policy = RecapVLA.load(path, initialize=True, label_dropout=0.)
     with torch.no_grad():
-        action = policy.model.layers[0].action
-        action.attn_norm.modulation.bias[-policy.model_config.expert_width:].fill_(1)
+        policy.model.final_norm.modulation.weight.normal_(generator=torch.Generator().manual_seed(11))
     batch = policy.collate([{k: data[k][i] for k in ("images", "state", "tokens")} for i in range(3)])
     actions = torch.from_numpy(data["proposal"].astype(np.float32))
     batch.update(actions=actions, label=torch.tensor([0, 1, 1]), executed_count=torch.tensor([5, 2, 1]))
@@ -180,7 +266,7 @@ def test_masked_flow_loss_ignores_unexecuted_suffix(synthetic_replay):
     torch.manual_seed(5)
     assert torch.equal(loss, policy.loss(dict(batch, actions=change)))
     loss.mean().backward()
-    assert policy.model.label_offset.grad.abs().sum() > 0
+    assert policy.model.label_embed.weight.grad.abs().sum() > 0
 
 
 def test_label_flip_reports_only_executed_actions():
@@ -197,9 +283,9 @@ def test_label_flip_reports_only_executed_actions():
 
         def act(self, batch, *, noise):
             assert noise is self.noise
-            actions = np.full((len(noise), 16, 7), 20.)
+            actions = torch.full((len(noise), 16, 7), 20.)
             actions[:, :2] = .5
-            return None, actions * int(batch["label"][0])
+            return actions * int(batch["label"][0]), None
 
     replay = SimpleNamespace(sample=lambda n, _: [(None, None, None)] * n)
     assert recap.label_flip(Policy(), replay, 0) == dict(
@@ -255,6 +341,299 @@ def test_offline_cli_submits_matched_l4_arms_and_measured_receipts(tmp_path, mon
              for kind, mode in zip(("recap", "tiny"), recap.OFFLINE_MODES, strict=True)]
     assert len(evaluate.recap_arm_manifest(specs)) == 2
     assert json.loads((tmp_path / "recap/training.json").read_text())["recap"]["critic"]["oof_auc"] == .5
+
+
+@pytest.mark.parametrize("lr", modal_posttrain.STAGE_LRS)
+def test_stage_offline_settings_match_apart_from_data_and_recap_knobs(lr):
+    budget = dict(modal_posttrain.OFFLINE_SETTINGS, lr=lr)
+    settings = {}
+    for mode in modal_posttrain.STAGE_MODES:
+        args = SimpleNamespace(mode=mode, seed=100, value_steps=300, label_lr=1e-3, label_dropout=.2, **budget)
+        config = modal_posttrain.offline_settings(args, stage=True)
+        expected_knobs = (dict(value_steps=300, critic_folds=5, critic_lr=1e-3, critic_batch_size=256,
+                               critic_feature_precision="bf16", label_lr=1e-3, label_dropout=.2)
+                          if mode == "recap" else {})
+        assert {k: config.pop(k) for k in expected_knobs} == expected_knobs
+        assert config.pop("mode") == mode
+        assert config.pop("demo_frac") == (1. if mode == "sft-continue" else .25)
+        settings[mode] = config
+    assert settings["sft-continue"] == settings["rft"] == settings["recap"]
+
+
+def test_stage_recap_refuses_pilot_critic_step_override():
+    args = SimpleNamespace(mode="recap", seed=100, value_steps=301, label_lr=1e-3, label_dropout=.2,
+                           **modal_posttrain.OFFLINE_SETTINGS)
+    with pytest.raises(ValueError, match="pinned critic budget"):
+        modal_posttrain.offline_settings(args, stage=True)
+    assert modal_posttrain.offline_settings(args, stage=False)["value_steps"] == 301
+
+
+def test_stage_demo_selection_uses_v1_entire_training_split(tmp_path):
+    manifest = dict(image_size=128, fingerprint="v1-cache", val_episodes=[2],
+                    identity=dict(episodes=[dict(episode_index=i) for i in range(4)]))
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    assert modal_posttrain.stage_demo_ids(tmp_path, None, "v1-cache") == [0, 1, 3]
+    assert modal_posttrain.stage_demo_ids(tmp_path, [1], "v1-cache") == [1]
+    with pytest.raises(ValueError, match="v1's 128 px demo cache"):
+        modal_posttrain.stage_demo_ids(tmp_path, None, "other-cache")
+
+
+@pytest.mark.parametrize("sampler, corrupt", [
+    ("euler", None), ("flow-sde", None), ("flow-sde", "logp_old"), ("flow-sde", "s2"),
+    ("flow-sde", "replica_id"), ("flow-sde", "chunk_seed"), ("flow-sde", "wrong_variance"),
+    ("flow-sde", "executed_actions"), ("flow-sde", "nonfinite_logp"), ("flow-sde", "mu_old"),
+    ("flow-sde", "proposal"), ("euler", "proposal"), ("euler", "proposal_shape"),
+    ("flow-sde", "proposal_overflow"), ("euler", "proposal_overflow"),
+])
+def test_collect_stage_pool_resumes_and_packs_both_samplers(tmp_path, monkeypatch, synthetic_replay, sampler, corrupt):
+    from scripts import collect_pool
+
+    base, _, _, replay_arrays = synthetic_replay
+    v1 = checkpoint_digest(base)
+    monkeypatch.setattr(protocols, "V1_SHA256", v1)
+    monkeypatch.setattr(protocols, "TASKS", range(1))
+    monkeypatch.setattr(protocols, "POOL_PER_TASK", 2)
+    monkeypatch.setattr(protocols, "ROUND_ONE_PER_TASK", 1)
+    monkeypatch.setattr(protocols, "PRACTICE_PER_TASK", 2)
+    monkeypatch.setattr(protocols, "FINAL_PER_TASK", 1)
+    monkeypatch.setattr(protocols, "STAGE_AUDIT_PER_TASK", 1)
+    locks = protocols.stage_locks(list(range(50)), {}, 1)
+    locks_dir = tmp_path / "locks"
+    protocols.write_stage_locks(locks_dir, locks)
+    directory = tmp_path / "pool"
+    calls = []
+
+    def collect(results, spec, jobs, record, **kwargs):
+        assert record and kwargs["spend_cap"] == 4.
+        pending = list(results.pending(spec, jobs, record=True))
+        calls.append(len(pending))
+        metadata = shard_metadata()
+        worker = modal_app._worker_signature(kwargs["config"])
+        for job in pending[:4]:
+            actual_sampler = "flow-sde" if job.get("sde") else "euler"
+            done = np.arange(8) == 7
+            success = job.get("replica_id", 0) % 2 == 0
+            observations = {key: np.repeat(replay_arrays[key][:1], 8, axis=0) for key in recap.RecapReplay.obs_fields}
+            seeds = [chunk_seed(job, i) for i in range(8)]
+            shard = dict(**observations, task_id=np.zeros(8, dtype=int), m=np.full(8, 5),
+                         proposal=np.zeros((8, 16, 7), np.float16), executed_actions=np.zeros((8, 5, 7), np.float32),
+                         done=done, reward=done & success, reset_seed=job["init"][1], behavior_sha256=v1,
+                         sampler=actual_sampler, flow_steps=10, sampler_settings=json.dumps(job.get("sde"), sort_keys=True),
+                         settled_pose_sha256="pose", settled_obs_sha256="obs", chunk_seed=np.array(seeds, dtype=np.uint64))
+            if "group_id" in job:
+                shard.update(group_id=job["group_id"], replica_id=job["replica_id"])
+            if actual_sampler == "flow-sde":
+                # A full Flow-SDE transition for a synthetic denoiser with zero velocity.
+                generators = [torch.Generator().manual_seed(seed) for seed in seeds]
+                indices = sde_indices(**job["sde"])
+                x = torch.stack([torch.randn(16, 7, generator=g) for g in generators])
+                t_index = torch.tensor([indices[torch.randint(len(indices), (), generator=g).item()] for g in generators])
+                t = (10 - t_index).float() / 10
+                s2 = flow_sde_variance(t_index, job["sde"]["sigma_scale"], 10)
+                mu = flow_sde_mean(x, torch.zeros_like(x), t, s2, 10)
+                eps = torch.stack([torch.randn(16, 7, generator=g) for g in generators])
+                y = mu + s2.sqrt()[:, None, None] * eps
+                transition = dict(x=x, y=y, mu_old=mu, s2=s2, t_index=t_index, logp_old=gaussian_logprob(y, mu, s2))
+                shard.update({field: tensor.numpy() for field, tensor in transition.items()})
+                shard["proposal"] = y.numpy().astype(np.float16)
+                if corrupt == "logp_old":
+                    del shard[corrupt]
+                elif corrupt == "s2":
+                    shard[corrupt] = shard[corrupt][:-1]
+                elif corrupt == "replica_id":
+                    shard[corrupt] = 4
+                elif corrupt == "chunk_seed":
+                    shard[corrupt] = shard[corrupt][::-1]
+                elif corrupt == "wrong_variance":
+                    shard["s2"][0] *= 2
+                elif corrupt == "executed_actions":
+                    shard[corrupt][0, 0, 0] = np.inf
+                elif corrupt == "nonfinite_logp":
+                    shard["logp_old"][0] = np.nan
+                elif corrupt == "mu_old":
+                    shard[corrupt][0, 0, 0] = np.nan
+            if corrupt == "proposal":
+                shard["proposal"][0, 0, 0] = np.nan
+            elif corrupt == "proposal_shape":
+                shard["proposal"] = shard["proposal"][:, :, :-1]
+            elif corrupt == "proposal_overflow":
+                shard["proposal"] = shard["proposal"].astype(np.float64)
+                shard["proposal"][0, 0, 0] = 1e100
+            results.commit(dict(job, **metadata, policy_spec=spec, checkpoint_sha256=v1, behavior_sha256=v1,
+                                device="cpu", modal_worker=worker, mujoco_gl=worker["mujoco_gl"],
+                                success=success, sampler=actual_sampler, settled_pose_sha256="pose",
+                                settled_obs_sha256="obs", steps=10, policy_calls=8, episode_length=40,
+                                max_episode_steps=220, n_action_steps=5), trajectory_bytes(shard))
+        if len(pending) > 4:
+            raise RuntimeError("interrupted mock collection")
+
+    monkeypatch.setattr(modal_app, "collect_modal", collect)
+    args = ["--base", f"tiny:{base}", "--locks", str(locks_dir), "--spend-cap", "4"]
+    pool_args = [*args, "--seed", "100", "--out", str(directory)]
+    if sampler == "euler":
+        pool_args += ["--sampler", "euler"]
+    with pytest.raises(RuntimeError, match="interrupted"):
+        collect_pool.main(pool_args)
+    if corrupt:
+        reason = {"logp_old": "missing fields: logp_old", "s2": "wrong decision count for s2",
+                  "replica_id": "mismatched replica_id", "chunk_seed": "mismatched chunk seeds",
+                  "wrong_variance": "incorrect transition variance s2", "executed_actions": "nonfinite executed actions",
+                  "nonfinite_logp": "invalid logp_old", "mu_old": "invalid mu_old",
+                  "proposal": "nonfinite proposal prefix", "proposal_shape": "invalid proposal shape",
+                  "proposal_overflow": "must use float16 proposals"}[corrupt]
+        with pytest.raises(ValueError, match=reason):
+            collect_pool.main(pool_args)
+        assert not (directory / "collection-manifest.json").exists()
+        return
+    receipt = collect_pool.main(pool_args)
+    assert collect_pool.main(pool_args) == receipt
+    with pytest.raises(ValueError, match="CPU worker configuration"):
+        collect_pool.main([*pool_args, "--rollout-cpu", "4"])
+    results_path = directory / "results.jsonl"
+    receipt_path = directory / "collection-manifest.json"
+    original_results = results_path.read_bytes()
+    rows = [json.loads(line) for line in original_results.splitlines()]
+    first = rows[0]
+    for update, reason in ((dict(device="cuda"), "recorded CPU device"),
+                           (dict(modal_worker=dict(first["modal_worker"], gpu="L4")), "CPU worker configuration")):
+        tampered_results = "".join(json.dumps(row) + "\n" for row in (dict(first, **update), *rows[1:])).encode()
+        results_path.write_bytes(tampered_results)
+        forged = protocols.seal_manifest(**{**receipt, "results_sha256": sha256(tampered_results).hexdigest()})
+        receipt_path.write_bytes(protocols.manifest_bytes(forged))
+        with pytest.raises(ValueError, match=reason):
+            collect_pool.main(pool_args)
+        with pytest.raises(ValueError, match=reason):
+            recap.read_stage_pool(directory, v1, 100, locks["pools"])
+    results_path.write_bytes(original_results)
+    receipt_path.write_bytes(protocols.manifest_bytes(receipt))
+    assert calls == [8, 4]
+    assert receipt["sampler"] == sampler and receipt["per_task"] == {"0": {"episodes": 8, "successes": 4}}
+    assert len(receipt["shard_sha256"]) == 8
+    pool = recap.read_stage_pool(directory, v1, 100, locks["pools"])
+    if sampler == "euler":
+        with pytest.raises(ValueError, match="requires a Flow-SDE seed pool"):
+            recap.read_stage_pool(directory, v1, 100, locks["pools"], require_flow_sde=True)
+    else:
+        assert pool == recap.read_stage_pool(directory, v1, 100, locks["pools"], require_flow_sde=True)
+    stats = {}
+    for mode in ("rft", "recap"):
+        pack_path = tmp_path / f"{mode}.zip"
+        stats[mode] = modal_posttrain.build_rollout_pack([], mode, pack_path, stage_pool=pool)
+        with ZipFile(pack_path) as pack:
+            pack.extractall(tmp_path / mode)
+        replay = recap.RecapReplay(tmp_path / mode, successes_only=mode == "rft")
+        assert bool(replay.sample(1, np.random.default_rng(0)))
+        assert len(replay.episodes) == (4 if mode == "rft" else 8)
+    assert stats["rft"]["pool_sha256"] == stats["recap"]["pool_sha256"] == pool[1]
+    gate_path = tmp_path / "gate.npz"
+    recap.pack_gate_decisions(pool[0], gate_path)
+    with np.load(gate_path) as decisions:
+        assert decisions["m"].tolist() == [5] * 64
+
+    manifest_path = directory / "manifest.json"
+    locked = locks["pools"]["pools"]["100"]
+    for tampered in (locked["jobs"], {k: v for k, v in locked.items() if k != "seed"},
+                     dict(locked, seed=0), dict(locked, sha256="wrong"),
+                     protocols.seal_manifest(**{**locked, "jobs": list(reversed(locked["jobs"]))})):
+        manifest_path.write_bytes(protocols.manifest_bytes(tampered))
+        with pytest.raises(ValueError, match="manifest seed, sha256 or job list"):
+            recap.read_stage_pool(directory, v1, 100, locks["pools"])
+    manifest_path.write_bytes(protocols.manifest_bytes(locked))
+    with pytest.raises(ValueError, match="manifest seed, sha256 or job list"):
+        recap.read_stage_pool(directory, v1, 0, locks["pools"])
+    with pytest.raises(ValueError, match="preregistered v1"):
+        recap.read_stage_pool(directory, "other-base", 100, locks["pools"])
+    results = directory / "results.jsonl"
+    original = results.read_text()
+    row = json.loads(original.splitlines()[0])
+    results.write_text(json.dumps(dict(row, behavior_sha256="other-base")) + "\n" + original)
+    with pytest.raises(ValueError, match="preregistered v1 behavior"):
+        recap.read_stage_pool(directory, v1, 100, locks["pools"])
+
+    practice = tmp_path / "practice"
+    collect_pool.main([*args, "--practice", "--out", str(practice)])
+    assert len(recap.stage_recording(practice, locks["practice"])[0]) == 2
+    with pytest.raises(ValueError, match="manifest seed, sha256 or job list"):
+        recap.stage_recording(directory, locks["practice"])
+    (practice / "manifest.json").write_bytes(protocols.manifest_bytes(dict(locks["practice"], sha256="wrong")))
+    with pytest.raises(ValueError, match="manifest seed, sha256 or job list"):
+        recap.stage_recording(practice, locks["practice"])
+
+
+def test_stage_gates_compare_ema_proposals_on_the_same_noise(tmp_path, tiny_models):
+    _, policy, ckpt, inputs, _, _ = tiny_models
+    path = tmp_path / "gates.npz"
+    np.savez_compressed(path, **{key: value[:1].expand(64, *value.shape[1:]).numpy()
+                                for key, value in zip(recap.RecapReplay.obs_fields, inputs, strict=True)},
+                        m=np.full(64, 2))
+    from core.policies import TinyVLA
+    from scripts.posttrain import deployment
+
+    base = TinyVLA(ckpt)
+    gates = recap.ActionGates(path, base, policy)
+    assert gates.zero_update
+    assert gates.measure(policy, conditioned=True) == dict(
+        decisions=64, noise_seed=recap.GATE_SEED, zero_update_bit_identical=True, mean_abs_action_delta_vs_v1=0.,
+        mean_abs_good_bad_action_delta=0., mean_abs_good_null_action_delta=0., label_flip_passed=False)
+    ema = {key: value.clone() for key, value in policy.model.state_dict().items()}
+    with torch.no_grad():
+        policy.model.label_embed.weight[GOOD, ::2] = 1
+    # Only the raw label row changes initially, so the deployed EMA must still match v1.
+    assert gates.measure(deployment(policy, ema, "cpu"), conditioned=True)["mean_abs_action_delta_vs_v1"] == 0.
+    update_recap_ema(ema, policy.model, .999)
+    metrics = gates.measure(deployment(policy, ema, "cpu"), conditioned=True)
+    assert metrics["mean_abs_action_delta_vs_v1"] > 0
+    assert metrics["mean_abs_good_bad_action_delta"] == metrics["mean_abs_good_null_action_delta"]
+
+
+@pytest.mark.parametrize("zero_passes", [False, True], ids=["zero-update", "label-flip"])
+def test_stage_gate_failure_never_publishes_latest(tmp_path, monkeypatch, synthetic_replay, zero_passes):
+    from scripts import posttrain
+
+    base, _, rollouts, data = synthetic_replay
+    sample = dict({key: data[key][0] for key in recap.RecapReplay.obs_fields}, label=GOOD), data["proposal"][0], 1.
+    replay = SimpleNamespace(ends=[1], shards=[], fingerprint="pool", counts={0: 1},
+                             sample=lambda count, _: [sample] * count)
+    monkeypatch.setattr(recap, "RecapReplay", lambda _: replay)
+    monkeypatch.setattr(recap, "prepare_recap", lambda *args, **kwargs: {})
+
+    def measure(*_, **kwargs):
+        assert kwargs["conditioned"]
+        assert not (tmp_path / "worker/latest.pt").exists()
+        return dict(zero_update_bit_identical=True, label_flip_passed=False, mean_abs_good_bad_action_delta=0.)
+
+    monkeypatch.setattr(recap, "ActionGates", lambda *_: SimpleNamespace(zero_update=zero_passes, measure=measure))
+    args = SimpleNamespace(base=f"tiny:{base}", out=tmp_path / "worker", stage_pool=True, mode="recap",
+                           gate_pack=tmp_path / "gate-decisions.npz",
+                           device="cpu", seed=0, label_dropout=.2, label_lr=.001, demo_cache=None,
+                           demo_episodes_from_base=False, demo_frac=0., rollouts=[rollouts], value_steps=1,
+                           steps=2, batch_size=2, lr=.0001, fp32=True, freeze="vision+prefix", ema=.999,
+                           original_base_sha256=checkpoint_digest(base), resume=False, wandb="disabled", save_every=1)
+    with pytest.raises(posttrain.GateFailure) as failure:
+        posttrain.train(args)
+    receipt = json.loads((args.out / "training.json").read_text())
+    assert receipt == failure.value.receipt and receipt["gates"]["passed"] is False
+    assert receipt["completed_steps"] == (2 if zero_passes else 0)
+    assert not (args.out / "latest.pt").exists()
+    launcher = tmp_path / "launcher"
+    with pytest.raises(SystemExit, match=receipt["gates"]["reason"]):
+        modal_posttrain.publish_training_result(launcher, receipt, "worker log", b"unqualified weights")
+    assert json.loads((launcher / "training.json").read_text()) == receipt
+    assert not (launcher / "latest.pt").exists()
+
+
+def test_stage_launcher_requires_explicit_gate_source(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(modal_posttrain, "run_modal_posttrain", lambda args: args)
+    common = ["--base", "tiny:v1.pt", "--pool", "pool", "--locks", "locks", "--mode", "rft",
+              "--steps", "400", "--out", str(tmp_path / "fit")]
+    with pytest.raises(SystemExit) as fail:
+        modal_posttrain.main(common)
+    assert fail.value.code == 2 and "--gate-decisions or --smoke-gates" in capsys.readouterr().err
+    assert modal_posttrain.main([*common, "--gate-decisions", "practice"]).gate_decisions.name == "practice"
+    assert modal_posttrain.main([*common, "--smoke-gates"]).smoke_gates
+    with pytest.raises(SystemExit) as fail:
+        modal_posttrain.main([*common, "--gate-decisions", "practice", "--selection", "alternate.json"])
+    assert fail.value.code == 2 and "unrecognized arguments: --selection" in capsys.readouterr().err
 
 
 def test_fresh_lock_and_mocked_eval(tmp_path, monkeypatch, modal_workers):

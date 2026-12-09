@@ -1,5 +1,5 @@
 """LIBERO resets and camera sampling using microVLA's evaluation convention."""
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from hashlib import sha256
 import os
 
@@ -17,6 +17,8 @@ os.environ["MUJOCO_GL"] = _renderer
 MAX_STEPS = bench.MAX_STEPS
 ENV_SEED = 7
 SETTLE_STEPS = 10
+SUCCESS_HOLD_STEPS = 10
+AUDIT_RESOLUTION = 256
 
 
 def make_env(suite, task_id, resolution=256):
@@ -107,6 +109,42 @@ def settled_pose_hash(env):
     for array in (sim.data.qpos, sim.data.qvel, sim.model.body_pos, sim.model.body_quat):
         digest.update(array.tobytes())
     return digest.hexdigest()
+
+
+def audit_frame(env):
+    """Read the post-step agent view directly, leaving the policy's sensor cache alone."""
+    from robosuite.macros import IMAGE_CONVENTION
+    from robosuite.utils.mjcf_utils import IMAGE_CONVENTION_MAPPING
+
+    # MjSim.render updates the scene and reads the RGB framebuffer. It does not
+    # step or forward physics, resample observables, or consume simulator RNG.
+    sim = _libero_env(env)._env.sim
+    image = sim.render(width=AUDIT_RESOLUTION, height=AUDIT_RESOLUTION, camera_name="agentview")
+    convention = IMAGE_CONVENTION_MAPPING[IMAGE_CONVENTION]
+    return image[::convention][::-1, ::-1].copy()
+
+
+def success_hold(env, last_action, *, cameras=None, frames=None):
+    """Continue the successful LIBERO state and sample its goal predicate."""
+    raw = _libero_env(env)
+    libero = raw._env
+    domain = libero.env
+    hold = np.zeros_like(last_action)
+    hold[-1] = last_action[-1]
+    previous_done, previous_ignore_done = domain.done, domain.ignore_done
+    # Robosuite can hit its own horizon independently of LeRobot's termination.
+    domain.done, domain.ignore_done = False, True
+    trace = []
+    try:
+        for _ in range(SUCCESS_HOLD_STEPS):
+            with cameras.stepping(False) if cameras is not None else nullcontext():
+                libero.step(hold)
+            trace.append(bool(libero.check_success()))
+            if frames is not None:
+                frames.append(audit_frame(env))
+    finally:
+        domain.done, domain.ignore_done = previous_done, previous_ignore_done
+    return trace
 
 
 class OnDemandCameras:

@@ -21,6 +21,27 @@ add_microvla_to_path()
 
 FLOW_SDE = dict(sigma_scale=0.3, times=tuple(i / 10 for i in range(1, 10)))
 SDE_FIELDS = ("x", "y", "mu_old", "s2", "logp_old", "t_index")
+RECAP_SPECS = ("recap:", "recap-bad:")
+TINY_SPECS = ("tiny:", *RECAP_SPECS, "recap-legacy:")
+
+
+def tiny_spec_parts(spec):
+    kind, _, path = spec.partition(":")
+    beta = None
+    if kind in ("recap", "recap-bad"):
+        path, sep, value = path.rpartition("@beta=") if "@beta=" in path else (path, "", "")
+        beta = float(value) if sep else 1.
+        if not math.isfinite(beta):
+            raise ValueError("RECAP beta must be finite")
+        if kind == "recap-bad" and beta != 1.:
+            raise ValueError("The RECAP bad-label practice arm requires beta=1")
+    if not path:
+        raise ValueError(f"Expected a checkpoint path in {spec}")
+    return kind, Path(path).expanduser(), beta
+
+
+def tiny_policy_spec(kind, path, beta=None):
+    return f"{kind}:{path}" + (f"@beta={beta}" if beta is not None else "")
 
 
 def sde_indices(sigma_scale, times, steps=10):
@@ -43,6 +64,11 @@ def sde_settings(args):
     settings = dict(sigma_scale=args.sde_sigma_scale, times=args.sde_times)
     sde_indices(**settings)
     return settings
+
+
+def flow_sde_variance(t_index, sigma_scale, steps):
+    t = (steps - t_index).float() / steps
+    return sigma_scale ** 2 / steps * t / (1 - t)
 
 
 def flow_sde_mean(x, v, t, s2, steps):
@@ -227,7 +253,7 @@ class TinyVLA(Policy):
         if noise is None:
             noise = self.sample_noise(len(batch["state"]), generator)
         inputs = batch["images"], batch["state"], batch["tokens"]
-        with autocast(self.device) if self._inference_amp else nullcontext():
+        with autocast(self.device) if self._inference_amp else torch.autocast(self.device.type, enabled=False):
             proposal = self.adapter.predict_action_chunk({"tiny_inputs": inputs}, noise=noise.to(self.device),
                                                          num_steps=self.flow_steps)
         actions = self.env_post({"action": self.adapter.postprocess(proposal)})["action"]
@@ -252,8 +278,7 @@ class TinyVLA(Policy):
             for g in generators
         ], device=self.device)
         eps = torch.cat([self.sample_noise(1, g).to(device=self.device, dtype=x.dtype) for g in generators])
-        t = (steps - t_index).float() / steps
-        s2 = sigma_scale ** 2 / steps * t / (1 - t)
+        s2 = flow_sde_variance(t_index, sigma_scale, steps)
         prefix = self.model.prefix_cache(batch["images"], batch["state"], batch["tokens"])
         return self._denoise_sde(x, eps, t_index, s2, prefix)
 
@@ -596,10 +621,13 @@ def load_policy(spec, device, *, base_sha256=None):
     kind, sep, source = spec.partition(":")
     if sep and source and kind == "tiny":
         return TinyVLA.load(source, device)
-    if sep and source and kind == "recap":
-        from methods.recap_policy import RecapVLA
+    if sep and source and kind in ("recap", "recap-bad", "recap-legacy"):
+        from methods.recap_policy import BAD, LegacyRecapVLA, RecapVLA
 
-        return RecapVLA.load(source, device)
+        _, path, beta = tiny_spec_parts(spec)
+        if kind == "recap-legacy":
+            return LegacyRecapVLA.load(path, device)
+        return RecapVLA.load(path, device, beta=beta, evaluation_label=BAD if kind == "recap-bad" else None)
     if kind == "dsrl":
         base, noise = dsrl_paths(spec)
         return DSRLPolicy.from_paths(base, noise, device, base_sha256)
@@ -607,4 +635,5 @@ def load_policy(spec, device, *, base_sha256=None):
         source, nf4 = source.removesuffix("#nf4"), source.endswith("#nf4")
         path, _, revision = source.rpartition("@") if "@" in source else (source, "", "")
         return LeRobotPolicy.load(path, device, revision=revision or None, nf4=nf4)
-    raise ValueError("Expected tiny:PATH, recap:PATH, dsrl:tiny:BASE@NOISE_POLICY or lerobot:REPO_OR_PATH[@REVISION][#nf4]")
+    raise ValueError("Expected tiny:PATH, recap:PATH[@beta=B], recap-bad:PATH[@beta=1], recap-legacy:PATH, "
+                     "dsrl:tiny:BASE@NOISE_POLICY or lerobot:REPO_OR_PATH[@REVISION][#nf4]")

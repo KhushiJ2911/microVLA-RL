@@ -10,16 +10,20 @@ with --steps 400 --batch-size 64 --ema .999 --freeze vision+prefix --out OUT.
 """
 from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
+import math
 from pathlib import Path
 
 import numpy as np
 import torch
 from torch.nn import functional as F
 
+from core import protocols
+from core.policies import SDE_FIELDS, flow_sde_variance, sde_indices
 from core.replay import RolloutReplay
-from core.rollout import job_key
+from core.rollout import (GROUP_FIELDS, SETTLED_FIELDS, SHARD_IDENTITY_FIELDS, chunk_seed, job_key,
+                          rollout_groups, same_shard)
 from core.value import ValueHead, success_auc
 
 
@@ -28,8 +32,13 @@ POOL_SIZES = (800, 800, 320, 800)
 OFFLINE_MODES = ("recap", "matched-rft")
 REPLAY_INDEX = "recap-index.json"
 EXECUTE = 5
-FOLDS = 5
+FOLDS = protocols.STAGE_RECAP_CRITIC["critic_folds"]
+CRITIC_LR = protocols.STAGE_RECAP_CRITIC["critic_lr"]
+CRITIC_BATCH_SIZE = protocols.STAGE_RECAP_CRITIC["critic_batch_size"]
 LOOKAHEAD = 3
+GATE_DECISIONS = 64
+GATE_SEED = 0
+FLIP_THRESHOLD = .01
 
 
 @dataclass(frozen=True)
@@ -86,6 +95,188 @@ def read_pool(run):
     return episodes, fingerprint.hexdigest()
 
 
+def read_stage_pool(directory, base_sha256, seed, pools_lock, *, require_flow_sde=False):
+    if base_sha256 != protocols.V1_SHA256:
+        raise ValueError("Stage 1 requires the preregistered v1 checkpoint")
+    manifest = pools_lock["pools"].get(str(seed))
+    if manifest is None or manifest.get("seed") != seed:
+        raise ValueError("The Stage 1 pool seed is absent from pools.json")
+    episodes, receipt = stage_recording(directory, manifest)
+    if require_flow_sde and receipt["sampler"] != "flow-sde":
+        raise ValueError("Qualifying Stage 1 training requires a Flow-SDE seed pool")
+    return episodes, receipt["sha256"], receipt["shard_sha256"]
+
+
+def validate_proposal_prefix(proposal, m, decisions, path):
+    if (proposal.shape != (decisions, 16, 7) or m.shape != (decisions,) or m.dtype.kind not in "iu"
+            or np.any((m < 1) | (m > EXECUTE))):
+        raise ValueError(f"Stage 1 shard {path} has an invalid proposal shape or prefix length")
+    if proposal.dtype != np.float16:
+        raise ValueError(f"Stage 1 shard {path} must use float16 proposals")
+    prefix = np.arange(EXECUTE) < m[:, None]
+    if not np.isfinite(proposal[:, :EXECUTE][prefix]).all():
+        raise ValueError(f"Stage 1 shard {path} has a nonfinite proposal prefix")
+    return prefix
+
+
+def validate_flow_sde_shard(data, job, row, path):
+    per_decision = (*RecapReplay.obs_fields, "task_id", "proposal", "executed_actions", "m",
+                    "reward", "done", "chunk_seed", *SDE_FIELDS)
+    identity = {field: job[field] for field in GROUP_FIELDS}
+    identity.update({field: row[field] for field in SHARD_IDENTITY_FIELDS if field not in identity})
+    identity.update(sampler="flow-sde", flow_steps=row["steps"],
+                    sampler_settings=json.dumps(job["sde"], sort_keys=True))
+    missing = set((*per_decision, *identity)) - set(data.files)
+    if missing:
+        raise ValueError(f"Flow-SDE shard {path} is missing fields: {', '.join(sorted(missing))}")
+    for field, expected in identity.items():
+        value = data[field]
+        if value.ndim != 0 or value.item() != expected:
+            raise ValueError(f"Flow-SDE shard {path} has mismatched {field}")
+
+    n = row["policy_calls"]
+    arrays = {field: data[field] for field in per_decision}
+    for field, values in arrays.items():
+        if values.shape[:1] != (n,):
+            raise ValueError(f"Flow-SDE shard {path} has the wrong decision count for {field}")
+    for field, ndim in zip(RecapReplay.obs_fields, (5, 2, 2), strict=True):
+        if arrays[field].ndim != ndim or not all(arrays[field].shape):
+            raise ValueError(f"Flow-SDE shard {path} has invalid observations in {field}")
+    expected_seeds = np.array([chunk_seed(job, i) for i in range(n)], dtype=np.uint64)
+    seeds, tasks = arrays["chunk_seed"], arrays["task_id"]
+    if seeds.dtype != np.uint64 or not np.array_equal(seeds, expected_seeds):
+        raise ValueError(f"Flow-SDE shard {path} has mismatched chunk seeds")
+    if tasks.shape != (n,) or not np.all(tasks == job["task_id"]):
+        raise ValueError(f"Flow-SDE shard {path} has mismatched task IDs")
+
+    m, done, reward = (arrays[field] for field in ("m", "done", "reward"))
+    prefix = validate_proposal_prefix(arrays["proposal"], m, n, path)
+    action_shape = (n, 16, 7)
+    if (arrays["executed_actions"].shape != (n, EXECUTE, 7)
+            or any(values.shape != (n,) for values in (done, reward)) or not np.all(m[:-1] == EXECUTE)
+            or m.sum() != row["episode_length"] or not done[-1] or done[:-1].any()
+            or reward[-1] != row["success"] or reward[:-1].any()):
+        raise ValueError(f"Flow-SDE shard {path} has invalid recorded actions or outcomes")
+    if not np.isfinite(arrays["executed_actions"][prefix]).all():
+        raise ValueError(f"Flow-SDE shard {path} has nonfinite executed actions")
+    for field in ("x", "y", "mu_old", "s2", "logp_old"):
+        values = arrays[field]
+        shape = action_shape if field in ("x", "y", "mu_old") else (n,)
+        if values.shape != shape or values.dtype != np.float32 or not np.isfinite(values).all():
+            raise ValueError(f"Flow-SDE shard {path} has invalid {field}")
+    time = arrays["t_index"]
+    steps = row["steps"]
+    if (time.shape != (n,) or time.dtype.kind not in "iu"
+            or not np.isin(time, sde_indices(**job["sde"], steps=steps)).all()):
+        raise ValueError(f"Flow-SDE shard {path} has invalid transition times")
+    expected_s2 = flow_sde_variance(torch.as_tensor(time, dtype=torch.int64, device="cpu"),
+                                   job["sde"]["sigma_scale"], steps).numpy()
+    if not np.array_equal(arrays["s2"], expected_s2):
+        raise ValueError(f"Flow-SDE shard {path} has incorrect transition variance s2")
+
+
+def stage_recording(directory, locked, *, collecting=False, worker_signature=None):
+    """Validate committed episodes against the locked manifest and build or verify their receipt."""
+    folder = Path(directory)
+    manifest = (folder / "manifest.json").read_bytes()
+    if manifest != protocols.manifest_bytes(locked) or protocols.manifest_sha256(locked) != locked["sha256"]:
+        raise ValueError("Stage 1 manifest seed, sha256 or job list disagrees with its lock")
+    config = json.loads((folder / "collection.json").read_bytes())
+    sampler, spec = config["sampler"], config["policy_spec"]
+    if config["lock_sha256"] != locked["sha256"] or not spec.startswith("tiny:"):
+        raise ValueError("Stage 1 collection config disagrees with its lock")
+    grouped = locked["protocol"] == "stage1-pool-v1"
+    if not grouped and sampler != "euler":
+        raise ValueError("Practice gate decisions require Euler rollouts")
+    jobs = protocols.stage_collection_jobs(locked, sampler)
+    expected = {job_key(spec, job): job for job in jobs}
+    results = (folder / "results.jsonl").read_bytes()
+    if not results.endswith(b"\n"):
+        raise ValueError(f"Incomplete results commit in {folder}")
+    rows = {}
+    for line in results.splitlines():
+        row = json.loads(line)
+        key = job_key(row["policy_spec"], row)
+        job = expected.get(key)
+        steps, limit, decisions = row["episode_length"], row["max_episode_steps"], row["policy_calls"]
+        if row["checkpoint_sha256"] != protocols.V1_SHA256 or row.get("behavior_sha256") != protocols.V1_SHA256:
+            raise ValueError(f"Expected the preregistered v1 behavior checkpoint in {folder}")
+        if row.get("device") != "cpu":
+            raise ValueError(f"Stage 1 collection requires a recorded CPU device in {folder}")
+        worker = row.get("modal_worker")
+        if worker_signature is None:
+            worker_signature = worker
+        if (not isinstance(worker, dict) or worker.get("gpu", "unverified") is not None
+                or worker.get("mujoco_gl") not in ("egl", "osmesa") or row.get("mujoco_gl") != worker["mujoco_gl"]
+                or worker != worker_signature):
+            raise ValueError(f"Stage 1 collection has a different or unverified CPU worker configuration in {folder}")
+        if (job is None or any(job.get(field) != row.get(field) for field in GROUP_FIELDS)
+                or row.get("sampler") != sampler or row["n_action_steps"] != EXECUTE or row["steps"] != 10
+                or not all(row.get(field) for field in SETTLED_FIELDS) or type(row["success"]) is not bool
+                or not 0 < steps <= limit == job["max_steps"] or decisions != (steps + EXECUTE - 1) // EXECUTE):
+            raise ValueError(f"Stage 1 rollout metadata disagrees with the locked jobs in {folder}")
+        # Results appends a new commit when a partially written group is replayed.
+        rows[key] = row
+    if rows.keys() != expected.keys():
+        raise ValueError(f"Incomplete Stage 1 rollouts in {folder}")
+    if grouped:
+        for group in rollout_groups(jobs):
+            members = [rows[job_key(spec, job)] for job in group]
+            if not same_shard(members) or any(len({row[field] for row in members}) != 1 for field in SETTLED_FIELDS):
+                raise ValueError(f"Stage 1 replicas disagree on the settled reset for {group[0]['group_id']}")
+
+    episodes, digests = [], {}
+    per_task = {str(task): dict(episodes=0, successes=0) for task in protocols.TASKS}
+    for key, job in expected.items():
+        row = rows[key]
+        shard = Path(row["trajectory"])
+        if shard != Path("shards") / shard.name or shard.suffix != ".npz" or shard.name in digests:
+            raise ValueError(f"Invalid or duplicate shard path in {folder}: {shard}")
+        with (folder / shard).open("rb") as file:
+            if grouped:
+                with np.load(file, allow_pickle=False) as data:
+                    if sampler == "flow-sde":
+                        validate_flow_sde_shard(data, job, row, folder / shard)
+                    else:
+                        validate_proposal_prefix(data["proposal"], data["m"], row["policy_calls"], folder / shard)
+                file.seek(0)
+            digests[shard.name] = file_digest(file, "sha256").hexdigest()
+        task = row["task_id"]
+        per_task[str(task)]["episodes"] += 1
+        per_task[str(task)]["successes"] += row["success"]
+        episodes.append(Episode(str(folder / shard), task, row["init"][1], protocols.V1_SHA256, row["success"],
+                                row["policy_calls"], row["episode_length"], row["max_episode_steps"]))
+    receipt = protocols.seal_manifest(**config, base_sha256=protocols.V1_SHA256,
+                                      results_sha256=sha256(results).hexdigest(), shard_sha256=digests,
+                                      per_task=per_task, episodes=len(episodes))
+    if not collecting and json.loads((folder / "collection-manifest.json").read_bytes()) != receipt:
+        raise ValueError(f"Stage 1 shard or results hashes disagree with the collection receipt in {folder}")
+    return episodes, receipt
+
+
+def pack_gate_decisions(episodes, path):
+    fields = (*RecapReplay.obs_fields, "m")
+    offsets = np.cumsum([0, *(episode.decisions for episode in episodes)])
+    if offsets[-1] < GATE_DECISIONS:
+        raise ValueError(f"Gate input needs at least {GATE_DECISIONS} distinct recorded decisions")
+    rng = np.random.default_rng(GATE_SEED)
+    indices = np.sort(rng.choice(offsets[-1], GATE_DECISIONS, replace=False))
+    shards = np.searchsorted(offsets[1:], indices, side="right")
+    observations = {field: [] for field in fields}
+    for shard in np.unique(shards):
+        decisions = indices[shards == shard] - offsets[shard]
+        episode = episodes[shard]
+        with np.load(episode.shard, allow_pickle=False) as data:
+            for field in fields:
+                if len(data[field]) != episode.decisions:
+                    raise ValueError(f"Invalid gate episode: {episode.shard}")
+                observations[field].append(data[field][decisions])
+    arrays = {field: np.concatenate(values) for field, values in observations.items()}
+    if not np.all((arrays["m"] >= 1) & (arrays["m"] <= EXECUTE)):
+        raise ValueError("Invalid executed-action counts in gate decisions")
+    np.savez_compressed(path, **arrays)
+
+
 class RecapReplay(RolloutReplay):
     """Uniform task, then uniform episode in task, then uniform decision in episode."""
 
@@ -97,6 +288,7 @@ class RecapReplay(RolloutReplay):
         directory = Path(directory)
         index = json.loads((directory / REPLAY_INDEX).read_text())
         self.fingerprint = index["pool_sha256"]
+        self.stage_pool = index.get("stage_pool", False)
         self.episodes = [Episode(**row) for row in index["episodes"] if row["success"] or not successes_only]
         self.shards = [directory / episode.shard for episode in self.episodes]
         self.lengths = np.array([episode.decisions for episode in self.episodes])
@@ -123,7 +315,8 @@ class RecapReplay(RolloutReplay):
             if (proposal.shape != (n, 16, 7) or executed.shape != (n, EXECUTE, 7)
                     or any(len(data[field]) != n for field in (*self.obs_fields, "task_id"))
                     or not np.all(data["task_id"] == episode.task) or data["reset_seed"].item() != episode.reset
-                    or data["behavior_sha256"].item() != episode.behavior
+                    or ((not self.stage_pool or "behavior_sha256" in data)
+                        and data["behavior_sha256"].item() != episode.behavior)
                     or m.shape != (n,) or m.dtype.kind not in "iu" or not 1 <= m[-1] <= EXECUTE
                     or not np.all(m[:-1] == EXECUTE) or m.sum() != episode.steps
                     or done.shape != (n,) or not done[-1] or done[:-1].any()
@@ -191,12 +384,12 @@ def cross_fit(features, episodes, budget, *, seed, steps, folds=FOLDS):
                              zip(tasks, lengths, train, strict=True)], lengths)
         generator = torch.Generator(device=device).manual_seed(seed + fold)
         sampling = torch.as_tensor(weights, device=device)[train_indices]
-        minibatches = train_indices[torch.multinomial(sampling, steps * 256, replacement=True,
-                                                     generator=generator)].reshape(steps, 256)
+        minibatches = train_indices[torch.multinomial(sampling, steps * CRITIC_BATCH_SIZE, replacement=True,
+                                                     generator=generator)].reshape(steps, CRITIC_BATCH_SIZE)
         with torch.random.fork_rng(devices=[]):
             torch.random.default_generator.manual_seed(seed + fold)
             head = ValueHead(features.shape[1], context.shape[1]).to(device)
-        optimizer = torch.optim.AdamW(head.parameters(), lr=1e-3)
+        optimizer = torch.optim.AdamW(head.parameters(), lr=CRITIC_LR)
         for idx in minibatches:
             loss = F.binary_cross_entropy_with_logits(head(features[idx], context[idx]), targets[idx])
             optimizer.zero_grad(set_to_none=True)
@@ -284,10 +477,56 @@ def label_flip(policy, replay, seed):
     samples = replay.sample(64, rng)
     batch = policy.collate([obs for obs, _, _ in samples])
     noise = policy.sample_noise(len(samples), torch.Generator().manual_seed(seed))
-    negative = policy.act(dict(batch, label=torch.zeros_like(batch["label"])), noise=noise)[1]
-    positive = policy.act(dict(batch, label=torch.ones_like(batch["label"])), noise=noise)[1]
+    negative = policy.act(dict(batch, label=torch.zeros_like(batch["label"])), noise=noise)[0]
+    positive = policy.act(dict(batch, label=torch.ones_like(batch["label"])), noise=noise)[0]
     count = batch["executed_count"].cpu().numpy()
-    prefix = np.abs(positive[:, :policy.n_exec] - negative[:, :policy.n_exec])
+    prefix = (positive[:, :policy.n_exec] - negative[:, :policy.n_exec]).float().abs().cpu().numpy()
     difference = prefix[np.arange(policy.n_exec) < count[:, None]]
     return dict(decisions=len(samples), mean_abs_executed_action_delta=float(difference.mean()),
                 max_abs_executed_action_delta=float(difference.max()))
+
+
+class ActionGates:
+    """CPU Euler checks of normalized proposals and executable commands on fixed inputs."""
+
+    def __init__(self, path, base, initialized):
+        with np.load(path, allow_pickle=False) as data:
+            self.batch = {field: torch.from_numpy(data[field]) for field in RecapReplay.obs_fields}
+            self.executed = torch.arange(base.n_exec) < torch.from_numpy(data["m"])[:, None]
+        self.noise = base.sample_noise(GATE_DECISIONS, torch.Generator().manual_seed(GATE_SEED))
+        self.reference, commands = self.actions(base)
+        initial, initial_commands = self.actions(initialized)
+        self.zero_update = (all(torch.isfinite(value).all() for value in (self.reference, commands))
+                            and torch.equal(self.reference.view(torch.uint8), initial.view(torch.uint8))
+                            and torch.equal(commands.view(torch.uint8), initial_commands.view(torch.uint8)))
+
+    def actions(self, policy, label=None):
+        proposals, commands = [], []
+        for start in range(0, len(self.noise), 8):
+            rows = slice(start, start + 8)
+            noise = self.noise[rows]
+            batch = {key: value[rows] for key, value in self.batch.items()}
+            if label is not None:
+                batch["label"] = torch.full((len(noise),), label, dtype=torch.long)
+            proposal, action = policy.act(batch, noise=noise)
+            proposals.append(proposal[:, :policy.n_exec])
+            commands.append(torch.from_numpy(action[:, :policy.n_exec]))
+        return torch.cat(proposals)[self.executed], torch.cat(commands)[self.executed]
+
+    def measure(self, policy, *, conditioned):
+        from methods.recap_policy import BAD, NULL
+
+        def delta(left, right):
+            value = (left - right).abs().mean().item()
+            return value if math.isfinite(value) else None
+
+        deployed, _ = self.actions(policy)
+        metrics = dict(decisions=GATE_DECISIONS, noise_seed=GATE_SEED, zero_update_bit_identical=self.zero_update,
+                       mean_abs_action_delta_vs_v1=delta(deployed, self.reference))
+        if conditioned:
+            bad, _ = self.actions(policy, BAD)
+            null, _ = self.actions(policy, NULL)
+            flip = delta(deployed, bad)
+            metrics.update(mean_abs_good_bad_action_delta=flip, label_flip_passed=flip is not None and flip >= FLIP_THRESHOLD,
+                           mean_abs_good_null_action_delta=delta(deployed, null))
+        return metrics
