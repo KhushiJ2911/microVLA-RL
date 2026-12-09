@@ -45,53 +45,49 @@ same container, 0 start mismatches.
 | **matched RFT** | **74.7%** | 71.0–78.0 |
 
 - **Primary (pre-specified), RECAP vs matched RFT:** only-RECAP 33, only-RFT 47; exact McNemar p = 0.15. The difference
-  is −2.3 points (task-stratified 95% CI −5.3 to +0.6). **RECAP is not better.**
+  is −2.3 points (task-stratified 95% CI −5.3 to +0.6). **RECAP is not better** (one training seed).
 - **Secondary (CIs only):**
   - matched RFT − v1: +3.3 (−0.1 to +6.8)
   - online RFT r2 − v1: +2.0 (−1.3 to +5.3)
   - matched RFT − online RFT r2: +1.3 (−1.9 to +4.5)
 
-## Why RECAP lost: the conditioning never took
+## The label barely moved the actions
 
-Flipping the label from good to bad on the same inputs changed the executed actions by only **0.0004** on average
-(max 0.0059, 64 decisions). The policy effectively ignored I.
+Flipping the label from good to bad on 64 recorded decisions, with shared noise, changed the executed actions by
+**0.00044** on average (max 0.0059) in normalised units (`results/recap_training.json`, `action_prefix_label_flip`).
+That is small but not zero. This check does **not** explain the success-rate difference above, and it does not show
+that RECAP behaved like BC on all episodes. Those are untested hypotheses.
 
 *Correction (2026-12-10).* An earlier version of this page said the label was ignored because it went into a frozen
-prefix. That was wrong. `label_offset` matches neither freeze rule in `TinyVLA.trainable` (its name doesn't start with
-`tokens.` and doesn't contain `.prefix.`), so it **was trained**. Checked in code: under `vision+prefix` it has
-`requires_grad=True` and is in the optimizer's parameter groups. What *was* frozen are the prefix transformer layers
-(`layers.*.prefix.*`), which carry the offset to the action expert through attention.
+prefix. That was wrong. `label_offset` matches neither freeze rule in `TinyVLA.trainable` (`core/policies.py`): its
+name doesn't start with `tokens.` and doesn't contain `.prefix.`. So it **was trained** (`requires_grad=True`, in the
+optimizer groups; see also `tests/test_recap.py`). What was frozen: `camera_embedding`, `vision.*`, `tokens.*` and
+the prefix transformer layers `layers.*.prefix.*`.
 
-Measured in the deployed checkpoint (`results/recap_training.json`, run `v1-offline-recap`). The exported checkpoint
-holds the EMA weights, and the raw weights were not kept, so only EMA values can be measured:
+Measured on CPU in the deployed checkpoint (checkpoint sha256 as in `results/recap_training.json`). The export
+(`infra/modal_app.py: slim_weights`) writes the EMA weights over the raw ones, and the raw weights were not kept, so
+**only EMA values exist**:
 
-| | value |
+| Quantity (EMA weights) | Value |
 |---|---:|
-| ‖offset[bad]‖, ‖offset[good]‖ (EMA) | 0.0091, 0.0079 |
-| ‖offset[good] − offset[bad]‖ (EMA) | 0.0125 |
-| largest single coordinate (EMA) | 0.0017 |
-| instruction-token embedding, mean row norm before the ×√256 scale | 0.44 (≈ 7 after scaling) |
+| ‖label_offset[bad]‖, ‖label_offset[good]‖ | 0.0091, 0.0079 |
+| ‖label_offset[good] − label_offset[bad]‖ | 0.0125 |
+| largest single coordinate of label_offset | 0.0017 |
+| the token the offset is added to: first instruction word `pick` (`tokens.weight[17]`), norm after the ×√256 scale | 7.368 |
+| ratio good − bad / that token | 0.17% |
 
-So the learned difference is about 0.2% of the token it is added to. Likely causes, none proven individually:
+Hypotheses for why the label difference stayed small. **None has been tested**:
+- **Zero init.** Both offsets start at zero, so only the gradient difference between good- and bad-labelled decisions
+  separates them.
+- **Small budget.** 400 steps at lr 1e-4 is a small update budget for two vectors that are compared against
+  ~7-norm token embeddings.
+- **EMA.** The deployed EMA (0.999) starts from v1's zero offset and, after 400 steps, still puts about 67% of its weight
+  on the initial value (0.999⁴⁰⁰ ≈ 0.67). How large the raw offset was cannot be recovered.
+- **Frozen path.** The offset reaches the action expert only through the frozen prefix layers.
 
-1. **Zero-initialised offsets, separated only by a weak gradient.** Both rows start at zero, and only the difference
-   between "good" and "bad" decisions pushes them apart. Neighbouring good and bad decisions look alike.
-2. **Small step budget.** Adam at lr 1e-4 for 400 steps can move a coordinate by at most about 0.04, small against token
-   embeddings scaled by √width. The measured maximum (0.0017) is far below even that bound, so the gradient direction
-   was not consistent.
-3. **EMA.** The deployed weights are an EMA (0.999) starting from v1, where the offset is zero. After 400 steps they keep
-   about 67% of that zero start (0.999⁴⁰⁰ ≈ 0.67), so the EMA offset is a fraction of the raw one.
-4. **Frozen path.** The offset reaches the action expert only through the frozen prefix layers.
-
-So this "RECAP" was really **BC on everything, failures included**, which dilutes the successes. This tests the
-wiring, not the idea. A proper rerun would:
-
-- inject I into the trainable action expert
-- give it its own higher lr
-- exclude it from the EMA
-- optionally drop the label 20–30% of the time
-
-It must also pass the flip check (and show good > bad on dev) **before** any test spend.
+The phase-2 RECAP (experiment 05) changes all four: the label goes into the action expert's time condition, with its
+own lr, outside the EMA, and with label dropout. It must pass a pre-registered flip gate (≥ 0.01) and good > bad on the
+practice test before any final-test spend.
 
 ## Takeaway
 

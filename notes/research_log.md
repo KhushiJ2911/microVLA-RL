@@ -375,7 +375,8 @@ Compute $14.55 (incl. the cotrain session's SFT running alongside); this experim
 # Phase 2 (spec: notes/phase2_spec.md)
 
 ## 2026-12-10 — Phase 0 checks (CPU only, no Modal spend)
-Workspace compute so far (Modal "Ephemeral Apps", this month, all sessions): $32.07, billed $0 (covered by credits).
+Workspace compute so far (`modal billing summary`, 2026-12-10, all sessions this month): Ephemeral Apps $32.07, Credits
+-$32.07, Billed Cost $0.00 (Volumes $7.23 and egress $0.26 covered by free allowances).
 1. Spend guard over-counting: **already fixed in phase 1** (commits b6e6c49, d7f1e19 on the old grpo branch, carried
    into this repo). A finished receipt shrinks to measured cost × 1.25 and expires after 2 h. Covered by
    tests/test_spend.py::test_completed_receipts_expire_and_audit_even_if_admission_is_refused (asserts shrink to
@@ -385,11 +386,13 @@ Workspace compute so far (Modal "Ephemeral Apps", this month, all sessions): $32
 2. GRPO docs: `group_advantages` returns (r − mean)/(std + 1e-6). experiments/03 README said "reward minus group
    mean". Fixed.
 3. RECAP diagnosis corrected. `label_offset` was trainable (verified: requires_grad=True and in the optimizer
-   groups under vision+prefix; 93 frozen tensors are vision.*, tokens.*, layers.*.prefix.*). The deployed checkpoint
+   groups under vision+prefix; 93 frozen tensors are camera_embedding, vision.*, tokens.*, layers.*.prefix.*). The deployed checkpoint
    holds EMA weights only (slim_weights merges EMA over model); raw offsets were not kept. EMA: row norms
-   0.0091/0.0079, good−bad 0.0125, max |coord| 0.0017, vs instruction-token rows ≈ 0.44 × √256 ≈ 7. Likely causes:
-   weak separating gradient from a zero init, a small lr×steps budget, EMA retaining ~67% of the zero start, and
-   the frozen prefix layers carrying the signal. None is proven individually. My phase-1 statement "prefix frozen"
+   0.0091/0.0079, good−bad 0.0125, max |coord| 0.0017; the offset is added to the first instruction token `pick`
+   (tokens.weight[17]), scaled norm 7.368, so good−bad is 0.17% of it (Astra reproduced; I re-checked). [Earlier draft
+   used the mean of all 2,076 embedding rows, 0.44: wrong tensor, corrected.] Hypotheses (untested): zero init, small
+   lr×steps budget, EMA retaining ~67% of the zero start, frozen prefix path. The flip check does not explain the
+   success difference. My phase-1 statement "prefix frozen"
    was wrong.
-4. New locked final test: deferred until the PLAN's power analysis sets its size (spec order). Created before any
-   phase-2 training.
+4. New locked final test: deferred until the PLAN's power analysis sets its size (spec order). Will be created before any
+   phase-2 training (not yet created).
