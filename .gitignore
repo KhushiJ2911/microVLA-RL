@@ -4,5 +4,4 @@ __pycache__/
 *.npz
 wandb/
 .env
-notes/briefs/
 .pytest_cache/

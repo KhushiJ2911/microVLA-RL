@@ -1,0 +1,7 @@
+**MUST-FIX**
+
+1. **An interrupted final can resume with a different audit seed or count after outcomes are visible.** The run marker omits both parameters. The evaluator publishes `results.jsonl` and `summary.json` before it freezes the sample. If interrupted in that window, a retry accepts different parameters against the same completed results, allowing a favorable sample to be chosen. Persist the initial seed and count against the run ID before collection and enforce them on resume. The episode draw can still happen after completion. `core/evaluate.py:355`, `core/evaluate.py:427`, `core/evaluate.py:441`
+
+2. **Final analysis can certify recordings that are missing or damaged.** `check_recordings` counts a row when its path and digest look valid. Analysis hashes only the published sample. For example, losing all 40 v1 reference clips after publication still yields a report claiming 1,000 recorded episodes. Verify every locked audit row’s source MP4 against its recorded digest before marking the final complete and before reporting the retained count. `core/stage_audit.py:23`, `core/stage_audit.py:87`, `core/stage_audit.py:96`, `core/evaluate.py:417`
+
+Static review only. No shell commands, project code, tests, or Modal jobs ran.

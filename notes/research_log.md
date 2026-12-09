@@ -350,7 +350,7 @@ so the label is not just "episode succeeded" (as Astra required). Matched RFT: 1
 Hard-task dev (tasks 4,5,8,9 x 24): RECAP 50/96, matched RFT 49/96 (only-RECAP 12, only-RFT 11) -> no collapse; v1's
 held-out hard-task rate was ~0.38. Fresh 600-start x 4-arm test started. Compute $13.05 (shared with cotrain session).
 WARNING (label-flip diagnostic): flipping RECAP's label I=1 -> 0 changes executed actions by only 0.00044 mean abs
-(max 0.0059) over 64 decisions. The advantage conditioning barely took: the zero-init offset hardly moved (prefix frozen,
+(max 0.0059) over 64 decisions. The advantage conditioning barely took: the zero-init offset hardly moved (prefix frozen [WRONG, see the 2026-12-10 correction],
 400 steps). So this RECAP is close to plain BC on ALL episodes (successes + failures) + demos. The test then compares
 "imitate everything" vs "imitate successes" rather than true advantage conditioning. Fix for a real RECAP: higher lr on
 the offset / unfreeze the first instruction embedding / label dropout + CFG, and check flip delta before evaluating.
@@ -371,3 +371,63 @@ Takeaways: (1) every RL/filtered-BC variant lands +1..+3 pts over v1 on fresh st
 two independent test sets, still borderline. (2) Offline RFT on 2,720 pooled episodes ~= 2 rounds of online RFT.
 (3) RECAP needs working conditioning (flip delta check) before it can be judged.
 Compute $14.55 (incl. the cotrain session's SFT running alongside); this experiment ~ $2 real.
+
+# Phase 2 (spec: notes/phase2_spec.md)
+
+## 2026-12-10 — Phase 0 checks (CPU only, no Modal spend)
+Workspace compute so far (`modal billing summary`, 2026-12-10, all sessions this month): Ephemeral Apps $32.07, Credits
+-$32.07, Billed Cost $0.00 (Volumes $7.23 and egress $0.26 covered by free allowances).
+1. Spend guard over-counting: **already fixed in phase 1** (commits b6e6c49, d7f1e19 on the old grpo branch, carried
+   into this repo). A finished receipt shrinks to measured cost × 1.25 and expires after 2 h. Covered by
+   tests/test_spend.py::test_completed_receipts_expire_and_audit_even_if_admission_is_refused (asserts shrink to
+   .075 and expiry). The live ledger has 6 completed receipts older than 2 h and 3 legacy unnamed in-flight
+   reservations ($2.04). The guard's own code expires and releases them on the next check, with no app running.
+   Not hand-edited.
+2. GRPO docs: `group_advantages` returns (r − mean)/(std + 1e-6). experiments/03 README said "reward minus group
+   mean". Fixed.
+3. RECAP diagnosis corrected. `label_offset` was trainable (verified: requires_grad=True and in the optimizer
+   groups under vision+prefix; 93 frozen tensors are camera_embedding, vision.*, tokens.*, layers.*.prefix.*). The deployed checkpoint
+   holds EMA weights only (slim_weights merges EMA over model); raw offsets were not kept. EMA: row norms
+   0.0091/0.0079, good−bad 0.0125, max |coord| 0.0017; the offset is added to the first instruction token `pick`
+   (tokens.weight[17]), scaled norm 7.368, so good−bad is 0.17% of it (Astra reproduced; I re-checked). [Earlier draft
+   used the mean of all 2,076 embedding rows, 0.44: wrong tensor, corrected.] Hypotheses (untested): zero init, small
+   lr×steps budget, EMA retaining ~67% of the zero start, frozen prefix path. The flip check does not explain the
+   success difference. My phase-1 statement "prefix frozen"
+   was wrong.
+4. New locked final test: deferred until the PLAN's power analysis sets its size (spec order). Will be created before any
+   phase-2 training (not yet created).
+
+## 2026-12-10 — PLAN v2, decisions, Stage 1 code (no experiment spend)
+- User rule: no local compute at all. Tests now run on Modal (`python -m infra.modal_tests`): first run 114 passed,
+  1 skipped, $0.0134 (190 worker-seconds).
+- Astra red-team of PLAN v1 (notes/briefs/astra_p0b_plan_review.md): 7 MUST-FIX items, all applied in PLAN v2 (pairing
+  and inference scope, a withdrawn 4-point power claim, the decision rule, a real compute cap, gates on deployed
+  checkpoints, costs, spec checkpoints).
+- MDE (80% power, α = .01, per-seed SD 2–3 points): 5 seeds 5.3–7.9 points, 8 seeds 3.2–4.8. **User chose 8 seeds.**
+  Stage 1 estimate ≈ $31.7 (superseded below: $39.05 with per-seed practice gates).
+- Credits: November $94.73 used, December so far $32.10, billed $0. The remaining balance isn't visible from the
+  CLI; asked the user.
+- Sol S1a: fixed RECAP (label_embed in the time condition, dropout, own lr, outside the EMA, CFG, legacy loader),
+  SFT-continue, matched budgets, gates, group spend reconciliation. Astra S1a review: 3 MUST-FIX (failed gates still
+  publish checkpoints; pool not bound to its seed and to v1; β missing from one Modal identity path), sent to Sol
+  (S1c) together with the S1b build.
+- Round-1 sharing (Stage 2): Astra says it's valid for GRPO/PPO and for RFT/RECAP training if the pool is collected
+  with Flow-SDE and the full likelihood fields are recorded. It is **not** valid for DSRL (Euler, initial-noise
+  policy), so DSRL collects its own round 1. Awaiting the user's decision. The pool collector will support both
+  samplers.
+- User approved round-1 sharing (Stage 2 GRPO/PPO reuse 200 preselected groups of the Stage 1 Flow-SDE pool). DSRL:
+  its own round 1 on the identical 200 starts and replica indices, with the same budgets and Euler deployment
+  (PLAN §1.3a). Added the pool-sampler parity gate (v1 Euler vs v1 Flow-SDE on the practice test).
+
+## 2026-12-10 — Review rounds S1c–S1f (no experiment spend)
+- Astra S1c (5 MUST-FIX): pool default sampler, sampler-parity gate on the practice lock and precision, Flow-SDE
+  receipt validation, final admission bound to the frozen recipe and practice gates, gate-failure tests. Modal tests
+  independently confirmed the gate-test bug (2 failed, AttributeError gate_pack).
+- Sol S1d fixed them → Modal: 163 passed, 1 skipped ($0.0269). Astra S1d: 3 still open (shard numeric validation,
+  critic budget not pinned, selection path overridable) + costs missing per-seed practice gates.
+- Sol S1e fixed them (critic pinned: 300 steps/fold, 5 folds, lr 1e-3, batch 256, bf16 features; one selection file
+  + sha256). Astra S1e audit: 4 more (validate proposal[:m]; enforce the PLAN starts-per-task before spend; stop on a
+  failed per-seed gate; bind locks/final run/analysis via a checkpoint-hash arm mapping) → Sol S1f in progress.
+- Stage 1 cost (PLAN §4, recomputed after the audit): **$39.05** with full 200-start per-seed practice gates, $36.13
+  with 100. Pending user decisions: practice gate size, keep 400 steps, keep 1,600 episodes, credit balance.
+- Modal test runs so far: ≈ $0.08 total.

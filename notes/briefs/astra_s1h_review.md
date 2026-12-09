@@ -1,0 +1,11 @@
+**MUST-FIX**
+
+1. **Replay can fail on a valid selected episode.** `infra/modal_app.py:470` sends each replay to a fresh Modal container without matching the original CPU. The repository measured 52/240 settled-start mismatches across containers even after pinning BLAS and renderer settings. The fingerprint check correctly rejects a mismatch, but the audit has already paid for the wave and cannot publish the selected sample. Make replay reproduce the original execution conditions and retain the exact fingerprint checks. `notes/research_log.md:237`, `core/stage_audit.py:75`
+
+2. **The final audit sample can be redrawn after viewing.** `core/stage_audit.py:51` gives each count and seed a separate directory. A second invocation against the same completed final can therefore produce another publishable sample after the first clips have been viewed. Persist one selection manifest against the final run ID before submitting any replay. On resume, require the same count, seed, and episode identities. `core/stage_audit.py:48`, `tests/test_evaluate.py:364`
+
+3. **An interrupted audit repurchases verified clips.** Each verified MP4 is saved immediately, but its digest reaches disk only when the complete index is written. If a later wave fails, resuming the documented command submits every selected episode again. Persist each verified clip’s digest alongside the selection and submit only missing or damaged clips. `core/stage_audit.py:68`, `core/stage_audit.py:78`, `core/stage_audit.py:82`
+
+4. **The documented final audit can buy 40 clips against A2’s budget of 30.** Final evaluation labels v1 as a fourth method, and the selector samples ten successes from each method, including v1. Restrict final video sampling to the three trained methods, or amend the budget before submission if v1 clips are required. Keep the ten-step persistence check on every arm. `core/evaluate.py:339`, `core/stage_audit.py:28`, `experiments/05_comparison/PLAN.md:279`
+
+Static review only. No shell commands, project code, tests, or Modal jobs ran.

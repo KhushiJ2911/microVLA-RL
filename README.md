@@ -16,7 +16,7 @@ same starts with the same noise, all inside one container.
 | Method | Learns from | Fresh test (600 starts) | Held-out bench 20–49 (300) |
 |---|---|---:|---:|
 | v1 (SFT on all demos) | demonstrations | 71.3% | 67.0% |
-| RECAP, offline (conditioning broken, see 04) | all episodes, tagged good/bad by a critic | 72.3% | – |
+| RECAP, offline (label barely used, see 04) | all episodes, tagged good/bad by a critic | 72.3% | – |
 | Online RFT, 2 rounds | its own successes | 73.3% | 71.0% |
 | Flow-SDE GRPO, 2 rounds | group-relative advantages, PPO | – | 71.3% |
 | **Matched RFT, offline** | successes from the pooled 2,720 episodes | **74.7%** | – |
@@ -44,7 +44,7 @@ No single difference is statistically conclusive: at this success rate, about 60
 | [01](experiments/01_sft_demo_curve) | How many demos does SFT need? | Steep: 7 / 10 / 15 / 27% at 2 / 5 / 10 / 20 demos per task, vs 65% with all demos |
 | [02](experiments/02_first_rft_awr) | Does RFT help? Does AWR beat it? | RFT on v1 looked good on dev. On a weak base nothing separates, and AWR ≈ soft RFT |
 | [03](experiments/03_grpo_vs_online_rft) | PPO on flow matching vs RFT? | Tied on held-out starts (71.3 vs 71.0, v1 67.0). The dev gap was a winner's curse |
-| [04](experiments/04_offline_recap_vs_rft) | Can RECAP learn from failures better than RFT? | Not as implemented (72.3 vs 74.7). The good/bad label never affected actions |
+| [04](experiments/04_offline_recap_vs_rft) | Can RECAP learn from failures better than RFT? | Not as implemented (72.3 vs 74.7, one seed). The good/bad label barely changed actions (flip 0.0004) |
 
 ## How to run
 

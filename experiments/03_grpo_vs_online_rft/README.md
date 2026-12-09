@@ -14,8 +14,8 @@ $$x' \sim \mathcal N\big(\mu_\theta(x, t, \text{obs}),\ s_t^2 I\big),\qquad \sig
 We store `(x, t, x')`. At training time, the PPO ratio is the ratio of two Gaussian likelihoods of that one transition,
 which is exact and cheap. All the other steps are deterministic, so they contribute nothing to the ratio.
 
-- **Advantage (GRPO):** 4 episodes from the same reset. Reward = success (0/1), and the advantage is the reward minus
-  the group mean. There is no critic. Groups with all-success or all-failure give zero signal.
+- **Advantage (GRPO):** 4 episodes from the same reset. Reward = success (0/1), and the advantage is standardised within the
+  group: `(r − mean) / (std + 1e-6)` (`methods/grpo.py: group_advantages`). There is no critic. Groups with all-success or all-failure give zero signal.
 - **Update:** PPO clip 0.1, lr 3e-6, batch 384 rollout decisions + 64 demo samples (demo flow loss weight 0.25), up to
   3 reshuffled passes. Stop when the mean KL to the starting policy reaches 0.01, and roll back any step above 0.02.
 

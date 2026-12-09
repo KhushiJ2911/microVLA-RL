@@ -25,6 +25,15 @@ def reject_real_modal_cli(monkeypatch):
     monkeypatch.setattr(subprocess, "run", reject_modal)
 
 
+@pytest.fixture
+def billing_ledger(tmp_path, monkeypatch):
+    path = tmp_path / "ledger.json"
+    monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(path))
+    billing = SimpleNamespace(actual=Decimal(5))
+    monkeypatch.setattr(spend, "metered_cost", lambda: billing.actual)
+    return path, billing
+
+
 def test_billing_sums_compute_breakdown_before_credits(monkeypatch):
     def billing(command, **kwargs):
         assert command == BILLING
@@ -113,9 +122,9 @@ def test_billing_admission_reserves_inflight_and_unbilled_receipts(tmp_path, mon
         with pytest.raises(spend.SpendRefused, match="exceeds cap"):
             spend.check(7., .08)
         receipt(.7)
-    assert spend.check(7.) == Decimal("6.305")
+    assert spend.check(7.) == Decimal("6.13")
     actual = "5.80"
-    assert spend.check(7.) == Decimal("6.305")
+    assert spend.check(7.) == Decimal("6.13")
     actual = "6.40"
     assert spend.check(7.) == Decimal("6.40")
     with pytest.raises(RuntimeError, match="timeout"):
@@ -124,6 +133,129 @@ def test_billing_admission_reserves_inflight_and_unbilled_receipts(tmp_path, mon
     assert spend.check(7.) == Decimal("6.90")
     actual = "0"  # Modal revised usage downwards: keep the higher ledger value
     assert spend.check(7.) == Decimal("6.90")
+
+
+def test_billing_before_completion_is_credited_once(billing_ledger):
+    path, billing = billing_ledger
+    with spend.reserve(20, 8) as receipt:
+        billing.actual = Decimal(8)
+        assert spend.check(20) == billing.actual + 5
+        billing.actual = Decimal(11)
+        assert spend.check(20) == billing.actual + 2
+        assert spend.check(20) == billing.actual + 2
+        state = json.loads(path.read_text())
+        assert Decimal(state["inflight"]["billed"]) == 6
+        receipt(6)
+    assert spend.check(20) == billing.actual
+
+
+def test_completion_without_receipt_keeps_unbilled_estimate_until_expiry(billing_ledger, monkeypatch):
+    path, billing = billing_ledger
+    now = 10000
+    monkeypatch.setattr(spend.time, "time", lambda: now)
+    # A successful exit without a measurement carries the unbilled estimate as a receipt.
+    with spend.reserve(10, 3):
+        billing.actual = Decimal(6)
+        assert spend.check(10) == 8
+    now += spend.RECEIPT_TTL
+    assert spend.check(10) == 8
+    now += 1
+    assert spend.check(10) == billing.actual
+    event, = json.loads(path.read_text())["receipt_audit"]
+    assert event["action"] == "expired"
+    assert Decimal(event["before"]) == 2
+
+
+@pytest.mark.parametrize("early_billing", [0, 3])
+def test_measured_cost_above_estimate_is_audited_as_increased(billing_ledger, early_billing):
+    path, billing = billing_ledger
+    measured = Decimal("3.5")
+    with spend.reserve(10, 2) as receipt:
+        billing.actual += early_billing
+        assert spend.check(10) == max(7, billing.actual)
+        receipt(measured)
+    assert spend.check(10) == Decimal("8.5")
+    state = json.loads(path.read_text())
+    entry, = state["pending"].values()
+    assert Decimal(entry["dollars"]) == measured - early_billing
+    event, = state["receipt_audit"]
+    assert event["action"] == "increased"
+    assert Decimal(event["before"]) == 2
+    assert Decimal(event["after"]) == measured
+
+
+def test_billing_credits_prior_receipts_then_the_overlap_group(billing_ledger, monkeypatch):
+    path, billing = billing_ledger
+    now = 10000
+    monkeypatch.setattr(spend.time, "time", lambda: now)
+    with spend.reserve(20, 1) as receipt:
+        receipt(1)
+    with spend.reserve(20, 3) as older_receipt:
+        now += 1
+        with spend.reserve(20, 4) as newer_receipt:
+            billing.actual = Decimal(11)
+            assert spend.check(20) == billing.actual + 2
+            state = json.loads(path.read_text())
+            assert Decimal(state["inflight"]["billed"]) == 5
+            assert [Decimal(entry["dollars"]) for entry in state["pending"].values()] == [3, 4]
+            newer_receipt(3)
+        assert spend.check(20) == billing.actual + 1
+        older_receipt(3)
+    assert spend.check(20) == billing.actual + 1
+    billing.actual = Decimal(15)
+    assert spend.check(20) == billing.actual
+
+
+def test_overlap_carries_billing_for_newer_job_across_older_receipt_shrink(billing_ledger):
+    from contextlib import ExitStack
+
+    _, billing = billing_ledger
+    baseline = billing.actual
+
+    def assert_projection(expected):
+        projected = spend.check(20)
+        assert projected == expected
+        assert projected >= billing.actual
+
+    with ExitStack() as older, ExitStack() as newer:
+        a = older.enter_context(spend.reserve(20, 5))
+        b = newer.enter_context(spend.reserve(20, 5))
+        billing.actual = baseline + 5  # B bills in full before A posts its smaller receipt.
+        assert_projection(baseline + 10)
+        a(1)
+        older.close()
+        assert_projection(baseline + 6)
+        b(5)
+    assert_projection(baseline + 6)
+    billing.actual = baseline + 6
+    assert_projection(baseline + 6)
+    billing.actual = baseline + 7
+    assert_projection(baseline + 7)
+
+
+def test_overlap_credits_billing_between_release_and_late_receipt(billing_ledger, monkeypatch):
+    from contextlib import ExitStack
+
+    path, billing = billing_ledger
+    baseline, now = billing.actual, 10000
+    monkeypatch.setattr(spend.time, "time", lambda: now)
+    monkeypatch.setattr(spend, "active_apps", lambda: [("older", 1)])
+    with ExitStack() as older, ExitStack() as newer:
+        a = older.enter_context(spend.reserve(20, 5, app_name="older"))
+        b = newer.enter_context(spend.reserve(20, 5, app_name="later"))
+        now += spend.RESERVATION_GRACE + 1
+        billing.actual = baseline + 3
+        assert spend.check(20) == baseline + 5 >= billing.actual
+        state = json.loads(path.read_text())
+        assert len(state["inflight"]["released"]) == 1
+        a(1)
+        older.close()
+        billing.actual = baseline + 5
+        assert spend.check(20) == billing.actual
+        b(5)
+    assert spend.check(20) == baseline + 6 >= billing.actual
+    billing.actual = baseline + 6
+    assert spend.check(20) == billing.actual
 
 
 def test_completed_receipts_expire_and_audit_even_if_admission_is_refused(tmp_path, monkeypatch):
@@ -135,7 +267,7 @@ def test_completed_receipts_expire_and_audit_even_if_admission_is_refused(tmp_pa
     with spend.reserve(10, ".672") as receipt:
         receipt(".06")
     clock += spend.RECEIPT_TTL
-    assert spend.check(10) == Decimal("5.075")
+    assert spend.check(10) == Decimal("5.06")
     with spend.reserve(10, ".4", app_name="microvla-rl"):
         clock += 1
         with pytest.raises(spend.SpendRefused, match="exceeds cap"):
@@ -146,7 +278,7 @@ def test_completed_receipts_expire_and_audit_even_if_admission_is_refused(tmp_pa
         shrink, expiry = state["receipt_audit"]
         assert shrink["action"] == "shrunk" and expiry["action"] == "expired"
         assert shrink["id"] == expiry["id"]
-        assert Decimal(shrink["after"]) == Decimal(".075")
+        assert Decimal(shrink["after"]) == Decimal(".06")
         assert expiry["after"] == "0"
 
 
@@ -170,7 +302,7 @@ def test_legacy_receipts_age_from_last_write_and_negative_cost_clamps(tmp_path, 
     assert spend.check(10) == 6
     state = json.loads(path.read_text())
     assert list(state["pending"]) == ["active"]
-    assert [entry["action"] for entry in state["receipt_audit"]] == ["expired", "shrunk", "billed"]
+    assert [entry["action"] for entry in state["receipt_audit"]] == ["expired", "shrunk"]
 
 
 def test_legacy_interrupted_reservations_release_after_grace(tmp_path, monkeypatch):
@@ -275,7 +407,21 @@ def test_completion_can_record_receipt_after_another_check_releases_it(tmp_path,
         now += spend.RESERVATION_GRACE + 1
         assert spend.check(10) == 5
         receipt("1")
-    assert spend.check(10) == Decimal("6.25")
+    assert spend.check(10) == Decimal("6")
+
+
+def test_completion_keeps_billing_credit_when_another_check_releases_it(billing_ledger, monkeypatch):
+    path, billing = billing_ledger
+    now = 10000
+    monkeypatch.setattr(spend.time, "time", lambda: now)
+    monkeypatch.setattr(spend, "active_apps", lambda: [])
+    with spend.reserve(10, 3, app_name="microvla-rl") as receipt:
+        now += spend.RESERVATION_GRACE + 1
+        billing.actual = Decimal(6)
+        assert spend.check(10) == billing.actual
+        assert json.loads(path.read_text())["pending"] == {}
+        receipt(2)
+    assert spend.check(10) == billing.actual + 1
 
 
 @pytest.mark.parametrize("failure", [subprocess.TimeoutExpired("modal", 25), ValueError("bad JSON")])

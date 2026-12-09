@@ -1,0 +1,6 @@
+- The final run ID now binds the audit seed and count before collection. A resume that changes either value is rejected before submission or publication. The episode draw still happens after completion. Older markers without these fields are rejected. [Evaluator](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/core/evaluate.py:355)
+- Finalization and analysis verify the SHA-256 digest of all 1,000 locked source MP4s, including v1. A missing or damaged clip raises an error naming the file, blocks finalization, and prevents analysis from issuing a report. [Recording verification](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/core/stage_audit.py:19)
+
+Regression tests cover changed seed and count on an interrupted resume with zero submissions, missing or corrupt clips before completion, and deletion of a v1 clip after publication. [Tests](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_evaluate.py:401)
+
+Read and edited only. No shell commands, project code, tests, or Modal jobs ran.
