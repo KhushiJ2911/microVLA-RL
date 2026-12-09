@@ -16,7 +16,7 @@ from uuid import uuid4
 DEFAULT_CAP = 25.5
 DEFAULT_MAX_CONTAINERS = 40
 MARGIN = 1.4
-RECEIPT_MARGIN = Decimal("1.25")
+RECEIPT_MARGIN = Decimal("1")
 RECEIPT_TTL = 2 * 60 * 60
 RESERVATION_GRACE = 10 * 60
 
@@ -161,8 +161,9 @@ def ledger():
 
 
 def audit_receipt(state, key, action, now, before, after):
-    state.setdefault("receipt_audit", []).append(
-        dict(id=key, action=action, at=now, before=str(before), after=str(after)))
+    event = dict(id=key, action=action, at=now, before=str(before), after=str(after))
+    state.setdefault("receipt_audit", []).append(event)
+    return event
 
 
 def release_interrupted(state, now):
@@ -185,7 +186,45 @@ def release_interrupted(state, now):
         has_app = any(name == app_name if app_name else tasks > 0 for name, tasks in apps)
         if exited or not has_app:
             audit_receipt(state, key, "released_no_app", now, dollars(entry["dollars"]), 0)
+            if not exited:
+                # A live client can still hand in a measurement after its app stops.
+                billing_group(state)["released"][key] = dict(at=now, pid=entry.get("pid"))
             del pending[key]
+
+
+def billing_group(state):
+    return state.setdefault("inflight", dict(billed="0", measured="0", released={}))
+
+
+def group_remainder(group, running=0):
+    return max(Decimal(0), dollars(group["measured"]) + running - dollars(group["billed"]))
+
+
+def restore_running_credit(state):
+    # Older ledgers stored credited billing and the remaining estimate per reservation.
+    for entry in state["pending"].values():
+        if not entry["complete"] and "billed_while_running" in entry:
+            credit = dollars(entry.pop("billed_while_running"))
+            entry["dollars"] = str(dollars(entry["dollars"]) + credit)
+            group = billing_group(state)
+            group["billed"] = str(dollars(group["billed"]) + credit)
+
+
+def close_group(state, now):
+    group = state.get("inflight")
+    if group is None:
+        return
+    for key, released in list(group["released"].items()):
+        pid = released["pid"]
+        if pid_exited(pid) or (pid is None and now - released["at"] > RECEIPT_TTL):
+            del group["released"][key]
+    pending = state["pending"]
+    if group["released"] or any(not entry["complete"] for entry in pending.values()):
+        return
+    if "receipt_id" in group:
+        pending[group["receipt_id"]] = dict(dollars=str(group_remainder(group)), complete=True,
+                                             completed_at=group["completed_at"])
+    del state["inflight"]
 
 
 def check(cap, estimate=0, *, reservation_id=None, app_name=None):
@@ -202,6 +241,8 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
         delta = actual - previous
         pending = state["pending"]
         now = time.time()
+        restore_running_credit(state)
+        close_group(state, now)
         legacy_time = None
         for entry in pending.values():
             timestamp = "completed_at" if entry["complete"] else "created_at"
@@ -210,7 +251,6 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
                 if legacy_time is None:
                     legacy_time = ledger_path().stat().st_mtime
                 entry[timestamp] = legacy_time
-        release_interrupted(state, now)
         completed = {key: entry for key, entry in pending.items() if entry["complete"]}
         for key, entry in sorted(completed.items(), key=lambda item: item[1]["completed_at"]):
             remaining = dollars(entry["dollars"])
@@ -226,7 +266,19 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
             elif credited:
                 entry["dollars"] = str(remaining - credited)
                 audit_receipt(state, key, "credited", now, remaining, entry["dollars"])
-        projected = actual + sum(dollars(entry["dollars"]) for entry in pending.values()) + estimate
+        group = state.get("inflight")
+        if delta and (any(not entry["complete"] for entry in pending.values()) or (group and group["released"])):
+            # Keep billing in the overlap group until all running estimates are replaced
+            # by receipts or released. Future receipts may use any excess group credit.
+            group = billing_group(state)
+            group["billed"] = str(dollars(group["billed"]) + delta)
+        # A stopped app can have newly reported charges before its client records a receipt.
+        release_interrupted(state, now)
+        close_group(state, now)
+        running = sum(dollars(entry["dollars"]) for entry in pending.values() if not entry["complete"])
+        completed_cost = sum(dollars(entry["dollars"]) for entry in pending.values() if entry["complete"])
+        group = state.get("inflight")
+        projected = actual + completed_cost + (group_remainder(group, running) if group else running) + estimate
         state["compute"] = str(actual)
         if projected <= cap and reservation_id is not None:
             pending[reservation_id] = dict(dollars=str(estimate), complete=False, created_at=now,
@@ -239,7 +291,10 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
 
 @contextmanager
 def reserve(cap, estimate, *, app_name=None):
-    """Reserve before submission and retain the charge while billing catches up."""
+    """Reserve before submission and retain the charge while billing catches up.
+
+    A successful exit without a receipt retains the unbilled estimate until expiry.
+    """
     key = uuid4().hex
     check(cap, estimate, reservation_id=key, app_name=app_name)
     estimate = charge = dollars(estimate)
@@ -249,18 +304,28 @@ def reserve(cap, estimate, *, app_name=None):
         measured = Decimal(str(cost))
         if not measured.is_finite():
             raise ValueError("Expected a finite measured cost")
+        # Image builds and startup can make billed cost exceed container measurements.
+        # Those charges enter the projection through actual when Modal reports them.
         charge = max(Decimal(0), measured) * RECEIPT_MARGIN
 
     try:
         yield receipt
     except BaseException:
-        # A lost client can leave work running. Retain the full active reservation.
+        # A lost client can leave work running. Retain the active reservation.
         raise
     else:
         with ledger() as state:
             now = time.time()
-            # Another check may have released the reservation after the app stopped.
-            entry = state["pending"].setdefault(key, dict(pid=os.getpid(), app_name=app_name))
-            entry.update(dollars=str(charge), complete=True, completed_at=now)
+            restore_running_credit(state)
+            group = billing_group(state)
+            entry = state["pending"].pop(key, None)
+            released_entry = group["released"].pop(key, None)
+            if entry is None and released_entry is None:
+                # A client may have been released by the old ledger implementation.
+                released = next((event for event in reversed(state.get("receipt_audit", []))
+                                 if event["id"] == key and event["action"] == "released_no_app"), {})
+                group["billed"] = str(dollars(group["billed"]) + dollars(released.get("billed_while_running", 0)))
+            group.update(measured=str(dollars(group["measured"]) + charge), receipt_id=key, completed_at=now)
             if charge != estimate:
                 audit_receipt(state, key, "shrunk" if charge < estimate else "increased", now, estimate, charge)
+            close_group(state, now)
