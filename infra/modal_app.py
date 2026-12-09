@@ -3,6 +3,7 @@ import argparse
 import base64
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
+from hashlib import sha256
 import json
 import itertools
 import os
@@ -67,6 +68,8 @@ class RolloutConfig:
 
 HOURLY_COST = RolloutConfig().hourly_cost
 ROLLOUT_TIMEOUT = 2400
+STAGE_EVALUATION_TIMEOUT = 3600
+AUDIT_RECORDING_SECONDS_PER_EPISODE = 10
 STARTUP_ALLOWANCE = 15
 BASELINE_EPISODE_COST = .00072
 
@@ -80,10 +83,10 @@ def rollout_charge(config, durations, episode_count):
                         sum(duration + STARTUP_ALLOWANCE for duration in durations) * rate)
 
 
-def rollout_reservation(config, wave_size):
+def rollout_reservation(config, wave_size, timeout=ROLLOUT_TIMEOUT):
     from infra.spend import MARGIN
 
-    return MARGIN * wave_size * (ROLLOUT_TIMEOUT + STARTUP_ALLOWANCE) * config.hourly_cost / 3600
+    return MARGIN * wave_size * (timeout + STARTUP_ALLOWANCE) * config.hourly_cost / 3600
 
 
 def rollout_config(args):
@@ -93,7 +96,7 @@ def rollout_config(args):
                          args.rollout_lp_threads, not args.render_every_step)
 
 
-def image_for(root, checkpoint, config=RolloutConfig(), noise_checkpoint=None, *, files=()):
+def image_for(root, checkpoint, config=RolloutConfig(), noise_checkpoint=None, *, files=(), extra_packages=()):
     lock = tomllib.loads((root / "uv.lock").read_text())
     versions = {p["name"]: p["version"] for p in lock["package"]}
 
@@ -145,9 +148,11 @@ config.mkdir(parents=True, exist_ok=True)
                    # OSC torques during LIBERO settling depend on OpenBLAS's CPU dispatch.
                    "OPENBLAS_CORETYPE": "HASWELL",
                    "NUMBA_CACHE_DIR": "/tmp/numba", "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"})
-             .run_commands(f"python -c \"import base64; exec(base64.b64decode({encoded_assets!r}))\"")
-             .add_local_python_source("infra.modal_app", "infra.spend", "core.common", "core.rollout",
-                                      "core.envs", "core.policies", "methods.dsrl", "methods.recap_policy")
+             .run_commands(f"python -c \"import base64; exec(base64.b64decode({encoded_assets!r}))\""))
+    if extra_packages:
+        image = image.pip_install(*extra_packages)
+    image = (image.add_local_python_source("infra.modal_app", "infra.spend", "core.common", "core.rollout",
+                                          "core.envs", "core.policies", "methods.dsrl", "methods.recap_policy")
              .add_local_file(root / "train.py", "/opt/microvla/train.py")
              .add_local_file(root / "bench" / "__init__.py", "/opt/microvla/bench/__init__.py")
              .add_local_file(root / "bench" / "eval_libero.py", "/opt/microvla/bench/eval_libero.py"))
@@ -276,10 +281,10 @@ def evaluation_shard(arms, bundles, config):
 
 
 def rollout_function(remote_app, root, checkpoint, config, noise_checkpoint=None, *,
-                     max_containers=DEFAULT_MAX_CONTAINERS, worker=rollout_shard, files=()):
+                     max_containers=DEFAULT_MAX_CONTAINERS, worker=rollout_shard, files=(), timeout=ROLLOUT_TIMEOUT):
     return remote_app.function(image=image_for(root, checkpoint, config, noise_checkpoint, files=files),
                                cpu=config.cpu, memory=config.memory,
-                               gpu=config.gpu, timeout=ROLLOUT_TIMEOUT, serialized=True,
+                               gpu=config.gpu, timeout=timeout, serialized=True,
                                single_use_containers=True, max_containers=max_containers)(worker)
 
 
@@ -302,14 +307,16 @@ def _worker_signature(config):
 
 
 def _mount_policies(specs, folder):
-    from core.policies import checkpoint_digest, dsrl_digest, dsrl_paths
+    from core.policies import TINY_SPECS, checkpoint_digest, dsrl_digest, dsrl_paths, tiny_policy_spec, tiny_spec_parts
 
     arms, digests, bases, files = {}, {}, {}, []
     for spec in specs:
         if spec.startswith("dsrl:"):
             source, noise_source = dsrl_paths(spec)
-        elif spec.startswith(("tiny:", "recap:")):
-            source, noise_source = Path(spec.split(":", 1)[1]).expanduser(), None
+            kind, beta = "tiny", None
+        elif spec.startswith(TINY_SPECS):
+            kind, source, beta = tiny_spec_parts(spec)
+            noise_source = None
         else:
             raise ValueError("Modal rollout supports TinyVLA checkpoints")
         if source not in bases:
@@ -318,8 +325,7 @@ def _mount_policies(specs, folder):
             bases[source] = mounted, slim_checkpoint(source, target)
             files.append((target, mounted))
         mounted, base_digest = bases[source]
-        kind = "recap" if spec.startswith("recap:") else "tiny"
-        worker_spec, digest = f"{kind}:{mounted}", base_digest
+        worker_spec, digest = tiny_policy_spec(kind, mounted, beta), base_digest
         if noise_source is not None:
             name = f"noise-{len(arms)}.pt"
             target, mounted = folder / name, f"/checkpoints/{name}"
@@ -331,9 +337,10 @@ def _mount_policies(specs, folder):
     return arms, digests, files
 
 
-def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, max_containers):
+def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, max_containers,
+                   timeout=ROLLOUT_TIMEOUT, *, audit_video_keys=frozenset()):
     from core.rollout import job_key
-    from infra.spend import reserve
+    from infra.spend import MARGIN, reserve
 
     signature = _worker_signature(config)
     start = time.perf_counter()
@@ -344,7 +351,9 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
         pending = set().union(*keys)
         expected_episodes = len(pending)
         durations = []
-        estimated = max(rollout_reservation(config, len(wave)), rollout_charge(config, [], expected_episodes))
+        estimated = max(rollout_reservation(config, len(wave), timeout), rollout_charge(config, [], expected_episodes))
+        audit_seconds = len(pending.intersection(audit_video_keys)) * AUDIT_RECORDING_SECONDS_PER_EPISODE
+        estimated += MARGIN * audit_seconds * config.hourly_cost / 3600
         remote_app = modal.App("microvla-rl")
         remote = build(remote_app)
         with reserve(spend_cap, estimated, app_name=remote_app.name) as receipt:
@@ -362,6 +371,10 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                         key = job_key(spec, row)
                         if key not in pending:
                             raise RuntimeError(f"Unexpected or duplicate Modal rollout result for {key}")
+                        if key in audit_video_keys:
+                            if not video:
+                                raise RuntimeError(f"Modal returned no in-run audit video for {key}")
+                            row["video_sha256"] = sha256(video).hexdigest()
                         pending.remove(key)
                         prior = results.rows.get(key, {})
                         row.update(policy_spec=spec, modal_renderer=renderer, modal_worker=signature,
@@ -381,10 +394,13 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
 
 def collect_modal(results, spec, jobs, record=False, success_only=False, shard_size=10, *, quiet=False,
                   config=RolloutConfig(), spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS):
+    from core.policies import RECAP_SPECS, TINY_SPECS, tiny_policy_spec, tiny_spec_parts
     from core.rollout import job_key, rollout_groups, same_shard
 
-    if not spec.startswith(("tiny:", "recap:", "dsrl:")):
+    if not spec.startswith((*TINY_SPECS, "dsrl:")):
         raise ValueError("Modal rollout supports TinyVLA checkpoints")
+    if spec.startswith(RECAP_SPECS):
+        spec = tiny_policy_spec(*tiny_spec_parts(spec))
     if min(shard_size, max_containers) < 1:
         raise ValueError("Shard size and maximum containers must be positive")
     signature = _worker_signature(config)
@@ -424,11 +440,15 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
 
 
 def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConfig(),
-                             spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS):
+                             spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS, stage=False):
     from core.rollout import job_key, pending_evaluation
 
     if min(shard_size, max_containers) < 1:
         raise ValueError("Shard size and maximum containers must be positive")
+    # 25 episodes at 70 s take about 1,750 s. Budget one whole start per call.
+    timeout = STAGE_EVALUATION_TIMEOUT if stage else ROLLOUT_TIMEOUT
+    if stage:
+        shard_size = 1
     pending = list(pending_evaluation(results, bundles, _worker_signature(config)))
     if not pending:
         return
@@ -437,12 +457,14 @@ def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConf
 
         def build(remote_app):
             return rollout_function(remote_app, microvla_root(), None, config, max_containers=max_containers,
-                                    worker=evaluation_shard, files=files)
+                                    worker=evaluation_shard, files=files, timeout=timeout)
 
         shards = [((arms, chunk, config), {job_key(spec, job) for bundle in chunk for spec, job in bundle})
                   for chunk in itertools.batched(pending, shard_size)]
+        audit_video_keys = {job_key(spec, job) for bundle in pending for spec, job in bundle
+                            if stage and job.get("video")}
         _collect_waves(results, shards, build, {spec: (spec, digest) for spec, digest in digests.items()},
-                       config, False, spend_cap, max_containers)
+                       config, False, spend_cap, max_containers, timeout, audit_video_keys=audit_video_keys)
 
 
 @app.local_entrypoint()
@@ -462,6 +484,10 @@ def main(policy: str, out: str, suite: str = "libero_spatial", tasks: str = "0-9
         if ".venv" not in sys.prefix:
             site.addsitedir(str(root / ".venv" / "lib" / "python3.12" / "site-packages"))
     from core.rollout import Results, index_range, make_jobs
+    from core.policies import RECAP_SPECS, tiny_policy_spec, tiny_spec_parts
+
+    if policy.startswith(RECAP_SPECS):
+        policy = tiny_policy_spec(*tiny_spec_parts(policy))
 
     config = RolloutConfig(cpu, memory or max(MEMORY, num_envs * 2048), num_envs, gpu or None,
                            lp_threads or None, not render_every_step)
