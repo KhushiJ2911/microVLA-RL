@@ -350,7 +350,7 @@ so the label is not just "episode succeeded" (as Astra required). Matched RFT: 1
 Hard-task dev (tasks 4,5,8,9 x 24): RECAP 50/96, matched RFT 49/96 (only-RECAP 12, only-RFT 11) -> no collapse; v1's
 held-out hard-task rate was ~0.38. Fresh 600-start x 4-arm test started. Compute $13.05 (shared with cotrain session).
 WARNING (label-flip diagnostic): flipping RECAP's label I=1 -> 0 changes executed actions by only 0.00044 mean abs
-(max 0.0059) over 64 decisions. The advantage conditioning barely took: the zero-init offset hardly moved (prefix frozen,
+(max 0.0059) over 64 decisions. The advantage conditioning barely took: the zero-init offset hardly moved (prefix frozen [WRONG, see the 2026-12-10 correction],
 400 steps). So this RECAP is close to plain BC on ALL episodes (successes + failures) + demos. The test then compares
 "imitate everything" vs "imitate successes" rather than true advantage conditioning. Fix for a real RECAP: higher lr on
 the offset / unfreeze the first instruction embedding / label dropout + CFG, and check flip delta before evaluating.
@@ -371,3 +371,25 @@ Takeaways: (1) every RL/filtered-BC variant lands +1..+3 pts over v1 on fresh st
 two independent test sets, still borderline. (2) Offline RFT on 2,720 pooled episodes ~= 2 rounds of online RFT.
 (3) RECAP needs working conditioning (flip delta check) before it can be judged.
 Compute $14.55 (incl. the cotrain session's SFT running alongside); this experiment ~ $2 real.
+
+# Phase 2 (spec: notes/phase2_spec.md)
+
+## 2026-12-10 — Phase 0 checks (CPU only, no Modal spend)
+Workspace compute so far (Modal "Ephemeral Apps", this month, all sessions): $32.07, billed $0 (covered by credits).
+1. Spend guard over-counting: **already fixed in phase 1** (commits b6e6c49, d7f1e19 on the old grpo branch, carried
+   into this repo). A finished receipt shrinks to measured cost × 1.25 and expires after 2 h. Covered by
+   tests/test_spend.py::test_completed_receipts_expire_and_audit_even_if_admission_is_refused (asserts shrink to
+   .075 and expiry). The live ledger has 6 completed receipts older than 2 h and 3 legacy unnamed in-flight
+   reservations ($2.04). The guard's own code expires and releases them on the next check, with no app running.
+   Not hand-edited.
+2. GRPO docs: `group_advantages` returns (r − mean)/(std + 1e-6). experiments/03 README said "reward minus group
+   mean". Fixed.
+3. RECAP diagnosis corrected. `label_offset` was trainable (verified: requires_grad=True and in the optimizer
+   groups under vision+prefix; 93 frozen tensors are vision.*, tokens.*, layers.*.prefix.*). The deployed checkpoint
+   holds EMA weights only (slim_weights merges EMA over model); raw offsets were not kept. EMA: row norms
+   0.0091/0.0079, good−bad 0.0125, max |coord| 0.0017, vs instruction-token rows ≈ 0.44 × √256 ≈ 7. Likely causes:
+   weak separating gradient from a zero init, a small lr×steps budget, EMA retaining ~67% of the zero start, and
+   the frozen prefix layers carrying the signal. None is proven individually. My phase-1 statement "prefix frozen"
+   was wrong.
+4. New locked final test: deferred until the PLAN's power analysis sets its size (spec order). Created before any
+   phase-2 training.

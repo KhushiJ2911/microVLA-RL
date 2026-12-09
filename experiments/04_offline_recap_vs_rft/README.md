@@ -53,13 +53,35 @@ same container, 0 start mismatches.
 
 ## Why RECAP lost: the conditioning never took
 
-Flipping the label from good to bad on the same inputs changed the executed actions by only **0.0004** on average.
-The policy ignored I. Three causes:
+Flipping the label from good to bad on the same inputs changed the executed actions by only **0.0004** on average
+(max 0.0059, 64 decisions). The policy effectively ignored I.
 
-1. I enters through the instruction prefix, which was frozen (`vision+prefix`). Only the action expert was learning.
-2. Two vectors trained for 400 steps at lr 1e-4 can only grow tiny.
-3. The deployed EMA weights (0.999) start from v1, where I is 0. After 400 steps they still keep about two-thirds of
-   that starting value (0.999⁴⁰⁰ ≈ 0.67).
+*Correction (2026-12-10).* An earlier version of this page said the label was ignored because it went into a frozen
+prefix. That was wrong. `label_offset` matches neither freeze rule in `TinyVLA.trainable` (its name doesn't start with
+`tokens.` and doesn't contain `.prefix.`), so it **was trained**. Checked in code: under `vision+prefix` it has
+`requires_grad=True` and is in the optimizer's parameter groups. What *was* frozen are the prefix transformer layers
+(`layers.*.prefix.*`), which carry the offset to the action expert through attention.
+
+Measured in the deployed checkpoint (`results/recap_training.json`, run `v1-offline-recap`). The exported checkpoint
+holds the EMA weights, and the raw weights were not kept, so only EMA values can be measured:
+
+| | value |
+|---|---:|
+| ‖offset[bad]‖, ‖offset[good]‖ (EMA) | 0.0091, 0.0079 |
+| ‖offset[good] − offset[bad]‖ (EMA) | 0.0125 |
+| largest single coordinate (EMA) | 0.0017 |
+| instruction-token embedding, mean row norm before the ×√256 scale | 0.44 (≈ 7 after scaling) |
+
+So the learned difference is about 0.2% of the token it is added to. Likely causes, none proven individually:
+
+1. **Zero-initialised offsets, separated only by a weak gradient.** Both rows start at zero, and only the difference
+   between "good" and "bad" decisions pushes them apart. Neighbouring good and bad decisions look alike.
+2. **Small step budget.** Adam at lr 1e-4 for 400 steps can move a coordinate by at most about 0.04, small against token
+   embeddings scaled by √width. The measured maximum (0.0017) is far below even that bound, so the gradient direction
+   was not consistent.
+3. **EMA.** The deployed weights are an EMA (0.999) starting from v1, where the offset is zero. After 400 steps they keep
+   about 67% of that zero start (0.999⁴⁰⁰ ≈ 0.67), so the EMA offset is a fraction of the raw one.
+4. **Frozen path.** The offset reaches the action expert only through the frozen prefix layers.
 
 So this "RECAP" was really **BC on everything, failures included**, which dilutes the successes. This tests the
 wiring, not the idea. A proper rerun would:
