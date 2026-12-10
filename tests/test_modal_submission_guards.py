@@ -30,6 +30,22 @@ def test_modal_sdk_imports_use_shared_loader():
     assert not violations, "Use the shared Modal SDK loader in infra.modal_app:\n" + "\n".join(violations)
 
 
+def test_modal_calls_use_default_container_disk():
+    paths = list(ROOT.glob("*.py"))
+    for directory in ("core", "infra", "methods", "scripts", "experiments", "tests"):
+        paths.extend((ROOT / directory).rglob("*.py"))
+    violations = []
+    for path in sorted(paths):
+        tree = ast.parse(path.read_bytes(), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.keyword) and node.arg == "ephemeral_disk":
+                violations.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+            if isinstance(node, ast.Dict):
+                violations.extend(f"{path.relative_to(ROOT)}:{key.lineno}" for key in node.keys
+                                  if isinstance(key, ast.Constant) and key.value == "ephemeral_disk")
+    assert not violations, "Use the default Modal container disk:\n" + "\n".join(violations)
+
+
 def guarded_calls(tree):
     imports_guard = any(
         isinstance(node, ast.ImportFrom) and node.module == "infra.spend"
