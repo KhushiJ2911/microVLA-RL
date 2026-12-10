@@ -456,3 +456,7 @@ Workspace compute so far (`modal billing summary`, 2026-12-10, all sessions this
   Φ hash 400ef16a → 72be5687. Φ-derived receipts now bound to the Φ hash (S1y2). Astra PASS.
 - A5 cost table: Stage 1 $42.6 (0 tuned recipes) to ~$51 (2) vs $39.2 left under CAP 72.56; user to decide the
   final budget at the pilot review.
+- Review 1 passed (pilot-a): locks verified — practice 200 `0a2e63f7…`, final 400 `d74f413e…`, pools 12,800 `5433aa8c…`;
+  Modal tests 371 passed / 1 skipped (v3); demo Φ (hash 72be5687) shows a grasp in 20/20 demos; in task 2/6 demo_0 the
+  fingers still touch the bowl at the success frame (Φ stays at hover until the terminal Φ = 0). A5 power and cost
+  tables published in PLAN §3–4. Ledger $33.46.
