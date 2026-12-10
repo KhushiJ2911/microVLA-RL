@@ -8,6 +8,7 @@ import numpy as np
 GOAL_BOWL = "akita_black_bowl_1"
 GOAL_PLATE = "plate_1"
 MAX_PHI = .7
+# The stored bowl_pad_contacts field uses [left, right] whole-finger contact flags.
 FIELDS = dict(eef_position=(3,), bowl_pose=(7,), plate_pose=(7,),
               bowl_pad_contacts=(2,), initial_bowl_plate_z=(2,))
 
@@ -49,14 +50,14 @@ def from_recording(data):
     return potential(*(data[field] for field in FIELDS))
 
 
-def pad_contacts(pairs, bowl_geoms, pad_geoms):
+def finger_contacts(pairs, bowl_geoms, finger_geoms):
     touching = set()
     for first, second in pairs:
         if first in bowl_geoms:
             touching.add(second)
         if second in bowl_geoms:
             touching.add(first)
-    return np.array([bool(touching & pad) for pad in pad_geoms])
+    return np.array([bool(touching & finger) for finger in finger_geoms])
 
 
 def strict_success(on_plate, contacts, upright_cosine, velocity, plate_position, initial_plate_position):
@@ -74,18 +75,18 @@ class LiberoProgress:
         self.bowl_geoms = {sim.model.geom_name2id(name) for name in domain.objects_dict[GOAL_BOWL].contact_geoms}
         robot, = domain.robots
         self.eef = robot.eef_site_id
-        self.pad_geoms = tuple({sim.model.geom_name2id(name) for name in robot.gripper.important_geoms[side]}
-                               for side in ("left_fingerpad", "right_fingerpad"))
-        if not self.bowl_geoms or not all(self.pad_geoms) or any(-1 in ids for ids in
-                                                               (self.bowl_geoms, *self.pad_geoms)):
-            raise ValueError("LIBERO goal bowl or Panda fingerpad collision geoms are missing")
+        groups = robot.gripper.important_geoms
+        self.finger_geoms = tuple({sim.model.geom_name2id(name) for name in groups[side]}
+                                  for side in ("left_finger", "right_finger"))
+        if any(not ids or -1 in ids for ids in (self.bowl_geoms, *self.finger_geoms)):
+            raise ValueError("LIBERO goal bowl or Panda finger collision geoms are missing")
         self.initial_plate = sim.data.body_xpos[self.plate].copy()
         self.initial_z = sim.data.body_xpos[[self.bowl, self.plate], 2].copy()
 
     def contacts(self):
         data = self.sim.data
-        return pad_contacts(((data.contact[i].geom1, data.contact[i].geom2) for i in range(data.ncon)),
-                            self.bowl_geoms, self.pad_geoms)
+        return finger_contacts(((data.contact[i].geom1, data.contact[i].geom2) for i in range(data.ncon)),
+                               self.bowl_geoms, self.finger_geoms)
 
     def snapshot(self):
         data = self.sim.data

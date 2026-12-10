@@ -428,3 +428,12 @@ difference is disclosed and applies to all three arms equally.)
    - Regenerate the fixtures.
    - Recompute the power table on Modal (df = 6, N = 400, shared-start sensitivity, first Holm thresholds
      .010/.025) and the cost estimate, and publish both here before the pilot.
+
+**A6 (2026-12-10, user-approved, before any trained-policy outcome was seen). Φ grasp and release contacts.**
+- The audit found missed grasps in 2 of 20 demos (`demo_0` in tasks 2 and 6). The state-by-state diagnostic found
+  that for about 50 states per demo, the expert held the goal bowl rim between `gripper0_finger1_pad_collision`
+  and `gripper0_finger2_collision`. The pad-only grasp check omitted the second finger's body contact.
+- Grasp now requires simultaneous goal-bowl contact with robosuite's `left_finger` and `right_finger` groups.
+  Each group includes its pad and finger body. A2 strict success requires no bowl contact with either group.
+  The stored `bowl_pad_contacts` field carries the left and right whole-finger flags.
+- The new Φ hash is recorded in demo-progress.json. Weights, thresholds, and gate logic are unchanged.

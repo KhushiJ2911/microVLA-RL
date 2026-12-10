@@ -306,5 +306,5 @@ def final_practice_by_seed(summaries, selection, locks):
 
 def final_run_marker(lock, arms_sha256, selection_sha256, worker, *, audit_count, audit_seed):
     admission = dict(lock_sha256=lock["sha256"], arms_sha256=arms_sha256, selection_sha256=selection_sha256,
-                     worker=worker, audit_count=audit_count, audit_seed=audit_seed)
+                     worker=worker, audit_count=audit_count, audit_seed=audit_seed, progress_sha256=version_sha256())
     return dict(admission, run_id=sha256(protocols.manifest_bytes(admission)).hexdigest())

@@ -225,6 +225,8 @@ def main(argv=None):
         raise ValueError("Final lock disagrees with the frozen Stage 1 selection")
     arms_data = (final / "arms.json").read_bytes()
     run = json.loads((final / "run-id.json").read_bytes())
+    if run.get("progress_sha256") != stage_evidence.version_sha256():
+        raise ValueError("Stage 1 final run-id marker has a different or missing progress implementation")
     if (not isinstance(run.get("worker"), dict)
             or run != stage_evidence.final_run_marker(lock, sha256(arms_data).hexdigest(),
                                                        selection["sha256"], run["worker"],

@@ -41,6 +41,11 @@ def value(flag):
     return args[args.index(flag) + 1]
 
 
+def progress_evidence():
+    source = Path(os.environ["PYTHONPATH"]) / "methods/progress.py"
+    return dict(progress_sha256=hashlib.sha256(source.read_bytes()).hexdigest())
+
+
 module = value("-m")
 name = os.environ["MICROVLA_STAGE1_STEP"]
 step = name.split("-", 3)[3]
@@ -93,10 +98,9 @@ elif module == "infra.modal_tests":
 elif module == "infra.modal_progress":
     from core.stage_preflight import DEMO_MANIFEST, HF_DATASET, HF_REVISION, demo_manifest
 
-    digest = hashlib.sha256(Path("methods/progress.py").read_bytes()).hexdigest()
     dataset = dict(repo_id=HF_DATASET, revision=HF_REVISION,
                    source="local" if "--demos" in args else "huggingface", files=demo_manifest(DEMO_MANIFEST))
-    write(Path(value("--out")), dict(progress_sha256=digest, dataset=dataset,
+    write(Path(value("--out")), dict(**progress_evidence(), dataset=dataset,
                                      demos=[dict(task=i // 2, phi=[0., 1., 0.]) for i in range(20)]))
 elif module in {"scripts.collect_pool", "infra.modal_posttrain"}:
     partners = {"pool-100": "gate-decisions", "gate-decisions": "pool-100",
@@ -111,7 +115,8 @@ elif module in {"scripts.collect_pool", "infra.modal_posttrain"}:
     files = (("manifest.json", "collection.json", "collection-manifest.json", "results.jsonl")
              if module == "scripts.collect_pool" else ("latest.pt", "training.json", "train.log", "compute.json"))
     for filename in files:
-        write(Path(value("--out")) / filename)
+        data = progress_evidence() if filename in ("collection-manifest.json", "training.json") else None
+        write(Path(value("--out")) / filename, data)
 elif module == "core.evaluate":
     if args[2] == "freeze-selection":
         selection = Path(value("--locks")).parent / "selection.json"
@@ -125,8 +130,8 @@ elif module == "core.evaluate":
         for filename in ("summary.json", "results.jsonl", "arms.json", "commits/results.jsonl"):
             write(out / filename)
         if out.name == "final":
-            for filename in ("lock.json", "run-id.json"):
-                write(out / filename)
+            write(out / "lock.json")
+            write(out / "run-id.json", progress_evidence())
             write(out / "audit-videos/selection.json", dict(episodes=[]))
 elif module == "experiments.05_comparison.analysis":
     from types import SimpleNamespace
@@ -163,8 +168,6 @@ def runner(tmp_path):
     py.write_text(f"#!{sys.executable}\n{STUB}")
     py.chmod(0o755)
     (bin_dir / "modal").symlink_to(py)
-    (tmp_path / "methods").mkdir()
-    (tmp_path / "methods/progress.py").write_text("stub\n")
     (tmp_path / "v1.pt").write_bytes(b"v1")
     (tmp_path / "demos").mkdir()
     reference = tmp_path / "reference"
@@ -285,7 +288,8 @@ def test_stage1_runner_passes_raw_demo_override(runner, tmp_path):
 
 
 @pytest.mark.parametrize("matching_receipt", [False, True], ids=["report-only", "matching-receipt"])
-def test_stage1_runner_reruns_legacy_demo_audit(runner, tmp_path, matching_receipt):
+@pytest.mark.parametrize("stale_field", ["dataset", "progress_sha256"], ids=["missing-provenance", "old-phi"])
+def test_stage1_runner_reruns_stale_demo_audit(runner, tmp_path, matching_receipt, stale_field):
     paused = runner("pilot-a")
     assert paused.returncode == 2 and "Review pending" in paused.stderr
     before = events(tmp_path)
@@ -293,8 +297,12 @@ def test_stage1_runner_reruns_legacy_demo_audit(runner, tmp_path, matching_recei
     report = run / "demo-progress.json"
     receipt = run / ".stage1-runner/steps/demo-progress/complete.json"
     pinned = json.loads(report.read_bytes())
-    legacy = {key: value for key, value in pinned.items() if key != "dataset"}
-    report.write_text(json.dumps(legacy))
+    stale = pinned.copy()
+    if stale_field == "dataset":
+        del stale["dataset"]
+    else:
+        stale["progress_sha256"] = sha256(b"previous progress implementation").hexdigest()
+    report.write_text(json.dumps(stale))
     if matching_receipt:
         committed = json.loads(receipt.read_bytes())
         committed["files"][str(report.relative_to(tmp_path))] = sha256(report.read_bytes()).hexdigest()
@@ -309,6 +317,35 @@ def test_stage1_runner_reruns_legacy_demo_audit(runner, tmp_path, matching_recei
     assert json.loads(report.read_bytes()) == pinned
     assert json.loads(receipt.read_bytes())["files"] == {
         str(report.relative_to(tmp_path)): sha256(report.read_bytes()).hexdigest()}
+
+
+@pytest.mark.parametrize(("step", "filename"), [
+    ("pool-100", "collection-manifest.json"),
+    ("gate-decisions", "collection-manifest.json"),
+    ("pilot-recap-time-potential-1e-4", "training.json"),
+])
+def test_stage1_runner_recomputes_stale_progress_evidence(runner, tmp_path, step, filename):
+    succeeded(runner("pilot-a", reviews="reviewed\nreviewed\n"))
+    before = events(tmp_path)
+    run = tmp_path / "runs/stage1"
+    state = run / ".stage1-runner"
+    report = run / step / filename
+    receipt = state / "steps" / step / "complete.json"
+    pinned = report.read_bytes()
+    stale = dict(json.loads(pinned), progress_sha256=sha256(b"previous progress implementation").hexdigest())
+    report.write_text(json.dumps(stale))
+    committed = json.loads(receipt.read_bytes())
+    relative = str(report.relative_to(tmp_path))
+    committed["files"][relative] = sha256(report.read_bytes()).hexdigest()
+    receipt.write_text(json.dumps(committed))
+
+    succeeded(runner("pilot-a"))
+    assert [(e["action"], e["step"]) for e in events(tmp_path)[len(before):]] == [
+        ("start", step), ("done", step)]
+    assert report.read_bytes() == pinned
+    assert json.loads(receipt.read_bytes())["files"][relative] == sha256(pinned).hexdigest()
+    archived, = (state / "stale-progress").glob(f"*/{step}/output/{filename}")
+    assert json.loads(archived.read_bytes()) == stale
 
 
 def test_stage1_runner_drains_active_steps_and_blocks_rerun_after_failure(runner, tmp_path):

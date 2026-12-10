@@ -113,9 +113,11 @@ def test_spatial_drawer_progress_uses_existing_named_bodies_and_collision_geoms(
             assert model.body_id2name(body) == domain.objects_dict[name].root_body
         assert reader.bowl_geoms and reader.bowl_geoms.isdisjoint(
             model.geom_name2id(name) for name in domain.objects_dict["akita_black_bowl_2"].contact_geoms)
-        for ids, name in zip(reader.pad_geoms, ("finger1_pad_collision", "finger2_pad_collision"), strict=True):
-            geom, = ids
-            assert model.geom_id2name(geom).endswith(name)
+        robot, = domain.robots
+        prefix = robot.gripper.naming_prefix
+        for ids, side in zip(reader.finger_geoms, (1, 2), strict=True):
+            assert {model.geom_id2name(geom) for geom in ids} == {
+                f"{prefix}finger{side}_collision", f"{prefix}finger{side}_pad_collision"}
         cabinet_top = model.site_name2id("wooden_cabinet_1_top_side")
         assert reader.initial_z[0] > reader.initial_z[1]
         assert progress.z_target(reader.initial_z) > domain.sim.data.site_xpos[cabinet_top, 2]
