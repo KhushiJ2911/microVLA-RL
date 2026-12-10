@@ -15,6 +15,7 @@ DEMO_CACHE = Path(os.environ.get(
 V1_CHECKPOINT = Path(os.environ.get(
     "MICROVLA_V1", MICROVLA_ROOT / "runs/libero_tiny/latest.pt"
 )).expanduser().resolve()
+MICROVLA_REFERENCE_SOURCES = ("train.py", "bench/__init__.py", "bench/eval_libero.py")
 
 
 def microvla_root():
@@ -57,7 +58,7 @@ def sync_directory(path):
 
 
 @contextmanager
-def atomic_write(path, mode):
+def atomic_write(path, mode, *, overwrite=True):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode=mode, dir=path.parent, prefix=f".{path.name}.", delete=False) as f:
@@ -67,7 +68,10 @@ def atomic_write(path, mode):
             f.flush()
             os.fsync(f.fileno())
             f.close()
-            temporary.replace(path)
+            if overwrite:
+                temporary.replace(path)
+            else:
+                os.link(temporary, path)
             sync_directory(path.parent)
         finally:
             temporary.unlink(missing_ok=True)

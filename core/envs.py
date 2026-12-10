@@ -111,6 +111,12 @@ def settled_pose_hash(env):
     return digest.hexdigest()
 
 
+def progress_reader(env):
+    from methods.progress import LiberoProgress
+
+    return LiberoProgress(_libero_env(env)._env.env)
+
+
 def audit_frame(env):
     """Read the post-step agent view directly, leaving the policy's sensor cache alone."""
     from robosuite.macros import IMAGE_CONVENTION

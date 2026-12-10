@@ -20,11 +20,13 @@ import torch
 
 from core import protocols
 from core.common import DEMO_CACHE, MICROVLA_ROOT, atomic_write
+from core import stage_wandb
 from core.policies import checkpoint_digest, read_tiny, tiny_policy_spec
 from core.replay import RolloutReplay, demo_ids
-from infra.spend import DEFAULT_CAP, MARGIN, ledger_path, reserve
+from infra.spend import DEFAULT_CAP, MARGIN, assert_no_failure, ledger_path, record_failure, reserve, stage_app_name, stage_step
 from methods import rft
 from methods.awr import DEFAULTS as AWR_DEFAULTS
+from methods.progress import version_sha256
 from methods.recap import OFFLINE_MODES, REPLAY_INDEX, pack_gate_decisions, read_pool, read_stage_pool, stage_recording
 from methods.sft import output_lock, pack_manifest, pack_subset, select_episodes, unpack_demo_cache
 from scripts.posttrain import GateFailure, add_training_args, validate_training_args
@@ -45,7 +47,7 @@ def offline_settings(args, *, stage):
             or any(config[key] != value for key, value in expected.items() if key not in ("steps", "lr"))):
         raise ValueError("Offline training uses 400 steps (or 0 for parity), batch 64, freeze vision+prefix, "
                          "EMA .999, the shared LR grid, and demo fractions 1 for SFT and .25 for RFT and RECAP")
-    if args.mode == "recap":
+    if args.mode in protocols.RECAP_VARIANTS:
         if stage and (args.label_lr, args.label_dropout) != (protocols.STAGE_RECAP_LABEL_LR,
                                                             protocols.STAGE_RECAP_LABEL_DROPOUT):
             raise ValueError("Stage 1 RECAP requires label lr 1e-3 and label dropout 0.2")
@@ -73,7 +75,7 @@ def build_rollout_pack(directories, mode, path, *, quiet=False, recap_run=None, 
         else:
             pool, fingerprint, expected_digests = stage_pool
         stats.update(pool_stats(pool, fingerprint))
-        episodes = pool if mode == "recap" else rft.matched_episodes(pool)
+        episodes = pool if mode in protocols.RECAP_VARIANTS else rft.matched_episodes(pool)
         shards = [Path(ep.shard) for ep in episodes]
         decisions = sum(ep.decisions for ep in episodes)
     else:
@@ -153,6 +155,8 @@ def stage_demo_ids(cache, ids, fingerprint):
 
 
 def train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False):
+    if settings.get("stage_pool") and settings.get("progress_sha256") != version_sha256():
+        raise ValueError("Modal worker progress implementation differs from the Stage 1 receipt")
     from infra.modal_app import slim_weights
     from infra.modal_sft import CPU, Tee
     if settings["mode"] == "grpo":
@@ -176,6 +180,11 @@ def train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False):
                                gate_pack=REMOTE_DATA / "gate-decisions.npz",
                                demo_episodes_from_base=False, device="cuda", fp32=gpu == "T4",
                                threads=CPU, resume=False, wandb_dir=work)
+        stage_metrics = None
+        if getattr(args, "stage_pool", False):
+            stage_metrics = args.stage_metrics = stage_wandb.FitMetrics()
+            args.gpu_started = start
+            args.gpu_seconds_cap = GPU_TIMEOUT
         with redirect_stdout(Tee(sys.stdout, log)), redirect_stderr(Tee(sys.stderr, log)):
             print(f"{name} on {torch.cuda.get_device_name()}", flush=True)
             if check:
@@ -185,24 +194,26 @@ def train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False):
             try:
                 path = train(args)
             except GateFailure as failure:
-                print(str(failure), flush=True)
-                return None, log.getvalue(), None, time.perf_counter() - start, failure.receipt
+                metrics = dict(failure.receipt, **({"_stage_metrics": vars(stage_metrics)} if stage_metrics else {}))
+                return None, log.getvalue(), None, time.perf_counter() - start, metrics
         trained, _ = read_tiny(path)
         metrics = {}
         if args.mode == "awr":
             metrics["awr_metrics"] = trained["awr"]["metrics"]
         if args.mode == "grpo":
             metrics["grpo_metrics"] = trained["meta"]["grpo"]
-        if args.mode == "recap":
+        if args.mode in protocols.RECAP_VARIANTS:
             metrics["recap"] = trained["meta"]["recap"]
         if "gates" in trained["meta"]:
             metrics.update(gates=trained["meta"]["gates"], completed_steps=trained["step"])
+        if stage_metrics is not None:
+            metrics["_stage_metrics"] = vars(stage_metrics)
         slim = slim_weights(trained)
         slim.update(step=trained["step"], meta=trained["meta"])
         payload = BytesIO()
         torch.save(slim, payload)
         offline = None
-        if args.wandb == "offline":
+        if args.wandb == "offline" and not getattr(args, "stage_pool", False):
             archive = shutil.make_archive(str(work / "wandb-offline"), "zip", work / "wandb")
             offline = Path(archive).read_bytes()
     return payload.getvalue(), log.getvalue(), offline, time.perf_counter() - start, metrics
@@ -230,6 +241,32 @@ def publish_training_result(out, metadata, log, checkpoint):
         raise RuntimeError("Training returned no checkpoint")
     with atomic_write(out / "latest.pt", "wb") as output:
         output.write(checkpoint)
+
+
+def publish_stage_fit(args, out, locks, metadata, compute, telemetry):
+    from core.stage_reporting import fit_payload
+
+    variant = ("smoke" if getattr(args, "smoke_gates", False) else "zero" if not args.steps else
+               "pilot" if args.seed == protocols.STAGE_SEEDS[0] else
+               "tuned" if getattr(args, "tuned_recipe", False) else "primary")
+    axes = {metric: "policy/step" for metric in ("policy/*", "compute/gpu_seconds", "compute/gpu_seconds_cap")}
+    for fold in range(protocols.STAGE_RECAP_CRITIC["critic_folds"]):
+        axes[f"critic/fold_{fold}/*"] = f"critic/fold_{fold}/step"
+    stage_wandb.publish(args, out, lambda: fit_payload(args, variant, locks, metadata, compute, telemetry),
+                        axes=axes, capture_warnings=telemetry.get("warnings", ()),
+                        local_only=metadata.get("gates", {}).get("passed") is False)
+
+
+def stage_fit_gate(out, metrics, checkpoint, seconds, steps):
+    gate = metrics.get("gates", {})
+    if seconds > GPU_TIMEOUT:
+        gate = dict(gate, passed=False, reason=f"Stage 1 exceeded the {GPU_TIMEOUT}-second GPU time cap")
+    elif not (gate.get("passed") is False and gate.get("reason")) and (
+            gate.get("passed") is not True or checkpoint is None or metrics.get("completed_steps") != steps):
+        gate = dict(gate, passed=False, reason="missing passed action gates or complete checkpoint")
+    if gate["passed"] is False:
+        record_failure(f"{gate['reason']}. See {out / 'training.json'}.", step="fit")
+    return gate
 
 
 def run_modal_posttrain(args, *, quiet=False, check=False):
@@ -261,14 +298,44 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
         config = offline_settings(args, stage=stage)
     locks = protocols.read_stage_locks(args.locks) if stage else None
     selection = None
+    recipe = args.mode
+    tuned = getattr(args, "tuned_recipe", False)
+    if tuned and (not stage or smoke or args.seed == protocols.STAGE_SEEDS[0]):
+        raise ValueError("Tuned recipes require a qualifying Stage 1 analysis-seed fit")
     if stage and args.seed != protocols.STAGE_SEEDS[0] and not smoke:
         selection = protocols.read_stage_selection(locks)
-        if args.lr != selection["learning_rates"][args.mode]:
+        recipe = f"{args.mode}-tuned" if tuned else args.mode
+        if protocols.stage_recipes(selection["learning_rates"]).get(recipe) != (args.mode, args.lr):
             raise ValueError("Training LR differs from the frozen Stage 1 selection")
 
-    with (nullcontext() if check else output_lock(out)), TemporaryDirectory(prefix="posttrain-packs-") as folder:
+    state = stage_wandb.runner_state() if stage and not smoke else None
+    telemetry_path = state / "fit-telemetry.json" if state is not None else None
+    with (nullcontext() if check else output_lock(out)), TemporaryDirectory(
+            prefix="posttrain-packs-") as folder, stage_step():
         if out is not None and (out / "latest.pt").exists():
-            raise FileExistsError(f"{out / 'latest.pt'} exists. Choose another --out.")
+            path = out / "latest.pt"
+            if state is None:
+                raise FileExistsError(f"{path} exists. Choose another --out.")
+            from core import stage_evidence
+
+            metadata = load_training_result(out)
+            receipt, _ = stage_evidence.read_training(path, checkpoint_digest(path))
+            stage_evidence.validate_training(receipt, locks, seed=args.seed, steps=args.steps)
+            selection_digest = selection["sha256"] if selection is not None else None
+            if (receipt["recipe"] != recipe or receipt["selection_sha256"] != selection_digest
+                    or any(receipt["config"].get(key) != value for key, value in config.items())
+                    or checkpoint_digest(source) != protocols.V1_SHA256):
+                raise ValueError(f"Completed Stage 1 fit disagrees with the requested fit: {path}")
+            compute = json.loads((out / "compute.json").read_text())
+            if args.wandb != "disabled" and telemetry_path.is_file():
+                telemetry = json.loads(telemetry_path.read_text())
+                publish_stage_fit(args, out, locks, metadata, compute, telemetry)
+            print(f"Reused validated Stage 1 fit at {out}", flush=True)
+            return metadata
+        if state is not None and (failed := out / "training.json").is_file():
+            gate = json.loads(failed.read_text()).get("gates", {})
+            if gate.get("passed") is False:
+                raise ValueError(f"Stage 1 fit already failed its action gate. See {failed}.")
         work = Path(folder)
         ckpt, digest = read_tiny(source)
         if stage and digest != protocols.V1_SHA256:
@@ -288,6 +355,7 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
                         rollout_pack_bytes=0, demo_pack_bytes=0)
         stage_pool = None
         if stage:
+            metadata.update(recipe=recipe, progress_sha256=version_sha256())
             if selection is not None:
                 metadata["selection_sha256"] = selection["sha256"]
             stage_pool = read_stage_pool(pool_dir, digest, args.seed, locks["pools"], require_flow_sde=not smoke)
@@ -333,10 +401,10 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
         image = (training_image(MICROVLA_ROOT, ("torchvision", "lerobot", "gymnasium", "opencv-python-headless"))
                  .apt_install("libglib2.0-0")
                  .add_local_python_source("infra.modal_posttrain", "infra.modal_app", "infra.modal_sft",
-                                          "infra.spend", "scripts.posttrain", "core.common", "core.policies",
+                                          "infra.spend", "scripts.posttrain", "core.common", "core.stage_wandb", "core.policies",
                                           "core.replay", "core.rollout", "core.envs", "core.value",
                                           "core.protocols", "core.update_audit", "methods.sft", "methods.awr", "methods.rft",
-                                          "methods.grpo", "methods.recap", "methods.recap_policy")
+                                          "methods.grpo", "methods.recap", "methods.recap_policy", "methods.progress")
                  .add_local_file(MICROVLA_ROOT / "train.py", "/opt/microvla/train.py")
                  .add_local_file(MICROVLA_ROOT / "bench/__init__.py", "/opt/microvla/bench/__init__.py")
                  .add_local_file(MICROVLA_ROOT / "bench/eval_libero.py", "/opt/microvla/bench/eval_libero.py"))
@@ -344,9 +412,9 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
             image = image.add_local_file(path, str(REMOTE_DATA / path.name), copy=False)
         if demo_pack is not None:
             image = image.add_local_file(demo_pack, str(REMOTE_DATA / "demos.npz"), copy=False)
-        app = modal.App("microvla-posttrain")
+        app = modal.App(stage_app_name("microvla-posttrain"))
         remote = app.function(image=image, gpu=gpu, cpu=CPU, memory=MEMORY_MIB, timeout=GPU_TIMEOUT,
-                              secrets=wandb_secrets(args.wandb), serialized=True)(train_on_gpu)
+                              secrets=[] if stage else wandb_secrets(args.wandb), serialized=True)(train_on_gpu)
         settings = dict(mode="grpo", seed=args.seed, wandb="disabled") if check else {
             key: getattr(args, key) for key in (
             "mode", "steps", "lr", "batch_size", "ema", "freeze", "demo_frac", "seed", "save_every", "wandb", "group")}
@@ -362,18 +430,27 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
             settings.update({key: getattr(args, key) for key in AWR_DEFAULTS})
         if offline_mode:
             settings.update(config, original_base_sha256=digest, stage_pool=stage)
+            if stage:
+                settings["progress_sha256"] = metadata["progress_sha256"]
             metadata["config"] = dict(config, precision="bf16", gpu_seconds_cap=GPU_TIMEOUT) if stage else config
         rate = GPU_RATES[gpu] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
         with reserve(getattr(args, "spend_cap", DEFAULT_CAP), GPU_TIMEOUT * rate * MARGIN,
                      app_name=app.name) as receipt:
             tick = time.perf_counter()
-            with (nullcontext() if quiet else modal.enable_output()), app.run():
+            with (nullcontext() if quiet else modal.enable_output()), app.run(), stage_step():
                 if check:
                     setup_seconds = time.perf_counter() - tick
+                    assert_no_failure()
                     result = remote.remote(settings, "grpo-check", gpu, use_rollouts, use_demos, True)
                 else:
+                    assert_no_failure()
                     checkpoint, log, offline, seconds, metrics = remote.remote(
                         settings, out.name, gpu, use_rollouts, use_demos)
+                    if stage:
+                        gate = stage_fit_gate(out, metrics, checkpoint, seconds, args.steps)
+                        if gate["passed"] is False:
+                            checkpoint = None
+                        metrics.update(gates=gate, qualifying=not smoke and args.steps > 0 and gate["passed"])
             receipt((result["gpu_seconds"] if check else seconds) * rate)
         if check:
             result.update(rollout_pack_bytes=metadata["rollout_pack_bytes"],
@@ -383,27 +460,39 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
             return result
 
         cost = seconds * rate
-        metadata.update(gpu=gpu, gpu_seconds=seconds, modal_cost=cost)
+        compute = dict(gpu=gpu, gpu_seconds=seconds, modal_cost=cost)
+        if not stage:
+            metadata.update(compute)
         if args.mode == "grpo":
             metadata["config"] = {key: settings[key] for key in ("lr", *GRPO_SETTINGS)}
+        telemetry = metrics.pop("_stage_metrics", {})
         metadata.update(metrics)
         if stage:
-            gate = metadata.get("gates", {})
-            if not (gate.get("passed") is False and gate.get("reason")) and (
-                    gate.get("passed") is not True or checkpoint is None or metadata.get("completed_steps") != args.steps):
-                gate = dict(gate, passed=False, reason="missing passed action gates or complete checkpoint")
-            if gate["passed"] is False:
-                checkpoint = None
-            metadata.update(gates=gate, qualifying=not smoke and args.steps > 0 and gate["passed"])
+            if "rollout_pack_seconds" in metadata:
+                compute["rollout_pack_seconds"] = metadata.pop("rollout_pack_seconds")
+            with atomic_write(out / "compute.json", "w") as output:
+                json.dump(compute, output, indent=2, allow_nan=False)
+                output.write("\n")
         if offline_mode and checkpoint is not None:
             metadata["checkpoint_sha256"] = sha256(checkpoint).hexdigest()
-            actual_kind = "recap" if args.mode == "recap" else "tiny"
+            actual_kind = "recap" if args.mode in protocols.RECAP_VARIANTS else "tiny"
             metadata["policy_spec"] = tiny_policy_spec(actual_kind, out / "latest.pt",
                                                       1. if actual_kind == "recap" else None)
         if offline is not None:
             with atomic_write(out / "wandb-offline.zip", "wb") as output:
                 output.write(offline)
-        publish_training_result(out, metadata, log, checkpoint)
+        gate_exit = None
+        if telemetry_path is not None and args.wandb != "disabled":
+            with atomic_write(telemetry_path, "w") as output:
+                json.dump(telemetry, output)
+        try:
+            publish_training_result(out, metadata, log, checkpoint)
+        except SystemExit as exc:
+            gate_exit = exc
+    if stage and args.wandb != "disabled":
+        publish_stage_fit(args, out, locks, metadata, compute, telemetry)
+    if gate_exit is not None:
+        raise gate_exit
     if not quiet:
         print(f"Wrote {out} in {seconds:.1f} GPU seconds, estimated compute ${cost:.4f} ({gpu} + CPU/memory)",
               flush=True)
@@ -464,6 +553,7 @@ def run_modal_dsrl(args, *, quiet=False):
         with reserve(getattr(args, "spend_cap", DEFAULT_CAP), DSRL_TIMEOUT * rate * MARGIN,
                      app_name=app.name) as receipt:
             with (nullcontext() if quiet else modal.enable_output()), app.run():
+                assert_no_failure()
                 checkpoint, metrics, history, seconds = remote.remote(str(REMOTE_DATA), behavior_digest, settings)
             receipt(seconds * rate)
         metadata.update(base_sha256=base_digest, behavior_sha256=behavior_digest, cpu_seconds=seconds,
@@ -495,6 +585,7 @@ def add_modal_args(parser, *, grpo=False, dsrl=False, offline=False):
                             default=GRPO_SETTINGS["grpo_passes"], help="shuffled passes over each GRPO collection")
 
 
+@stage_step()
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     add_modal_args(parser, offline=True)
@@ -503,27 +594,33 @@ def main(argv=None):
     pool.add_argument("--recap-run", type=Path, help="recorded phase-1 run supplying all four offline pools")
     pool.add_argument("--pool", type=Path, help="recorded stage-1 pool for --seed")
     parser.add_argument("--locks", type=Path, help="directory containing the Stage 1 locks")
+    parser.add_argument("--tuned-recipe", action="store_true", help="fit a separately selected Stage 1 RECAP variant LR")
     gates = parser.add_mutually_exclusive_group()
     gates.add_argument("--gate-decisions", type=Path, help="recorded v1 rollouts from the locked practice starts")
     gates.add_argument("--smoke-gates", action="store_true", help="use pool decisions for a non-qualifying smoke run")
-    parser.add_argument("--wandb", choices=("online", "offline", "disabled"), nargs="?", const="online",
-                        default="disabled")
+    stage_wandb.add_args(parser, default=None)
     parser.add_argument("--group", default="posttrain")
+    argv = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(argv)
-    validate_training_args(parser, args)
-    if args.replay_demos_per_task < 1:
-        parser.error("--replay-demos-per-task must be positive")
-    if args.recap_run and args.mode not in OFFLINE_MODES:
-        parser.error("--recap-run requires --mode recap or matched-rft")
-    if args.pool and args.mode not in STAGE_MODES:
-        parser.error("--pool requires --mode sft-continue, rft, or recap")
-    if args.mode == "sft-continue" and not args.pool:
-        parser.error("--mode sft-continue requires --pool for shared lineage and gate decisions")
-    if args.pool and (not args.locks or not (args.gate_decisions or args.smoke_gates)):
-        parser.error("--pool requires --locks and either --gate-decisions or --smoke-gates")
-    if not args.pool and (args.locks or args.gate_decisions or args.smoke_gates):
-        parser.error("--locks and gate options require --pool")
-    return run_modal_posttrain(args)
+    args._stage_cli_argv = argv
+    args.wandb = args.wandb or ("online" if args.pool else "disabled")
+    with stage_step("fit", enabled=bool(args.pool)):
+        validate_training_args(parser, args)
+        if args.replay_demos_per_task < 1:
+            parser.error("--replay-demos-per-task must be positive")
+        if args.recap_run and args.mode not in OFFLINE_MODES:
+            parser.error("--recap-run requires --mode recap or matched-rft")
+        if args.pool and args.mode not in STAGE_MODES:
+            parser.error("--pool requires --mode sft-continue, rft, or a RECAP variant")
+        if args.mode in protocols.RECAP_VARIANTS[1:] and not args.pool:
+            parser.error("Dense and time-potential RECAP require a Stage 1 --pool")
+        if args.mode == "sft-continue" and not args.pool:
+            parser.error("--mode sft-continue requires --pool for shared lineage and gate decisions")
+        if args.pool and (not args.locks or not (args.gate_decisions or args.smoke_gates)):
+            parser.error("--pool requires --locks and either --gate-decisions or --smoke-gates")
+        if not args.pool and (args.locks or args.gate_decisions or args.smoke_gates):
+            parser.error("--locks and gate options require --pool")
+        return run_modal_posttrain(args)
 
 
 if __name__ == "__main__":

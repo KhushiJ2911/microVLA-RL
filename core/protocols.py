@@ -19,11 +19,14 @@ EPISODE_LIMIT = 220
 RECAP_TEST_PER_TASK = 60  # 600 starts x 4 arms fits the ~$5 budget with v1 kept as reference
 RECAP_TEST_SEED = 2026120406
 V1_SHA256 = "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0"
-STAGE_SEEDS = (100, *range(8))
+STAGE_SEEDS = (100, *range(7))
 STAGE_RNG = dict(practice=2026121001, final=2026121002, pools=2026121003)
-PRACTICE_PER_TASK, FINAL_PER_TASK, POOL_PER_TASK, ROUND_ONE_PER_TASK = 20, 60, 40, 20
+PRACTICE_PER_TASK, FINAL_PER_TASK, POOL_PER_TASK, ROUND_ONE_PER_TASK = 20, 40, 40, 20
 STAGE_AUDIT_PER_TASK = 4
-STAGE_METHODS = ("sft-continue", "rft", "recap")
+RECAP_VARIANTS = ("recap", "recap-dense", "recap-time-potential")
+TIME_ONLY_CONTROL_LABEL = "RECAP + time-only progress (control)"
+STAGE_METHODS = ("sft-continue", "rft", *RECAP_VARIANTS)
+STAGE_MAX_ARMS = 50
 STAGE_LRS = (3e-5, 1e-4, 3e-4)
 STAGE_RECAP_LABEL_LR, STAGE_RECAP_LABEL_DROPOUT = 1e-3, .2
 STAGE_RECAP_CRITIC = dict(value_steps=300, critic_folds=5, critic_lr=1e-3,
@@ -304,11 +307,15 @@ def stage_collection_jobs(manifest, sampler):
     settings = {"euler": {}, "flow-sde": {"sde": stage_sde_settings()}}
     if sampler not in settings:
         raise ValueError("Expected euler or flow-sde")
-    return [dict(job, _stage_record=True, **settings[sampler]) for job in manifest["jobs"]]
+    pool = manifest.get("protocol") == "stage1-pool-v1"
+    pilot = pool and manifest["seed"] == STAGE_SEEDS[0]
+    return [dict(job, _stage_record=True, **settings[sampler],
+                 **({"_progress": True} if pool else {}),
+                 **({"_failure_video": True, "video": True} if pilot else {})) for job in manifest["jobs"]]
 
 
 def stage_practice_starts_per_task():
-    counts = re.findall(r"^- `practice-starts-per-task: ([^`]+)`$", STAGE_PLAN.read_text(), flags=re.MULTILINE)
+    counts = re.findall(r"^[ \t]*- `practice-starts-per-task: ([^`]+)`$", STAGE_PLAN.read_text(), flags=re.MULTILINE)
     if not counts or counts[-1] not in ("10", str(PRACTICE_PER_TASK)):
         raise ValueError("PLAN must specify practice-starts-per-task as 10 or 20")
     return int(counts[-1])
@@ -323,6 +330,22 @@ def stage_practice_jobs(practice, starts_per_task):
             jobs.append(job)
             counts[task] += 1
     return jobs
+
+
+def stage_recipes(learning_rates):
+    """Map primary and required tuned arm IDs to their method and learning rate."""
+    recipes = {}
+    for mode in STAGE_METHODS:
+        selected = learning_rates[mode]
+        primary = learning_rates["recap"] if mode in RECAP_VARIANTS else selected
+        recipes[mode] = mode, primary
+        if selected != primary:
+            recipes[f"{mode}-tuned"] = mode, selected
+    return recipes
+
+
+def stage_final_arm_ids(learning_rates, seeds=STAGE_SEEDS[1:]):
+    return {"v1", *(f"{recipe}:{seed}" for recipe in stage_recipes(learning_rates) for seed in seeds)}
 
 
 def read_frozen_stage_selection():
@@ -379,7 +402,10 @@ def stage_cli(argv):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in ("stage-lock", "verify"):
-        return stage_cli(argv)
+        from infra.spend import stage_step
+
+        with stage_step(argv[0]):
+            return stage_cli(argv)
     parser = argparse.ArgumentParser(description="Lock the offline RECAP fresh-test starts before evaluation")
     parser.add_argument("--recap-run", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)

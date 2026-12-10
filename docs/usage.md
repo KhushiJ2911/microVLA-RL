@@ -104,13 +104,43 @@ Dev runs 24 starts on each of tasks 4, 5, 8 and 9 and serves as a collapse check
 
 The spend guard counts workspace compute before credits and excludes volume storage and network egress. The locked ledger initializes `compute` from the first compute reading, retains the historical `metered` total, and keeps the highest observed compute value.
 
-The guard reserves before submission and records the app name and local PID. After successful completion it keeps the reported container cost until billing reconciles it or the receipt passes two hours. With a successful app listing, the guard releases an unfinished reservation after ten minutes if its named app is absent from the running and ephemeral apps. For unnamed reservations, any running or ephemeral app with tasks keeps the reservation in place. An exited PID allows immediate release once the app listing succeeds. Legacy reservations use the ledger's last write time as their starting age. Reconciliation, expiry, and `released_no_app` releases are recorded under `receipt_audit`.
+The guard reserves before submission and records the app name and local PID. It holds a live client's reservation until completion. After a successful completion, it keeps the reported container cost until billing reconciles it or the receipt passes two hours. After at least ten minutes, the guard can move an unfinished reservation from an exited or untracked client into billing reconciliation if a successful Modal listing shows no active app with that name. For an unnamed reservation, any active app with tasks keeps the reservation in place. Reconciliation carries the full estimate until billing or normal receipt expiry. Legacy reservations without timestamps use the ledger's last write time, and reconciliation and expiry are recorded under `receipt_audit`.
 
 ## Stage 1 comparison
 
 Use the preregistered v1 checkpoint, its 128 px demo cache and the approved cumulative Modal spend cap. Run these commands from the repository root. `PY` is the Python interpreter for the project environment. Verify the locks from the frozen commit before collection and log the printed counts and SHA-256 values with that commit. Lock generation and verification require the historical phase-1 files. Use `--recap-run`, `--fresh-600` and `--fresh-75` to locate those files when working outside the original worktree layout.
 
+### Parallel runner
+
+Export `CAP`, `PY`, `V1` and `DEMOS`, then invoke each phase separately from the repository root. The demo audit downloads the pinned HDF5 files in Modal by default. To use local copies, set and export `RAW_SPATIAL_DEMOS` with the directory containing all ten original HDF5 files.
+
 ```bash
+export CAP PY V1 DEMOS
+bash scripts/stage1_run.sh pilot-a
+bash scripts/stage1_run.sh pilot-b
+bash scripts/stage1_run.sh freeze
+bash scripts/stage1_run.sh seeds
+bash scripts/stage1_run.sh final
+```
+
+- `pilot-a` creates and verifies the locks, computes power and cost, runs the Modal tests with v1 assets, and audits demo progress. At the first pause, record the lock hashes, publish the power and cost tables, and review the test log and demo traces. After sampler parity passes, the runner collects `pool-100` and `gate-decisions` together. At the second pause, review the ten highest-Φ failure clips. Type `reviewed` after each review. The phase then runs the 20 pilot fits and stops. The three historical lock-source flags go on this invocation when needed.
+- `pilot-b` evaluates the 30 pilot practice arms. Review the pilot evidence before running `freeze`, which writes the frozen selection.
+- `seeds` collects each seed's pool, fits its five primary arms concurrently, fits any required tuned arms, and evaluates the seed's practice arms. Review the seven practice results before starting `final`.
+- `final` runs the single locked final evaluation and then the analysis under `runs/stage1/final`.
+
+The runner defaults to at most 20 active fits across all seeds and seven active seed workflows. `--max-parallel N` sets the fit limit and caps active seed workflows at the smaller of `N` and seven. With `N=1`, the two pilot collections also run sequentially. The approved cumulative spend cap still applies. Submissions can wait for active reservations to clear when those reservations temporarily occupy the available cap. Modal handles GPU queueing.
+
+Each step logs to `runs/stage1/logs/<step>.log`. Rerun the same phase with the same inputs to reuse validated receipts and resume incomplete work in its original directories. The runner records which steps and reviews completed under `runs/stage1/.stage1-runner`. At a review pause, EOF returns control without creating a failure record.
+
+Stage 1 commands and the runner use `runs/stage1/failure.json` to record the first failure. Failed gates write the marker before saving their summary and telemetry. Work already submitted to Modal can finish and save its outputs and receipts. Each paid submission checks the marker again after Modal app setup, and subsequent W&B publication stays local. The runner waits for active steps to exit, then returns a nonzero status. Once the failed commands exit and the cause is resolved, archive the failure record outside that path before resuming. Keep the existing outputs and receipts for the retry.
+
+### Sequential commands
+
+```bash
+set -euo pipefail  # any failed gate or prerequisite stops the whole sequence before more spend
+# CAP is the cumulative Modal compute cap in USD: the spend-ledger compute total at the time of the user's
+# approval plus the approved Stage 1 budget (PLAN §4). Set it explicitly; never reuse another experiment's value.
+CAP="${CAP:?set CAP to the approved Stage 1 cumulative cap}"
 LOCKS=experiments/05_comparison/stage1/locks
 SELECTION=experiments/05_comparison/stage1/selection.json
 RUN=runs/stage1
@@ -118,14 +148,30 @@ RUN=runs/stage1
 "$PY" -m core.protocols verify --stage 1 --locks "$LOCKS"
 ```
 
-Stage 1 draws 20 locked practice starts and requires 60 final starts per task. The RNG seeds are `2026121001` for practice, `2026121002` for final and `2026121003` for the pools. Each seed's pool has 40 starts per task with four replicas each. The lock records the 20 intact groups per task selected for potential online round-one reuse. Each lock's `sha256` field hashes its canonical JSON with that field omitted. Lock creation writes `locks.sha256` with the exact file digests of `practice.json`, `final.json` and `pools.json`. Verification checks all three files against the pin and regenerates the locks with the PLAN counts.
+Stage 1 draws 20 locked practice starts and 40 final starts per task. The RNG seeds are `2026121001` for practice, `2026121002` for final and `2026121003` for the pools. The pilot uses seed `100` and analysis uses seeds `0` through `6`. Each seed's pool has 40 starts per task with four replicas each. The lock records the 20 intact groups per task selected for potential online round-one reuse. Each lock's `sha256` field hashes its canonical JSON with that field omitted. Lock creation writes `locks.sha256` with the exact file digests of `practice.json`, `final.json` and `pools.json`. Verification checks all three files against the pin and regenerates the locks with the PLAN counts. The expected totals are 200 practice starts, 400 final starts and 12,800 pool episodes.
+
+Stage 1 publishes to W&B entity `jaiswalkhushi2911-coep-technological-university-` and project `microvla-rl-phase2`. Online is the default. The uploader uses the `api.wandb.ai` entry in `~/.netrc` through a Modal secret and runs on a separate CPU worker under the same spend cap. Use `--wandb offline` to write a syncable run directly under the output's `wandb/` directory, or `--wandb disabled` to skip publication. If an online upload raises, the launcher replays the metric stream offline and writes `wandb/<run-name>.receipt.json` with the warning. If the offline SDK also raises, the launcher saves the metric stream as JSON with paths to the retained clips. These files are separate from the experiment receipts and lock hashes.
+
+The pilot uses `stage1/pilot`, and each analysis seed uses `stage1/seed{s}`. Names follow `{method}-{variant}-lr{lr}-seed{s}`. Fits use the Stage 1 method and one of `zero`, `pilot`, `primary`, `tuned`, or `smoke`. Collection and evaluation use `lrna` because they have no single learning rate. W&B config records the git commit, lock file SHA-256s, v1 and Φ source hashes, pool and demo hashes when applicable, and the full CLI arguments. Each fit measures flow-matching loss by batch source, learning rate, gradient norm, EMA decay and cumulative GPU seconds against the cap. RECAP records the label embedding norm, per-step critic training loss and final held-out loss for each fold, out-of-fold scores and baseline, task label thresholds and positive rates, Φ and time-only control histograms, and action-gate metrics. The held-out loss reuses each fold's final scoring pass in every W&B mode, within the 3,600-second GPU cap. Demo or rollout loss is empty when that source contributes no examples to the batch. `compute.json` records measured GPU and rollout packing time and the estimated Modal cost. Admission hashes `training.json`.
 
 After drawing the final jobs, the final lock RNG samples four starts per task from those jobs. The 40 `[task_id, reset_seed]` pairs in `final.json` are stored as `audit_starts` and covered by both digests. Lock creation and verification reject final locks created without this field.
+
+Before the pilot, compute and publish the A5 power and cost tables in PLAN §3–4. The CPU preflight requires a successful pytest exit and `PASSED` results for both the drawer simulator test and the v1 checkpoint case of policy parity. The report records a SHA-256 over the project's Python sources, runner shell scripts and `pyproject.toml` from the tree mounted on the worker. The runner checks the report against the current source before accepting preflight evidence. Rerun `pilot-a` to refresh the certificate after source changes.
+
+The demo audit downloads the ten original HDF5 files (about 6.2 GB) from `libero_spatial/` in `yifengzhu-hf/LIBERO-datasets` at revision `f13aa24a3da8c43c7225569f28c562979fa0e35a`. The Modal CPU worker has 32 GiB of ephemeral disk. The spend guard reserves about $0.083 for up to 30 minutes of download, verification and replay, including its margin. Pass `--demos DIR` to use local copies in the sequential command. Both paths verify file sizes and SHA-256 digests against `experiments/05_comparison/libero_spatial_hdf5.sha256.txt` before opening any HDF5 file. `demo-progress.json` records the repository, revision, source and verified file sizes and digests under `dataset`. Review the reported Φ traces for progress through grasp, lift and hover, followed by the expected drop on release.
+
+```bash
+"$PY" -m infra.modal_power --out "$RUN/power-cost.json" --spend-cap "$CAP"
+mkdir -p "$RUN/logs"
+MICROVLA_V1="$V1" MICROVLA_DEMO_CACHE="$DEMOS" "$PY" -m infra.modal_tests --spend-cap "$CAP" \
+  --stage1-report "$RUN/logs/tests.json" -- -q 2>&1 | tee "$RUN/logs/tests.log"
+"$PY" -m infra.modal_progress --out "$RUN/demo-progress.json" --spend-cap "$CAP"
+```
 
 Run the pool-sampler gate on the 200 locked practice starts. Each start runs v1 Euler and v1 Flow-SDE together with the same decision noise. Rollouts use CPU FP32 with autocast disabled. The unselected Flow-SDE steps use the same Euler update `x - v / 10`, timestep and dtype as the Euler arm. `summary.json` records both success rates, the paired table, and the gate verdict. An absolute gap above five percentage points, or a missing valid pair, exits nonzero.
 
 ```bash
-EVAL=(--protocol stage --wandb disabled --spend-cap "$CAP")
+EVAL=(--protocol stage --wandb online --spend-cap "$CAP")
 SAMPLER_SUMMARY="$RUN/pool-sampler-parity/summary.json"
 PILOT_SUMMARY="$RUN/pilot-practice/summary.json"
 "$PY" -m core.evaluate "${EVAL[@]}" --lock "$LOCKS/practice.json" --compare-sde \
@@ -141,21 +187,31 @@ After the sampler gate passes, collect seed `100` for the pilot and record the E
   --out "$RUN/gate-decisions" --spend-cap "$CAP"
 ```
 
-Run the three learning-rate trials and export a zero-step checkpoint for each method. The pilot practice summary includes v1, the zero-step checkpoints, the trained trials, and the RECAP bad-label trials at β = 1. Stage 1 RECAP receipts record the pinned critic recipe from PLAN. A failed zero-update action gate or trained RECAP flip gate writes `training.json` and exits nonzero before checkpoint publication. `--smoke-gates` marks a diagnostic run as non-qualifying.
+Before fitting the pilot, view the ten highest-Φ failures and record whether their clips show near-misses or evidence of exploitation. Pool shards store the pre-action end-effector position, goal bowl and plate poses, both pad contacts and both settled heights. The collection receipt pins the shard and Φ source hashes and lists the ranked pilot failures with the clip paths, hashes and peak decisions. The videos are recorded during collection.
+
+Pool runs log per-task success rates, episode-length histograms and replica counts. The Φ curves show the mean and sample SD at each decision index for successful and failed episodes separately, with the number of episodes still present at each index. An index with one episode shows an SD of zero. The pilot pool run includes the ranked failure clips for pre-flight review.
+
+```bash
+jq -r '.top_phi_failures[] | [.peak_phi, .decision, .video] | @tsv' "$RUN/pool-100/collection-manifest.json"
+```
+
+Run the three learning-rate trials and export a zero-step checkpoint for each of the five trained methods. The pilot practice summary includes 30 arms over the full 200 starts, including each RECAP variant's good- and bad-label trials at β = 1. RECAP + time-only progress (control) uses the variant ID `recap-time-potential`. RECAP training receipts record the pinned critic recipe, Φ version, and the potential distributions used for the shaping audit. A failed zero-update action gate or trained RECAP flip gate writes `training.json` and exits nonzero before checkpoint publication. `--smoke-gates` marks a diagnostic run as non-qualifying.
 
 ```bash
 fit_stage_arm() {
   local seed="$1" mode="$2" lr="$3" steps="$4" out="$5"
+  shift 5
   "$PY" -m infra.modal_posttrain --mode "$mode" --seed "$seed" --base "tiny:$V1" --gpu L4 \
     --pool "$RUN/pool-$seed" --locks "$LOCKS" \
     --gate-decisions "$RUN/gate-decisions" --demo-cache "$DEMOS" --steps "$steps" \
-    --batch-size 64 --lr "$lr" --freeze vision+prefix --ema .999 --out "$out" --spend-cap "$CAP"
+    --batch-size 64 --lr "$lr" --freeze vision+prefix --ema .999 --out "$out" --spend-cap "$CAP" "$@"
 }
 
+STAGE_METHODS=(sft-continue rft recap recap-dense recap-time-potential)
 PILOT_ARMS=("tiny:$V1")
-for mode in sft-continue rft recap; do
+for mode in "${STAGE_METHODS[@]}"; do
   kind=tiny
-  if [[ "$mode" == recap ]]; then kind=recap; fi
+  if [[ "$mode" == recap* ]]; then kind=recap; fi
   trial="$RUN/pilot-$mode-zero"
   fit_stage_arm 100 "$mode" 1e-4 0 "$trial" || exit 1
   PILOT_ARMS+=("$kind:$trial/latest.pt")
@@ -163,58 +219,78 @@ for mode in sft-continue rft recap; do
     trial="$RUN/pilot-$mode-$lr"
     fit_stage_arm 100 "$mode" "$lr" 400 "$trial" || exit 1
     PILOT_ARMS+=("$kind:$trial/latest.pt")
-    if [[ "$mode" == recap ]]; then PILOT_ARMS+=("recap-bad:$trial/latest.pt"); fi
+    if [[ "$kind" == recap ]]; then PILOT_ARMS+=("recap-bad:$trial/latest.pt"); fi
   done
 done
 "$PY" -m core.evaluate "${EVAL[@]}" --lock "$LOCKS/practice.json" \
   --policy "${PILOT_ARMS[@]}" --out "$RUN/pilot-practice"
 ```
 
-After pilot review, freeze the learning rates. `freeze-selection` selects the highest practice success for each method and breaks ties at the lower rate. It records the three verified lock file digests and the rates in `experiments/05_comparison/stage1/selection.json` and writes the SHA-256 of its exact bytes to `experiments/05_comparison/stage1/selection.sha256`. A second freeze is refused. The pilot must pass sampler parity and zero-step paired outcome parity for all methods. The chosen trial for each method needs practice success of at least v1 minus ten percentage points, and the chosen RECAP trial needs higher success with the good label than with the bad label. Use the frozen rates for seeds `0` through `7`.
+After pilot review, freeze the learning rates. `freeze-selection` selects the highest practice success for each method and breaks ties at the lower rate. It pins the three verified locks and writes `selection.json` and `selection.sha256`. The pilot must pass sampler parity and zero-step paired outcome parity for all methods. Every trial selected for deployment needs practice success of at least v1 minus ten percentage points. Every RECAP recipe also needs higher success with the good label than with the bad label. The three primary RECAP arms use the sparse-selected rate. If the dense arm or time-only control selects a different rate, fit and gate that variant's tuned recipe as well.
 
 ```bash
 PILOT_EVIDENCE=(--pilot-summary "$PILOT_SUMMARY" --sampler-summary "$SAMPLER_SUMMARY")
-"$PY" -m core.evaluate freeze-selection --locks "$LOCKS" "${PILOT_EVIDENCE[@]}"
+"$PY" -m core.evaluate freeze-selection --locks "$LOCKS" "${PILOT_EVIDENCE[@]}" --spend-cap "$CAP"
 ```
 
-Record one practice summary per analysis seed, with all three trained arms and the corresponding RECAP bad-label arm paired against v1. Evaluation reads `practice-starts-per-task` from PLAN before submitting to Modal and defaults to the documented 20 starts per task. A PLAN amendment can set it to 10, which selects the first ten locked starts per task. If supplied, `--practice-starts-per-task` must match the required count. Pilot practice and sampler parity always use the full 200 starts. Each seed's evaluation writes the outcomes and the gate verdict to `results.jsonl` and `summary.json`. A failed gate exits nonzero, and `set -e` stops this loop before collection or training for another seed.
+Record one practice summary per analysis seed. Pair v1, the five primary checkpoints and the three RECAP bad-label checks on the first ten locked starts per task, for 100 starts and nine rollouts per start. Each tuned recipe adds its good and bad deployments. Evaluation reads the last `practice-starts-per-task` marker in PLAN before submission. Each seed writes outcomes and the gate verdict to `results.jsonl` and `summary.json`. A failed gate exits nonzero, and `set -e` stops this loop before collection or training for another seed.
+
+Practice W&B runs include success tables by arm and task, action and rollout gate flags, and the Euler-minus-Flow-SDE success difference for sampler parity. With publication enabled, failed practice gates save their telemetry locally after recording the shared failure marker.
 
 ```bash
 set -e
 FINAL_ARMS=("tiny:$V1")
 PRACTICE_SUMMARIES=()
-for seed in {0..7}; do
+common_lr=$(jq -er '.learning_rates.recap' "$SELECTION")
+for seed in {0..6}; do
   "$PY" -m scripts.collect_pool --seed "$seed" --sampler flow-sde --locks "$LOCKS" --base "tiny:$V1" \
     --out "$RUN/pool-$seed" --spend-cap "$CAP"
-  for mode in sft-continue rft recap; do
-    lr=$(jq -er --arg mode "$mode" '.learning_rates[$mode]' "$SELECTION")
-    fit_stage_arm "$seed" "$mode" "$lr" 400 "$RUN/$mode-$seed"
+  trained=()
+  bad_labels=()
+  for mode in "${STAGE_METHODS[@]}"; do
+    selected_lr=$(jq -er --arg mode "$mode" '.learning_rates[$mode]' "$SELECTION")
+    kind=tiny
+    lr=$selected_lr
+    if [[ "$mode" == recap* ]]; then kind=recap; lr=$common_lr; fi
+    out="$RUN/$mode-$seed"
+    fit_stage_arm "$seed" "$mode" "$lr" 400 "$out"
+    trained+=("$kind:$out/latest.pt")
+    if [[ "$kind" == recap ]]; then bad_labels+=("recap-bad:$out/latest.pt"); fi
+    if [[ "$kind" == recap && "$selected_lr" != "$lr" ]]; then
+      out="$RUN/$mode-tuned-$seed"
+      fit_stage_arm "$seed" "$mode" "$selected_lr" 400 "$out" --tuned-recipe
+      trained+=("recap:$out/latest.pt")
+      bad_labels+=("recap-bad:$out/latest.pt")
+    fi
   done
-  trained=("tiny:$RUN/sft-continue-$seed/latest.pt" "tiny:$RUN/rft-$seed/latest.pt"
-           "recap:$RUN/recap-$seed/latest.pt@beta=1.0")
-  "$PY" -m core.evaluate "${EVAL[@]}" --lock "$LOCKS/practice.json" \
-    --policy "tiny:$V1" "${trained[@]}" "recap-bad:$RUN/recap-$seed/latest.pt@beta=1.0" \
+  "$PY" -m core.evaluate "${EVAL[@]}" --lock "$LOCKS/practice.json" --practice-starts-per-task 10 \
+    --policy "tiny:$V1" "${trained[@]}" "${bad_labels[@]}" \
     --out "$RUN/practice-$seed"
   FINAL_ARMS+=("${trained[@]}")
   PRACTICE_SUMMARIES+=("$RUN/practice-$seed/summary.json")
 done
 ```
 
-Review the practice summaries against PLAN §1.4. Final admission checks all 24 training receipts and their locked pools, the shared demo and gate-decision digests, the frozen recipe, and the practice evidence before reserving any Modal spend. Every trained arm must clear the collapse bound, and each RECAP arm must clear good-versus-bad success. All arms use the zero-step rollout parity evidence for their method from the frozen pilot.
+Each analysis-seed practice submission checks that all trained arms use the same recorded pool and the pilot's demo and gate-decision digests, and that the reference and training bases match v1. Practice and final admission require zero-update action parity and a finite movement measurement. Each trained RECAP deployment also needs a passed label flip and a finite good–bad action delta of at least 0.01 at both common and tuned rates.
+
+Review the practice summaries against PLAN §1.4. Final admission rechecks the 35 primary training receipts and any required tuned receipts against the locks, frozen selection and practice evidence. Every trained arm must clear the collapse bound, and each RECAP arm must clear good-versus-bad success. All arms use the zero-step rollout parity evidence for their method from the frozen pilot.
 
 ```bash
 "$PY" -m core.evaluate "${EVAL[@]}" --lock "$LOCKS/final.json" "${PILOT_EVIDENCE[@]}" \
   --practice-summary "${PRACTICE_SUMMARIES[@]}" --policy "${FINAL_ARMS[@]}" --out "$RUN/final"
-"$PY" -m experiments.05_comparison.analysis --results "$RUN/final/results.jsonl" --out "$RUN/final/analysis.json"
+"$PY" -m experiments.05_comparison.analysis --results "$RUN/final/results.jsonl" \
+  --out "$RUN/final/analysis.json" --spend-cap "$CAP"
 ```
 
-Final evaluation uses Euler at CPU FP32, one start per Modal container, and a 3,600-second timeout. All 25 arms share decision noise and settle on the same worker. A state, first-frame or noise mismatch voids the start for every arm. The sole final run uses `runs/stage1/final`. Its `run-id.json` pins the final lock, frozen selection, admitted `arms.json` and worker settings before submission. Resume with the same command and output directory. `results.jsonl` preserves the individual outcomes and void flags. Analysis checks the run ID and the admitted checkpoint for every result row, then reports the five Holm-adjusted contrasts, seed-t and two-way bootstrap intervals, exact within-seed McNemar tests, and the descriptive seed SD. The preregistered verdicts are win, loss or inconclusive.
+Final evaluation uses Euler at CPU FP32, one start per Modal container, and a 4,800-second timeout. The 36 primary arms and up to 14 tuned arms share decision noise and settle on the same worker. A state, first-frame or noise mismatch voids the start for every arm. The sole final run uses `runs/stage1/final`. Its `run-id.json` pins the final lock, frozen selection, admitted `arms.json` and worker settings before submission. Resume with the same command and output directory. Analysis verifies the run ID and admitted checkpoint for every row. It reports Holm-adjusted contrasts for the main family of five and family D of two, along with seed-t and two-way bootstrap intervals, exact within-seed McNemar tests and the descriptive seed SD. D1 compares dense with sparse. D2 compares RECAP-dense with RECAP + time-only progress (control). Tuned recipes contribute descriptive results.
 
 Practice and final results record the goal predicate for ten hold steps after each LIBERO success. The policy episode length and action hash cover the executed policy actions. On the 40 locked audit starts, every final arm records the 256 × 256 agent view at the settled start and after each policy and persistence step. The recorder reads the offscreen framebuffer directly while the policy's observation schedule and noise stream continue as usual. The final evaluation saves these MP4s under `commits/videos/` and records their paths and SHA-256 digests in `results.jsonl`. The spend guard adds a planning allowance of ten seconds per recorded episode to the affected waves. Measured container time determines the final receipt.
 
-After `summary.json` marks the final complete, the evaluator samples up to ten non-voided successes per trained method across seeds from the audit-start result rows. The default sampling seed is zero. Use `--audit-videos K` (1–10) and `--audit-seed S` on the final command to set the initial parameters. `audit-videos/selection.json` pins the run ID, results digest, parameters, selected seed/start pairs, and clip digests before any clips are published to `audit-videos/`. The sample covers RFT, RECAP, and SFT-continue. The v1 recordings are available under `commits/videos/` as a reference. If publication is interrupted, rerun the same final command to restore the missing or damaged published copies from the in-run MP4s. Publication uses no Modal compute, and the evaluator refuses changes to the frozen selection parameters.
+After `summary.json` marks the final complete, the evaluator samples up to ten non-voided successes per trained recipe across seeds from the audit-start result rows. The default sampling seed is zero. Use `--audit-videos K` (1–10) and `--audit-seed S` on the final command to set the initial parameters. `audit-videos/selection.json` pins the run ID, results digest, parameters, selected seed/start pairs, and clip digests before any clips are published to `audit-videos/`. The v1 recordings are available under `commits/videos/` as a reference. If publication is interrupted, rerun the same final command to restore the missing or damaged published copies from the in-run MP4s. Publication uses no Modal compute, and the evaluator refuses changes to the frozen selection parameters.
 
-Final analysis verifies the audit selection and published clip digests, then reports the selection path and clip counts alongside the per-arm A2 descriptives. For practice, use the same analysis command with `--practice` and the practice run's results and output paths. The action statistic averages absolute values across executed action components. The flip rate counts consecutive opposite-sign gripper commands per within-episode transition. The A2 flag indicates a persistence drop above three percentage points.
+Final analysis verifies the audit selection and published clip digests, then reports the selection path, clip counts and per-arm descriptives. Strict success requires LIBERO On at the end of the tenth hold step, no pad contact, bowl tilt below 15°, bowl speed below 0.01 m/s and plate displacement below 0.02 m from its settled position. For practice, use the same analysis command with `--practice` and the practice run's results and output paths. The action statistic averages absolute values across executed action components. The flip rate counts consecutive opposite-sign gripper commands per within-episode transition. The A2 flag indicates a persistence drop above three percentage points.
+
+The analysis command publishes the final W&B metrics after verifying admission, the completed evaluation and the selected clips. It records each seed's successful online upload, offline fallback or local journal under `final/wandb/stage1-publications/`, keyed by the final results hash. With publication enabled, analysis exits successfully only after verifying all seven receipts. A retry publishes only seeds that lack a valid receipt. Each seed's run includes success, persistence, strict success and behaviour by arm, the selected clips for that seed, and paired differences for both Holm families. The tables include a 95% task-stratified paired-start bootstrap interval within each seed alongside the preregistered seed-t and two-way bootstrap intervals across seeds. The within-seed intervals are descriptive and leave the Holm decisions as reported by the analysis.
 
 ## GRPO and online RFT
 

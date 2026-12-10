@@ -1,3 +1,4 @@
+from contextlib import contextmanager, nullcontext
 import json
 from types import SimpleNamespace
 
@@ -98,3 +99,39 @@ def test_pack_and_cache_train_identically(demo_cache, tmp_path, monkeypatch):
     torch.testing.assert_close(cached_opt["state"], packed_opt["state"], rtol=0, atol=0)
     assert cached == packed
     assert from_cache.with_name("episodes.json").read_bytes() == from_pack.with_name("episodes.json").read_bytes()
+
+
+@pytest.mark.parametrize("after_first_fit", [False, True])
+def test_modal_sft_checks_stop_marker_before_each_submission(tmp_path, monkeypatch, after_first_fit):
+    from infra import modal_sft
+    from infra.spend import SpendRefused
+
+    marker = tmp_path / "failure.json"
+    monkeypatch.setenv("MICROVLA_STAGE1_FAILURE", str(marker))
+    submissions = []
+
+    @contextmanager
+    def cold_setup():
+        if not after_first_fit:
+            marker.touch()
+        yield
+
+    def spawn(settings, *_):
+        submissions.append(settings["demos_per_task"])
+        marker.touch()
+        return SimpleNamespace(get=lambda: (b"checkpoint", b"{}", "log", 1.))
+
+    app = SimpleNamespace(name="test-sft", run=cold_setup,
+                          function=lambda **_: lambda _: SimpleNamespace(spawn=spawn))
+    monkeypatch.setattr(modal_sft, "modal", SimpleNamespace(App=lambda _: app, enable_output=nullcontext))
+    monkeypatch.setattr(modal_sft, "microvla_root", lambda: tmp_path)
+    monkeypatch.setattr(modal_sft, "image_for",
+                        lambda _: SimpleNamespace(add_local_file=lambda *_, **__: None))
+    monkeypatch.setattr(modal_sft, "reserve", lambda *_, **__: nullcontext(lambda _: None))
+    monkeypatch.setattr(sft, "pack_subset", lambda _cache, _count, _seed, target: target)
+    out = tmp_path / "sweep"
+    with pytest.raises(SpendRefused, match="blocked by .*failure.json"):
+        modal_sft.main(demos_per_task="1,2", out=str(out))
+    assert submissions == ([1] if after_first_fit else [])
+    assert (out / "k1/latest.pt").is_file() == after_first_fit
+    assert not (out / "k2/latest.pt").exists()

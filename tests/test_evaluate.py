@@ -43,6 +43,8 @@ def modal_workers(monkeypatch):
                        persistent_success=row["success"], success_trace=[True] * 10 if row["success"] else [],
                        mean_abs_action=.5, gripper_flips=1,
                        first_frame_sha256="mismatch" if (job["task_id"], job["_arm"]) == state.mismatch else "image")
+        if job.get("_strict_success"):
+            row["strict_success"] = row["success"]
         return row, None
 
     def function(_app, *_args, worker=modal_app.rollout_shard, files=(), **kwargs):
@@ -171,12 +173,15 @@ def test_stage_pool_sampler_parity_uses_200_shared_starts_and_absolute_threshold
     with pytest.raises(ValueError, match="Pilot and sampler practice requires 20 starts per task"):
         evaluate.main([*args, "--practice-starts-per-task", "10"])
     assert modal_workers.calls == []
+    spend.stage_failure_path().unlink()
     passed = abs(110 - sde_wins) <= 10
     if passed:
         assert evaluate.main(args)["pool_sampler_parity"]["passed"]
     else:
         with pytest.raises(SystemExit, match="pool-sampler parity gate failed"):
             evaluate.main(args)
+        record = json.loads(spend.stage_failure_path().read_text())
+        assert record["step"] == "pool-sampler-parity" and "pool-sampler parity gate failed" in record["error"]
     summary = json.loads((out / "summary.json").read_text())
     assert summary["sha256"] == protocols.manifest_sha256(summary)
     assert summary["rollout_precision"] == "cpu-fp32"
@@ -196,28 +201,37 @@ def test_stage_pool_sampler_parity_uses_200_shared_starts_and_absolute_threshold
 
 @pytest.fixture
 def final_stage(tmp_path, monkeypatch, request):
-    base, locks = stage_fixture(tmp_path, monkeypatch, *getattr(request, "param", ()))
+    params = getattr(request, "param", ())
+    base, locks = stage_fixture(tmp_path, monkeypatch, *params[:2])
     monkeypatch.setattr(rollout, "_encode_video", lambda *_: b"mp4")
     practice = locks["practice"]
     n = len(practice["jobs"])
     common = {key: sha256(key.encode()).hexdigest() for key in stage_evidence.COMMON_DIGESTS}
-    choices = dict(zip(protocols.STAGE_METHODS, protocols.STAGE_LRS, strict=True))
+    choices = dict(zip(protocols.STAGE_METHODS[:3], protocols.STAGE_LRS, strict=True))
+    choices.update({mode: choices["recap"] for mode in protocols.RECAP_VARIANTS[1:]})
+    if len(params) == 3 and params[2]:
+        choices.update({"recap-dense": 1e-4, "recap-time-potential": 3e-5})
 
-    def arm(mode, seed, steps, lr, selection=None):
+    def arm(mode, seed, steps, lr, selection=None, recipe=None):
         path = tmp_path / f"{mode}-{seed}-{steps}-{lr}" / "latest.pt"
         path.parent.mkdir()
         path.write_text(path.parent.name)
         config = dict(mode=mode, seed=seed, steps=steps, lr=lr)
-        if mode == "recap":
+        gates = dict(passed=True, decisions=64, noise_seed=0, zero_update_bit_identical=True,
+                     mean_abs_action_delta_vs_v1=.02 if steps else 0.)
+        if mode in protocols.RECAP_VARIANTS:
             config.update(label_lr=.001, label_dropout=.2, value_steps=300, critic_folds=5, critic_lr=.001,
                           critic_batch_size=256, critic_feature_precision="bf16")
+            if steps:
+                gates.update(label_flip_passed=True, mean_abs_good_bad_action_delta=.01)
         protocols.write_manifest(path.with_name("training.json"), dict(
             config=config, checkpoint_sha256=checkpoint_digest(path), base_sha256=protocols.V1_SHA256, **common,
-            qualifying=steps > 0, gates={"passed": True}, completed_steps=steps,
+            qualifying=steps > 0, gates=gates, completed_steps=steps,
             practice_lock_sha256=practice["sha256"], pool_sampler="flow-sde",
             pool_lock_sha256=locks["pools"]["pools"][str(seed)]["sha256"],
-            pool_sha256=sha256(str(seed).encode()).hexdigest(), selection_sha256=selection))
-        return f"recap:{path}@beta=1.0" if mode == "recap" else f"tiny:{path}"
+            pool_sha256=sha256(str(seed).encode()).hexdigest(), selection_sha256=selection,
+            recipe=recipe or mode, progress_sha256=stage_evidence.version_sha256()))
+        return f"recap:{path}@beta=1.0" if mode in protocols.RECAP_VARIANTS else f"tiny:{path}"
 
     def write_summary(path, arms, scores, pairs, **extras):
         stats = {spec: dict(successes=wins, episodes=n, rate=wins/n) for spec, wins in scores.items()}
@@ -244,7 +258,7 @@ def final_stage(tmp_path, monkeypatch, request):
             spec = arm(mode, 100, 400, lr)
             tied_sft = mode == "sft-continue" and lr == 1e-4
             pilot_scores[spec] = 161 if lr == choice or tied_sft else 155
-            if mode == "recap":
+            if mode in protocols.RECAP_VARIANTS:
                 pilot_scores[spec.replace("recap:", "recap-bad:")] = 140
     pilot = tmp_path / "pilot.json"
     write_summary(pilot, evaluate.stage_arms(list(pilot_scores), locks), pilot_scores, pilot_pairs)
@@ -254,7 +268,7 @@ def final_stage(tmp_path, monkeypatch, request):
     plan.write_text("- `practice-starts-per-task: 20`\n\n## Amendments\n")
     monkeypatch.setattr(protocols, "STAGE_PLAN", plan)
     evidence = ["--pilot-summary", str(pilot), "--sampler-summary", str(sampler)]
-    freeze = ["freeze-selection", "--locks", str(tmp_path / "locks"), *evidence]
+    freeze = ["freeze-selection", "--locks", str(tmp_path / "locks"), "--wandb", "disabled", *evidence]
     frozen = evaluate.main(freeze)
     assert frozen["learning_rates"] == choices
 
@@ -262,11 +276,11 @@ def final_stage(tmp_path, monkeypatch, request):
     summaries = []
     for seed in protocols.STAGE_SEEDS[1:]:
         scores = {base: 160}
-        for mode, lr in choices.items():
-            spec = arm(mode, seed, 400, lr, selection=frozen["sha256"])
+        for recipe, (mode, lr) in protocols.stage_recipes(choices).items():
+            spec = arm(mode, seed, 400, lr, selection=frozen["sha256"], recipe=recipe)
             specs.append(spec)
             scores[spec] = 140 if mode == "sft-continue" else 155
-            if mode == "recap":
+            if mode in protocols.RECAP_VARIANTS:
                 scores[spec.replace("recap:", "recap-bad:")] = 145
         path = tmp_path / f"practice-{seed}.json"
         write_summary(path, evaluate.stage_arms(list(scores), locks), scores, {})
@@ -280,24 +294,71 @@ def final_stage(tmp_path, monkeypatch, request):
                            out=out, pilot=pilot, sampler=sampler, summaries=summaries, plan=plan, locks=locks)
 
 
-def test_stage_final_keeps_25_arms_together_and_voids_whole_start(final_stage, modal_workers):
+def test_stage_pilot_requires_the_full_time_potential_lr_sweep(final_stage):
+    summary = json.loads(final_stage.pilot.read_bytes())
+    omitted = next(arm for arm in summary["checkpoints"] if arm["spec"].startswith("recap:")
+                   and arm["training"]["config"]["mode"] == "recap-time-potential"
+                   and arm["training"]["config"]["steps"] == 400)
+    summary["checkpoints"].remove(omitted)
+    with pytest.raises(ValueError, match="all three pilot trials per method"):
+        stage_evidence.pilot_choices(summary, final_stage.locks)
+
+
+@pytest.mark.parametrize("final_stage", [(1, 1, True)], indirect=True)
+def test_stage_final_uses_common_lr_and_admits_up_to_50_with_gated_tuned_recipes(final_stage, modal_workers, tmp_path):
+    seed_summary = json.loads(final_stage.summaries[0].read_bytes())
+    checkpoints = seed_summary["checkpoints"]
+    recipes = {arm["training"]["recipe"]: arm["training"]["config"]["lr"] for arm in checkpoints
+               if "training" in arm and not arm["spec"].startswith("recap-bad:")}
+    assert len(checkpoints) == 13
+    assert recipes == {"sft-continue": 3e-5, "rft": 1e-4, "recap": 3e-4,
+                       "recap-dense": 3e-4, "recap-time-potential": 3e-4,
+                       "recap-dense-tuned": 1e-4, "recap-time-potential-tuned": 3e-5}
+    tuned_bad = next(arm["spec"] for arm in checkpoints if arm["spec"].startswith("recap-bad:")
+                     and arm["training"]["recipe"] == "recap-time-potential-tuned")
+    practice_args = seed_practice_args(final_stage, tmp_path)
+    with pytest.raises(ValueError, match="matching RECAP bad-label arms"):
+        evaluate.main([arg for arg in practice_args if arg != tuned_bad])
+    assert modal_workers.calls == []
+    missing = next(spec for spec in final_stage.specs if "recap-time-potential-0-400-3e-05" in spec)
+    with pytest.raises(ValueError, match="all frozen analysis recipes"):
+        evaluate.main([arg for arg in final_stage.args if arg != missing])
+    assert modal_workers.calls == []
+    extra_args = list(final_stage.args)
+    extra_args.insert(extra_args.index("--out"), "tiny:unexpected.pt")
+    with pytest.raises(SystemExit):
+        evaluate.main(extra_args)
+    assert modal_workers.calls == []
+    spend.stage_failure_path().unlink()
+    result = evaluate.main(final_stage.args)
+    assert len(result["checkpoints"]) == 50
+    assert all(len(shard[0]) == 50 for _, shard, _ in modal_workers.calls)
+    assert {arm["arm"] for arm in result["checkpoints"] if "-tuned:" in arm["arm"]} == {
+        f"recap-{variant}-tuned:{seed}" for variant in ("dense", "time-potential") for seed in range(7)}
+
+
+def test_stage_final_keeps_36_arms_together_and_voids_whole_start(final_stage, modal_workers):
     out, args = final_stage.out, final_stage.args
-    modal_workers.mismatch = (0, "recap:7")
+    modal_workers.mismatch = (0, "recap:6")
     summary = evaluate.main(args)
     assert len(modal_workers.calls) == 10
-    assert all(len(shard) == 1 and len(shard[0]) == 25 for _, shard, _ in modal_workers.calls)
-    assert modal_workers.timeouts == [3600]
-    assert len(modal_workers.mounts) == 25
+    assert all(len(shard) == 1 and len(shard[0]) == 36 for _, shard, _ in modal_workers.calls)
+    assert modal_workers.timeouts == [modal_app.STAGE_EVALUATION_TIMEOUT]
+    assert len(modal_workers.mounts) == 36
     assert summary["voided_starts"] == 1 and summary["voided_by_reason"] == {"first_frame_sha256": 1}
     assert all(arm["episodes"] == 9 for arm in summary["arms"].values())
     rows = [json.loads(line) for line in (out / "results.jsonl").read_text().splitlines()]
     first_start = [row for row in rows if row["task_id"] == 0]
-    assert len(first_start) == 25 and all(row["voided"] for row in first_start)
+    assert len(first_start) == 36 and all(row["voided"] for row in first_start)
     assert len({tuple(row["noise_sha256"]) for row in first_start}) == 1
     assert all(row["policy_spec"].endswith("@beta=1.0") for row in rows if row["arm"].startswith("recap:"))
     assert summary["selection_sha256"] == final_stage.frozen["sha256"]
-    assert all(arm["practice_summary_sha256"] and arm["zero_step_summary_sha256"] == final_stage.frozen["pilot_summary_sha256"]
-               for arm in summary["checkpoints"] if arm["arm"] != "v1")
+    practice_digests = {str(seed): json.loads(path.read_bytes())["sha256"]
+                        for seed, path in zip(protocols.STAGE_SEEDS[1:], final_stage.summaries, strict=True)}
+    for arm in summary["checkpoints"]:
+        if arm["arm"] != "v1":
+            assert arm["practice_summary_sha256"] == practice_digests[arm["arm"].split(":")[1]]
+            assert arm["zero_step_summary_sha256"] == final_stage.frozen["pilot_summary_sha256"]
     marker = json.loads((out / "run-id.json").read_text())
     assert summary["run_id"] == marker["run_id"]
     assert all(row["run_id"] == marker["run_id"] for row in rows)
@@ -320,7 +381,7 @@ def test_audit_selects_rows_without_frame_access_and_pools_seeds():
     rows.append(dict(rows[0], method="v1", arm="v1"))
     audit_starts = {(0, start) for start in range(12)}
     selected = stage_audit.select_audit_episodes(rows, audit_starts, 10, 101)
-    assert Counter(row["method"] for row in selected) == {"rft": 10, "recap": 6, "sft-continue": 10}
+    assert Counter(row["method"] for row in selected) == {**dict.fromkeys(protocols.STAGE_METHODS, 10), "recap": 6}
     assert {row["arm"] for row in selected if row["method"] == "rft"} == {"rft:0", "rft:1"}
     assert all(row["success"] and not row["voided"] and (row["task_id"], row["start"]) in audit_starts
                for row in selected)
@@ -353,17 +414,17 @@ def test_final_audit_records_locked_starts_and_publishes_write_once(final_stage,
     for (_, (bundle,), config), estimate in zip(modal_workers.calls, modal_workers.reservations, strict=True):
         job = bundle[0][1]
         recorded = (job["task_id"], job["init"][1]) in audit_starts
-        assert len(bundle) == 25 and any(job["_arm"] == "v1" for _, job in bundle)
+        assert len(bundle) == 36 and any(job["_arm"] == "v1" for _, job in bundle)
         assert all(bool(job.get("video")) == recorded for _, job in bundle)
         base = modal_app.rollout_reservation(config, 1, modal_app.STAGE_EVALUATION_TIMEOUT)
-        extra = spend.MARGIN * 25 * modal_app.AUDIT_RECORDING_SECONDS_PER_EPISODE * config.hourly_cost / 3600
+        extra = spend.MARGIN * 36 * modal_app.AUDIT_RECORDING_SECONDS_PER_EPISODE * config.hourly_cost / 3600
         assert estimate == pytest.approx(base + (extra if recorded else 0))
 
     primary = {path: path.read_bytes() for path in [
         out / "results.jsonl", out / "summary.json", out / "commits/results.jsonl"]}
     rows = [json.loads(line) for line in primary[out / "results.jsonl"].splitlines()]
     recorded_rows = [row for row in rows if row.get("video")]
-    assert len(recorded_rows) == 250 and sum(row["arm"] == "v1" for row in recorded_rows) == 10
+    assert len(recorded_rows) == 360 and sum(row["arm"] == "v1" for row in recorded_rows) == 10
     assert sum(not row["success"] for row in recorded_rows) == 5
     assert {(row["task_id"], row["start"]) for row in recorded_rows} == audit_starts
     assert all(row["video_sha256"] == sha256((out / "commits" / row["video"]).read_bytes()).hexdigest()
@@ -386,7 +447,7 @@ def test_final_audit_records_locked_starts_and_publishes_write_once(final_stage,
         atomic_bytes(path, data)
 
     monkeypatch.setattr(stage_audit, "atomic_bytes", track_clip)
-    assert evaluate.main(args)["audit_recording"] == dict(starts=10, episodes=250)
+    assert evaluate.main(args)["audit_recording"] == dict(starts=10, episodes=360)
     assert writes == [index_path.parent / entry["video"] for entry in index["episodes"][1:]]
     writes.clear()
     damaged = index_path.parent / index["episodes"][0]["video"]
@@ -430,13 +491,13 @@ def test_stage_final_stays_incomplete_if_a_reference_clip_fails_verification(
 @pytest.mark.parametrize("final_stage", [(4, 4)], indirect=True)
 def test_stage_analysis_refuses_missing_reference_clip_after_publication(final_stage, modal_workers):
     summary = evaluate.main(final_stage.args)
-    assert summary["audit_recording"] == dict(starts=40, episodes=1000)
+    assert summary["audit_recording"] == dict(starts=40, episodes=1440)
     out = final_stage.out
     results = out / "results.jsonl"
     report = out / "analysis.json"
-    args = ["--results", str(results), "--out", str(report)]
+    args = ["--results", str(results), "--out", str(report), "--wandb", "disabled"]
     analysis = import_module("experiments.05_comparison.analysis")
-    assert analysis.main(args)["video_audit"]["recorded_episodes"] == 1000
+    assert analysis.main(args)["video_audit"]["recorded_episodes"] == 1440
     rows = [json.loads(line) for line in results.read_bytes().splitlines()]
     reference = next(row for row in rows if row["arm"] == "v1" and row.get("video"))
     (out / "commits" / reference["video"]).unlink()
@@ -451,7 +512,7 @@ def test_stage_analysis_refuses_swapped_seed_labels(final_stage, modal_workers):
     analysis = import_module("experiments.05_comparison.analysis")
     results = final_stage.out / "results.jsonl"
     analysis_out = final_stage.out / "analysis.json"
-    args = ["--results", str(results), "--out", str(analysis_out)]
+    args = ["--results", str(results), "--out", str(analysis_out), "--wandb", "disabled"]
     original = analysis.main(args)
     assert original["run_id"] == json.loads((final_stage.out / "run-id.json").read_text())["run_id"]
     assert original["video_audit"]["selected_per_method"] == dict.fromkeys(protocols.STAGE_METHODS, 10)
@@ -554,7 +615,7 @@ def test_stage_final_refuses_damaged_committed_clip_before_resuming(final_stage,
     assert len(modal_workers.calls) == 1
     commits = out / "commits"
     rows = [json.loads(line) for line in (commits / "results.jsonl").read_bytes().splitlines()]
-    assert len(rows) == len(final_stage.specs) == 25
+    assert len(rows) == len(final_stage.specs) == 36
     reference, = (row for row in rows if row["arm"] == "v1")
     source = commits / reference["video"]
     if damage == "missing":
@@ -603,6 +664,7 @@ def test_stage_final_resumes_interrupted_run_with_the_same_marker(final_stage, m
         assert not (out / "summary.json").exists()
         assert not (out / stage_audit.SELECTION_PATH).exists()
         assert marker.read_bytes() == original
+    spend.stage_failure_path().unlink()
     result = evaluate.main(args)
     assert result["valid_starts"] == 10 and len(modal_workers.calls) == 7
     assert marker.read_bytes() == original
@@ -616,7 +678,7 @@ def rewrite_manifest(path, update, *, reseal=False):
     path.write_bytes(protocols.manifest_bytes(manifest))
 
 
-def test_stage_selection_is_written_once(final_stage, tmp_path, capsys):
+def test_stage_selection_is_written_once(final_stage, tmp_path, capsys, monkeypatch):
     original = final_stage.selection.read_bytes()
     locks = tmp_path / "locks"
     assert final_stage.frozen["lock_file_sha256"] == {
@@ -626,6 +688,9 @@ def test_stage_selection_is_written_once(final_stage, tmp_path, capsys):
     assert digest_path.read_text() == digest
     with pytest.raises(ValueError, match="already frozen"):
         evaluate.main(final_stage.freeze)
+    with monkeypatch.context() as runner:
+        runner.setenv("MICROVLA_STAGE1_STATE", str(tmp_path / "runner"))
+        assert evaluate.main(final_stage.freeze) == final_stage.frozen
     rewrite_manifest(final_stage.pilot, lambda summary: summary.update(modal_cost=.5), reseal=True)
     with pytest.raises(ValueError, match="already frozen"):
         evaluate.main(final_stage.freeze)
@@ -673,12 +738,57 @@ def test_stage_training_checks_selection_sidecar_before_packing(final_stage, tmp
     assert not out.exists()
 
 
+@pytest.mark.parametrize("final_stage", [(1, 1, True)], indirect=True)
+def test_stage_launcher_enforces_primary_and_tuned_lr_before_packing(final_stage, tmp_path, monkeypatch):
+    from infra import modal_posttrain
+
+    class ReachedPack(Exception):
+        pass
+
+    def read_base(_):
+        raise ReachedPack
+
+    monkeypatch.setattr(modal_posttrain, "read_tiny", read_base)
+    args = ["--base", final_stage.base, "--mode", "recap-dense", "--out", str(tmp_path / "fit"),
+            "--locks", str(tmp_path / "locks"), "--pool", "pool", "--gate-decisions", "practice",
+            "--steps", "400", "--batch-size", "64", "--ema", ".999", "--freeze", "vision+prefix"]
+    for extension in (["--lr", "3e-4"], ["--lr", "1e-4", "--tuned-recipe"]):
+        with pytest.raises(ReachedPack):
+            modal_posttrain.main([*args, *extension])
+    for extension in (["--lr", "1e-4"], ["--lr", "3e-4", "--tuned-recipe"]):
+        with pytest.raises(ValueError, match="frozen Stage 1 selection"):
+            modal_posttrain.main([*args, *extension])
+
+
+def test_stage_runner_reuses_committed_fit_before_packing(final_stage, tmp_path, monkeypatch):
+    from infra import modal_posttrain
+
+    monkeypatch.setenv("MICROVLA_STAGE1_STATE", str(tmp_path / "runner"))
+    monkeypatch.setattr(modal_posttrain, "read_tiny", lambda *_: pytest.fail("attempted to pack a completed fit"))
+    spec = next(spec for spec in final_stage.specs if "/rft-0-400-" in spec)
+    _, path, _ = evaluate.tiny_spec_parts(spec)
+    out = path.parent
+    receipt_path = out / "training.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    receipt["config"].update(modal_posttrain.OFFLINE_SETTINGS)
+    receipt_path.write_bytes(protocols.manifest_bytes(receipt))
+    (out / "train.log").write_text("complete")
+    protocols.write_manifest(out / "compute.json", dict(gpu="L4", gpu_seconds=1., modal_cost=.01))
+    args = ["--base", final_stage.base, "--out", str(out), "--locks", str(tmp_path / "locks"),
+            "--pool", "pool", "--gate-decisions", "practice", "--demo-cache", "demos", "--mode", "rft",
+            "--seed", "0", "--steps", "400", "--batch-size", "64", "--freeze", "vision+prefix", "--ema", ".999",
+            "--lr", "1e-4", "--wandb", "disabled"]
+    assert modal_posttrain.main(args) == receipt
+    path.write_bytes(b"damaged")
+    with pytest.raises(ValueError, match="Checkpoint and Stage 1 training receipt disagree"):
+        modal_posttrain.main(args)
+
+
 def seed_practice_args(final_stage, tmp_path):
-    trained = final_stage.specs[1:4]
-    bad = trained[-1].replace("recap:", "recap-bad:")
+    checks = json.loads(final_stage.summaries[0].read_bytes())["checkpoints"]
     return ["--protocol", "stage", "--lock", str(tmp_path / "locks/practice.json"),
             "--out", str(tmp_path / "practice"), "--wandb", "disabled",
-            "--policy", final_stage.base, *trained, bad]
+            "--policy", *(arm["spec"] for arm in checks)]
 
 
 @pytest.mark.parametrize("missing_count", [1, 3])
@@ -693,18 +803,116 @@ def test_stage_practice_requires_training_receipts_before_spend(final_stage, tmp
     assert modal_workers.calls == [] and not (tmp_path / "practice").exists()
 
 
+@pytest.mark.parametrize("field, reason", [
+    ("pool_sha256", "share the same recorded pool"),
+    ("demo_pack_sha256", "share the pilot demo and gate-decision digests"),
+    ("gate_decisions_sha256", "share the pilot demo and gate-decision digests"),
+    ("gate_recording_sha256", "share the pilot demo and gate-decision digests"),
+    ("base_sha256", "v1 or qualifying fit evidence"),
+])
+def test_stage_practice_checks_lineage_before_100_start_submission(final_stage, tmp_path, modal_workers, field, reason):
+    with final_stage.plan.open("a") as file:
+        file.write("\n- `practice-starts-per-task: 10`\n")
+    _, path, _ = evaluate.tiny_spec_parts(final_stage.specs[1])
+    rewrite_manifest(path.with_name("training.json"), lambda receipt: receipt.update({field: "a" * 64}))
+    with pytest.raises(ValueError, match=reason):
+        evaluate.main(seed_practice_args(final_stage, tmp_path))
+    assert modal_workers.calls == [] and not (tmp_path / "practice").exists()
+
+
+def test_stage_practice_rejects_an_unpinned_reference_before_submission(final_stage, tmp_path, modal_workers):
+    args = seed_practice_args(final_stage, tmp_path)
+    _, trained, _ = evaluate.tiny_spec_parts(final_stage.specs[1])
+    wrong = tmp_path / "alternate-v1.pt"
+    wrong.write_bytes(b"alternate reference")
+    receipt = json.loads(trained.with_name("training.json").read_bytes())
+    receipt["checkpoint_sha256"] = checkpoint_digest(wrong)
+    protocols.write_manifest(wrong.with_name("training.json"), receipt)
+    args[args.index(final_stage.base)] = f"tiny:{wrong}"
+    with pytest.raises(ValueError, match="exactly one v1 Euler reference"):
+        evaluate.main(args)
+    assert modal_workers.calls == [] and not (tmp_path / "practice").exists()
+
+
+@pytest.mark.parametrize("final_stage", [(1, 1, True)], indirect=True)
+@pytest.mark.parametrize("recipe, field, value, reason", [
+    ("sft-continue", None, None, "zero-update parity"),
+    ("rft", "zero_update_bit_identical", False, "zero-update parity"),
+    ("recap", "mean_abs_action_delta_vs_v1", None, "finite movement"),
+    ("sft-continue", "decisions", None, "64 decisions and noise seed 0"),
+    ("rft", "decisions", 1, "64 decisions and noise seed 0"),
+    ("rft", "decisions", 64.0, "64 decisions and noise seed 0"),
+    ("recap", "noise_seed", None, "64 decisions and noise seed 0"),
+    ("recap-dense", "noise_seed", 1, "64 decisions and noise seed 0"),
+    ("recap-dense", "noise_seed", False, "64 decisions and noise seed 0"),
+    ("recap-dense", "mean_abs_good_bad_action_delta", .009, "passed label flip"),
+    ("recap-time-potential", "mean_abs_good_bad_action_delta", None, "passed label flip"),
+    ("recap-dense-tuned", "label_flip_passed", False, "passed label flip"),
+    ("recap-time-potential-tuned", "mean_abs_good_bad_action_delta", "0.01", "passed label flip"),
+])
+def test_stage_rejects_incomplete_action_gates_before_practice_and_final_spend(
+        final_stage, tmp_path, modal_workers, recipe, field, value, reason):
+    practice = final_stage.summaries[0]
+    checks = json.loads(practice.read_bytes())["checkpoints"]
+    spec = next(arm["spec"] for arm in checks if arm.get("training", {}).get("recipe") == recipe)
+    _, path, _ = evaluate.tiny_spec_parts(spec)
+    receipt_path = path.with_name("training.json")
+
+    def update_receipt(receipt):
+        if field is None:
+            receipt["gates"] = {"passed": True}
+        elif value is None:
+            receipt["gates"].pop(field)
+        else:
+            receipt["gates"][field] = value
+
+    rewrite_manifest(receipt_path, update_receipt)
+    updated_gates = json.loads(receipt_path.read_bytes())["gates"]
+    checkpoint_sha = checkpoint_digest(path)
+    receipt_sha = checkpoint_digest(receipt_path)
+
+    def bind_practice(summary):
+        for arm in summary["checkpoints"]:
+            if arm["sha256"] == checkpoint_sha:
+                arm["training"]["gates"] = updated_gates
+                arm["training_receipt_sha256"] = receipt_sha
+
+    rewrite_manifest(practice, bind_practice, reseal=True)
+    for args in (seed_practice_args(final_stage, tmp_path), final_stage.args):
+        with pytest.raises(ValueError, match=reason):
+            evaluate.main(args)
+    assert modal_workers.calls == [] and not final_stage.out.exists() and not (tmp_path / "practice").exists()
+
+
+@pytest.mark.parametrize("field, value, reason", [
+    ("mean_abs_action_delta_vs_v1", float("nan"), "finite movement"),
+    ("mean_abs_good_bad_action_delta", float("inf"), "passed label flip"),
+])
+def test_stage_practice_rejects_nonfinite_action_measurements(final_stage, tmp_path, modal_workers, field, value, reason):
+    spec = next(spec for spec in final_stage.specs if spec.startswith("recap:"))
+    _, path, _ = evaluate.tiny_spec_parts(spec)
+    receipt_path = path.with_name("training.json")
+    receipt = json.loads(receipt_path.read_bytes())
+    receipt["gates"][field] = value
+    receipt_path.write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match=reason):
+        evaluate.main(seed_practice_args(final_stage, tmp_path))
+    assert modal_workers.calls == [] and not (tmp_path / "practice").exists()
+
+
 @pytest.mark.parametrize("starts_per_task, wrong_value", [(20, 10), (10, 20)])
 def test_stage_analysis_seed_practice_uses_plan_budget_before_spend(
         final_stage, tmp_path, modal_workers, starts_per_task, wrong_value):
     if starts_per_task == 10:
         with final_stage.plan.open("a") as file:
-            file.write("\n- `practice-starts-per-task: 10`\n")
+            file.write("\n  - `practice-starts-per-task: 10`\n")
     out = tmp_path / "practice"
     args = seed_practice_args(final_stage, tmp_path)
     with pytest.raises(ValueError, match=f"PLAN's analysis-seed practice gate requires {starts_per_task}"):
         evaluate.main([*args, "--practice-starts-per-task", str(wrong_value)])
     assert modal_workers.calls == [] and not out.exists()
-    modal_workers.success = lambda job: job["_arm"] != args[-1]
+    spend.stage_failure_path().unlink()
+    modal_workers.success = lambda job: not job["_arm"].startswith("recap-bad:")
     summary = evaluate.main(args)
     starts = final_stage.locks["practice"]["jobs"]
     expected = [job["noise_seed"] for task in protocols.TASKS
@@ -727,28 +935,72 @@ def test_stage_pilot_practice_uses_200_starts_with_an_amended_plan(final_stage, 
     with pytest.raises(ValueError, match="Pilot and sampler practice requires 20 starts per task"):
         evaluate.main([*args, "--practice-starts-per-task", "10"])
     assert modal_workers.calls == []
+    spend.stage_failure_path().unlink()
     summary = evaluate.main(args)
     assert len(modal_workers.calls) == summary["planned_starts"] == 200
 
 
+@pytest.mark.parametrize("field", ["pool_sha256", *stage_evidence.COMMON_DIGESTS])
+def test_stage_pilot_checks_all_arm_lineage_before_submission(final_stage, tmp_path, modal_workers, field):
+    pilot = json.loads(final_stage.pilot.read_bytes())
+    specs = [arm["spec"] for arm in pilot["checkpoints"]]
+    assert len(specs) == 30
+    kind, checkpoint, beta = evaluate.tiny_spec_parts(specs[-1])
+    assert kind == "recap-bad"
+    # Keep the good-label arm on the original receipt so only the bad-label arm differs.
+    alternate = tmp_path / "alternate" / "latest.pt"
+    alternate.parent.mkdir()
+    alternate.write_bytes(checkpoint.read_bytes())
+    receipt = alternate.with_name("training.json")
+    receipt.write_bytes(checkpoint.with_name("training.json").read_bytes())
+    rewrite_manifest(receipt, lambda training: training.update({field: "a" * 64}))
+    specs[-1] = evaluate.tiny_policy_spec(kind, alternate, beta)
+
+    out = tmp_path / "pilot-practice"
+    args = ["--protocol", "stage", "--lock", str(tmp_path / "locks/practice.json"), "--policy", *specs,
+            "--out", str(out), "--wandb", "disabled"]
+    with pytest.raises(ValueError, match="pilot receipts must share the pool, demo, gate-decision and gate-recording"):
+        evaluate.main(args)
+    assert modal_workers.calls == [] and not out.exists()
+
+
 @pytest.mark.parametrize("failure, reason", [
     ("sft-continue", "collapse gate failed"), ("rft", "collapse gate failed"), ("recap", "collapse gate failed"),
+    ("recap-dense", "collapse gate failed"), ("recap-time-potential", "collapse gate failed"),
     ("labels", "good > bad"), ("voided", "Incomplete Stage 1 practice outcomes"),
-    ("missing", "requires five arms"),
 ])
-def test_stage_seed_practice_persists_failed_gate_and_exits(final_stage, tmp_path, modal_workers, failure, reason):
+def test_stage_seed_practice_persists_failed_gate_and_exits(
+        final_stage, tmp_path, modal_workers, failure, reason, monkeypatch, stage_failure_path):
     args = seed_practice_args(final_stage, tmp_path)
-    trained, bad = dict(zip(protocols.STAGE_METHODS, args[-4:-1], strict=True)), args[-1]
+    out = tmp_path / "practice"
+    published = []
+
+    def observe_publication(args, directory, build, *, local_only):
+        assert args.wandb == "online" and directory == out and local_only
+        assert reason in json.loads(stage_failure_path.read_text())["error"]
+        assert (out / "summary.json").is_file()
+        published.append(directory)
+
+    atomic_bytes = evaluate.atomic_bytes
+
+    def observe_results(path, data):
+        if path == out / "results.jsonl":
+            assert reason in json.loads(stage_failure_path.read_text())["error"]
+        return atomic_bytes(path, data)
+
+    monkeypatch.setattr(evaluate.stage_wandb, "publish", observe_publication)
+    monkeypatch.setattr(evaluate, "atomic_bytes", observe_results)
+    checks = json.loads(final_stage.summaries[0].read_bytes())["checkpoints"]
+    trained = {arm["training"]["config"]["mode"]: arm["spec"] for arm in checks
+               if "training" in arm and not arm["spec"].startswith("recap-bad:")}
     modal_workers.success = lambda job: (job["_arm"] != trained.get(failure)
-                                         and (job["_arm"] != bad or failure == "labels"))
+                                         and (not job["_arm"].startswith("recap-bad:") or failure == "labels"))
     if failure == "voided":
         modal_workers.mismatch = (0, trained["rft"])
-    if failure == "missing":
-        args.pop()
     with pytest.raises(SystemExit, match=reason) as exit_info:
-        evaluate.main(args)
+        evaluate.main([*args, "--wandb", "online"])
     assert exit_info.value.code != 0 and len(modal_workers.calls) == 200
-    out = tmp_path / "practice"
+    assert published == [out]
     assert (out / "results.jsonl").is_file()
     summary = json.loads((out / "summary.json").read_text())
     assert summary["sha256"] == protocols.manifest_sha256(summary)
@@ -767,10 +1019,51 @@ def test_stage_final_admits_only_the_plan_practice_budget(final_stage, modal_wor
     with pytest.raises(ValueError, match="20 locked starts per task"):
         evaluate.main(final_stage.args)
     assert modal_workers.calls == []
+    spend.stage_failure_path().unlink()
     with final_stage.plan.open("a") as file:
         file.write("\n### Analysis gate amendment\n\n- `practice-starts-per-task: 10`\n")
     assert evaluate.main(final_stage.args)["planned_starts"] == 10
     assert len(modal_workers.calls) == 10
+
+
+def test_stage_final_refuses_to_mix_two_passing_practice_runs_for_one_seed(final_stage, tmp_path, modal_workers):
+    practice_args = seed_practice_args(final_stage, tmp_path)
+    modal_workers.success = lambda job: not job["_arm"].startswith("recap-bad:")
+    original = evaluate.main(practice_args)
+    assert original["analysis_seed_gate"] == dict(seed=0, passed=True)
+
+    alternate_out = tmp_path / "alternate-practice"
+    replacements = {}
+    for arm in original["checkpoints"]:
+        if arm.get("training", {}).get("recipe") not in ("sft-continue", "rft"):
+            continue
+        kind, checkpoint, beta = evaluate.tiny_spec_parts(arm["spec"])
+        alternate = tmp_path / "alternate-fit" / checkpoint.parent.name / checkpoint.name
+        alternate.parent.mkdir(parents=True)
+        alternate.write_bytes(checkpoint.read_bytes() + b" alternate")
+        receipt = json.loads(checkpoint.with_name("training.json").read_bytes())
+        receipt["checkpoint_sha256"] = checkpoint_digest(alternate)
+        protocols.write_manifest(alternate.with_name("training.json"), receipt)
+        replacements[arm["spec"]] = evaluate.tiny_policy_spec(kind, alternate, beta)
+    assert len(replacements) == 2
+    alternate_args = [replacements.get(arg, arg) for arg in practice_args]
+    alternate_args[alternate_args.index("--out") + 1] = str(alternate_out)
+    alternate = evaluate.main(alternate_args)
+    assert alternate["analysis_seed_gate"] == dict(seed=0, passed=True)
+    assert original["sha256"] != alternate["sha256"]
+    modal_workers.calls.clear()
+
+    final_args = [str(tmp_path / "practice/summary.json") if arg == str(final_stage.summaries[0]) else arg
+                  for arg in final_stage.args]
+    mixed_args = list(final_args)
+    original_spec = next(iter(replacements))
+    mixed_args[mixed_args.index(original_spec)] = replacements[original_spec]
+    with pytest.raises(ValueError, match="Missing checkpoint-bound"):
+        evaluate.main(mixed_args)
+    for args in (mixed_args, final_args):
+        with pytest.raises(ValueError, match="exactly one practice summary digest for seed 0"):
+            evaluate.main([*args, str(alternate_out / "summary.json")])
+    assert modal_workers.calls == [] and not final_stage.out.exists()
 
 
 @pytest.mark.parametrize("field, value, reason", [
@@ -782,10 +1075,12 @@ def test_stage_final_admits_only_the_plan_practice_budget(final_stage, modal_wor
     ("demo_pack_sha256", "a" * 64, "share the pilot demo and gate-decision digests"),
     ("gate_decisions_sha256", "a" * 64, "share the pilot demo and gate-decision digests"),
     ("pool_lock_sha256", "a" * 64, "locked Flow-SDE pool"), ("pool_sampler", "euler", "locked Flow-SDE pool"),
+    ("progress_sha256", "a" * 64, "locked Flow-SDE pool"),
     ("pool_sha256", "a" * 64, "share the same recorded pool"),
     ("seed", 100, "excludes the pilot"), ("beta", 0., "Invalid Stage 1 deployment"),
     ("collapse", 139, "collapse gate failed"), ("bad_label", 155, "good > bad"),
     ("missing_practice", None, "Missing checkpoint-bound"), ("summary_digest", None, "match its digest"),
+    ("receipt_digest", None, "Missing checkpoint-bound"),
     ("practice_starts_per_task", 10, "20 locked starts per task"),
     ("zero_step", None, "zero-step rollout parity failed"),
 ])
@@ -809,6 +1104,8 @@ def test_stage_final_refuses_missing_or_failed_evidence_before_spend(final_stage
         rewrite_manifest(final_stage.summaries[0], lambda summary: summary.update({field: value}), reseal=True)
     elif field == "missing_practice":
         final_stage.args.remove(str(final_stage.summaries[0]))
+    elif field == "receipt_digest":
+        receipt.write_bytes(receipt.read_bytes() + b"\n")
     elif field == "zero_step":
         rewrite_manifest(final_stage.pilot,
                          lambda summary: next(iter(summary["paired"].values()))["table"].update(only_a=1), reseal=True)

@@ -25,6 +25,7 @@ from core.replay import RolloutReplay
 from core.rollout import (GROUP_FIELDS, SETTLED_FIELDS, SHARD_IDENTITY_FIELDS, chunk_seed, job_key,
                           rollout_groups, same_shard)
 from core.value import ValueHead, success_auc
+from methods import progress
 
 
 POOLS = ("grpo/round-000", "grpo/round-001", "grpo/round-002", "rft/round-001")
@@ -186,6 +187,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
     if config["lock_sha256"] != locked["sha256"] or not spec.startswith("tiny:"):
         raise ValueError("Stage 1 collection config disagrees with its lock")
     grouped = locked["protocol"] == "stage1-pool-v1"
+    progress_digest = progress.version_sha256() if grouped else None
     if not grouped and sampler != "euler":
         raise ValueError("Practice gate decisions require Euler rollouts")
     jobs = protocols.stage_collection_jobs(locked, sampler)
@@ -203,6 +205,8 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
             raise ValueError(f"Expected the preregistered v1 behavior checkpoint in {folder}")
         if row.get("device") != "cpu":
             raise ValueError(f"Stage 1 collection requires a recorded CPU device in {folder}")
+        if grouped and row.get("progress_sha256") != progress_digest:
+            raise ValueError(f"Stage 1 pool has a different or missing progress implementation in {folder}")
         worker = row.get("modal_worker")
         if worker_signature is None:
             worker_signature = worker
@@ -225,7 +229,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
             if not same_shard(members) or any(len({row[field] for row in members}) != 1 for field in SETTLED_FIELDS):
                 raise ValueError(f"Stage 1 replicas disagree on the settled reset for {group[0]['group_id']}")
 
-    episodes, digests = [], {}
+    episodes, digests, failure_videos = [], {}, []
     per_task = {str(task): dict(episodes=0, successes=0) for task in protocols.TASKS}
     for key, job in expected.items():
         row = rows[key]
@@ -239,6 +243,19 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                         validate_flow_sde_shard(data, job, row, folder / shard)
                     else:
                         validate_proposal_prefix(data["proposal"], data["m"], row["policy_calls"], folder / shard)
+                    progress.validate_inputs(data, row["policy_calls"])
+                    if job.get("_failure_video") and not row["success"]:
+                        video = Path(row["video"])
+                        if video != Path("videos") / video.name or video.suffix != ".mp4":
+                            raise ValueError(f"Invalid pilot failure video path in {folder}: {video}")
+                        with (folder / video).open("rb") as clip:
+                            digest = file_digest(clip, "sha256").hexdigest()
+                        if row.get("video_sha256") != digest:
+                            raise ValueError(f"Pilot failure video hash disagrees for {video}")
+                        values = progress.from_recording(data)
+                        failure_videos.append(dict(task_id=row["task_id"], start=row["init"][1],
+                                                   replica_id=row["replica_id"], video=str(video), sha256=digest,
+                                                   peak_phi=float(values.max()), decision=int(values.argmax())))
                 file.seek(0)
             digests[shard.name] = file_digest(file, "sha256").hexdigest()
         task = row["task_id"]
@@ -246,7 +263,11 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
         per_task[str(task)]["successes"] += row["success"]
         episodes.append(Episode(str(folder / shard), task, row["init"][1], protocols.V1_SHA256, row["success"],
                                 row["policy_calls"], row["episode_length"], row["max_episode_steps"]))
-    receipt = protocols.seal_manifest(**config, base_sha256=protocols.V1_SHA256,
+    audit = {"progress_sha256": progress_digest} if grouped else {}
+    if grouped and locked["seed"] == protocols.STAGE_SEEDS[0]:
+        ranked = sorted(failure_videos, key=lambda row: (-row["peak_phi"], row["task_id"], row["start"], row["replica_id"]))
+        audit.update(failure_videos=len(ranked), top_phi_failures=ranked[:10])
+    receipt = protocols.seal_manifest(**config, base_sha256=protocols.V1_SHA256, **audit,
                                       results_sha256=sha256(results).hexdigest(), shard_sha256=digests,
                                       per_task=per_task, episodes=len(episodes))
     if not collecting and json.loads((folder / "collection-manifest.json").read_bytes()) != receipt:
@@ -281,7 +302,7 @@ class RecapReplay(RolloutReplay):
     """Uniform task, then uniform episode in task, then uniform decision in episode."""
 
     fields = ("images", "state", "tokens", "proposal", "task_id", "m", "executed_actions",
-              "done", "reward", "reset_seed", "behavior_sha256")
+              "done", "reward", "reset_seed", "behavior_sha256", *progress.FIELDS)
     obs_fields = ("images", "state", "tokens")
 
     def __init__(self, directory, *, successes_only=False):
@@ -362,7 +383,57 @@ def grouped_folds(episodes, seed, folds=FOLDS):
     return assignment
 
 
-def cross_fit(features, episodes, budget, *, seed, steps, folds=FOLDS):
+def time_potential_table(episodes, traces, training):
+    """Estimate one mean and sample count per task and elapsed decision."""
+    totals, counts = {}, {}
+    for episode, values, keep in zip(episodes, traces, training, strict=True):
+        if not keep:
+            continue
+        task, n = episode.task, len(values)
+        total = totals.get(task, np.zeros(0))
+        count = counts.get(task, np.zeros(0, dtype=int))
+        if n > len(count):
+            total = np.pad(total, (0, n - len(total)))
+            count = np.pad(count, (0, n - len(count)))
+        total[:n] += values
+        count[:n] += 1
+        totals[task], counts[task] = total, count
+    means = {task: np.minimum(totals[task] / count, progress.MAX_PHI) for task, count in counts.items()}
+    return means, counts
+
+
+def time_potential_values(episodes, table):
+    return [table[ep.task][np.minimum(np.arange(ep.decisions), len(table[ep.task]) - 1)] for ep in episodes]
+
+
+def potential_distribution(traces):
+    def histogram(values, lower, upper):
+        edges = np.linspace(lower, upper, 8 if lower == 0 else 15)
+        counts, _ = np.histogram(values, edges)
+        return dict(edges=edges.tolist(), counts=counts.tolist(), mean=float(values.mean()))
+
+    terminal = -np.array([values[-1] for values in traces])
+    increments = np.concatenate([np.diff(values, append=0.) for values in traces])
+    return dict(values=histogram(np.concatenate(traces), 0, progress.MAX_PHI),
+                start_values=histogram(np.array([values[0] for values in traces]), 0, progress.MAX_PHI),
+                increments=histogram(increments, -progress.MAX_PHI, progress.MAX_PHI),
+                terminal_jumps=histogram(terminal, -progress.MAX_PHI, progress.MAX_PHI),
+                mean_abs_increment=float(np.abs(increments).mean()))
+
+
+def soft_targets(success, phi):
+    return (success - phi + progress.MAX_PHI) / (1 + progress.MAX_PHI)
+
+
+def decode_values(q, phi):
+    return (1 + progress.MAX_PHI) * q - progress.MAX_PHI + phi
+
+
+def cross_fit(features, episodes, budget, *, seed, steps, folds=FOLDS, variant=None, phi=None, telemetry=None):
+    if variant is not None and variant not in protocols.RECAP_VARIANTS:
+        raise ValueError(f"Unknown RECAP variant {variant}")
+    if variant in protocols.RECAP_VARIANTS[1:] and phi is None:
+        raise ValueError(f"{variant} requires the recorded progress traces")
     device = features.device
     lengths = np.array([ep.decisions for ep in episodes])
     assignment = grouped_folds(episodes, seed, folds)
@@ -373,12 +444,27 @@ def cross_fit(features, episodes, budget, *, seed, steps, folds=FOLDS):
     episode_tasks = np.unique(tasks, return_inverse=True)[1]
     task, behavior = (torch.as_tensor(np.repeat(ids, lengths), device=device) for ids in (episode_tasks, behaviors))
     context = torch.cat((F.one_hot(task).float(), F.one_hot(behavior).float(), budget[:, None]), dim=1)
-    targets = torch.as_tensor(np.repeat(outcomes, lengths), device=device)
-    scores, baseline = torch.empty_like(targets), torch.empty_like(targets)
+    binary = torch.as_tensor(np.repeat(outcomes, lengths), device=device)
+    scores, baseline = torch.empty_like(binary), torch.empty_like(binary)
+    zero = torch.zeros_like(binary)
+    dense = binary.new_tensor(np.concatenate(phi)) if variant == "recap-dense" else None
+    fold_tables, time_potential_oof = [], [None] * len(episodes)
     for fold in range(folds):
         train, heldout = assignment != fold, assignment == fold
         val = torch.as_tensor(decision_fold == fold, device=device)
         train_indices = (~val).nonzero().flatten()
+        shaping = zero
+        if variant == "recap-dense":
+            shaping = dense
+        elif variant == "recap-time-potential":
+            table, bin_counts = time_potential_table(episodes, phi, train)
+            traces = time_potential_values(episodes, table)
+            shaping = torch.as_tensor(np.concatenate(traces), device=device, dtype=binary.dtype)
+            for i in np.flatnonzero(heldout):
+                time_potential_oof[i] = traces[i]
+            fold_tables.append(dict(fold=fold, tasks={str(task): dict(means=table[task].tolist(), counts=count.tolist())
+                                                      for task, count in sorted(bin_counts.items())}))
+        targets = soft_targets(binary, shaping) if variant is not None else binary
         counts = Counter(tasks[train])
         weights = np.repeat([1 / (counts[t] * n) if keep else 0 for t, n, keep in
                              zip(tasks, lengths, train, strict=True)], lengths)
@@ -390,13 +476,26 @@ def cross_fit(features, episodes, budget, *, seed, steps, folds=FOLDS):
             torch.random.default_generator.manual_seed(seed + fold)
             head = ValueHead(features.shape[1], context.shape[1]).to(device)
         optimizer = torch.optim.AdamW(head.parameters(), lr=CRITIC_LR)
+        train_losses = []
         for idx in minibatches:
             loss = F.binary_cross_entropy_with_logits(head(features[idx], context[idx]), targets[idx])
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             optimizer.step()
+            if telemetry is not None:
+                train_losses.append(loss.detach())
         with torch.no_grad():
-            scores[val] = head(features[val], context[val]).sigmoid()
+            logits = head(features[val], context[val])
+            heldout_loss = F.binary_cross_entropy_with_logits(logits, targets[val]).item() if variant is not None else None
+            q = logits.sigmoid()
+            scores[val] = decode_values(q, shaping[val]) if variant is not None else q
+        if train_losses:
+            # Transfer the training curve together after the fold finishes.
+            for step, train_loss in enumerate(torch.stack(train_losses).tolist(), 1):
+                event = {f"critic/fold_{fold}/step": step, f"critic/fold_{fold}/train_loss": train_loss}
+                if step == steps and heldout_loss is not None:
+                    event[f"critic/fold_{fold}/heldout_loss"] = heldout_loss
+                telemetry.capture(lambda: event)
         rates = {}
         for task_id, behavior_id in set(zip(tasks[heldout], behaviors[heldout], strict=True)):
             members = train & (tasks == task_id) & (behaviors == behavior_id)
@@ -407,9 +506,15 @@ def cross_fit(features, episodes, budget, *, seed, steps, folds=FOLDS):
         baseline[val] = scores.new_tensor(np.repeat(fold_rates, lengths[heldout]))
     if not torch.isfinite(scores).all():
         raise ValueError("Nonfinite out-of-fold critic predictions")
-    metrics = dict(oof_auc=success_auc(scores, targets), oof_brier=(scores - targets).square().mean().item(),
-                   baseline_oof_auc=success_auc(baseline, targets),
-                   baseline_oof_brier=(baseline - targets).square().mean().item())
+    metrics = dict(oof_auc=success_auc(scores, binary), oof_brier=(scores - binary).square().mean().item(),
+                   baseline_oof_auc=success_auc(baseline, binary),
+                   baseline_oof_brier=(baseline - binary).square().mean().item())
+    if phi is not None:
+        metrics["phi"] = potential_distribution(phi)
+    elif variant == "recap":
+        metrics["phi"] = potential_distribution([np.zeros(n) for n in lengths])
+    if fold_tables:
+        metrics["phi_time_potential"] = dict(**potential_distribution(time_potential_oof), fold_bins=fold_tables)
     metrics["folds"] = [dict(episodes=int((assignment == f).sum()),
                              starts=len({ep.start for ep, i in zip(episodes, assignment, strict=True) if i == f}))
                         for f in range(folds)]
@@ -451,14 +556,18 @@ def advantage_labels(values, episodes):
                         terminal_bootstrap=rates(terminal), nonterminal_bootstrap=rates(~terminal), demo_label=1)
 
 
-def prepare_recap(policy, replay, *, seed, steps, precision):
+def prepare_recap(policy, replay, *, seed, steps, precision, variant=None, telemetry=None):
     """Score the recorded observations once with the frozen v1 prefix."""
     features, budgets = [], []
+    phi = [] if variant in ("recap-dense", "recap-time-potential") else None
     max_budget = (max(episode.limit for episode in replay.episodes) + EXECUTE - 1) // EXECUTE
     policy.eval()
     with torch.no_grad(), precision:
         for shard, episode in enumerate(replay.episodes):
             data = replay._load(shard)
+            if phi is not None:
+                progress.validate_inputs(data, episode.decisions)
+                phi.append(progress.from_recording(data))
             indices = np.arange(episode.decisions)
             for batch in np.array_split(indices, (len(indices) + 31) // 32):
                 obs = [replay.observations_at(data, i) for i in batch]
@@ -467,8 +576,16 @@ def prepare_recap(policy, replay, *, seed, steps, precision):
             remaining = (episode.limit - elapsed + EXECUTE - 1) // EXECUTE
             budgets.extend(remaining / max_budget)
     values, critic = cross_fit(torch.cat(features), replay.episodes, features[0].new_tensor(budgets),
-                               seed=seed, steps=steps)
+                               seed=seed, steps=steps, variant=variant, phi=phi,
+                               **({"telemetry": telemetry} if telemetry is not None else {}))
     replay.labels, labels = advantage_labels(values, replay.episodes)
+    if telemetry is not None:
+        def task_rates():
+            tasks = np.repeat([ep.task for ep in replay.episodes], [ep.decisions for ep in replay.episodes])
+            return {f"recap/task_{task}/positive_rate": float(replay.labels[tasks == int(task)].mean())
+                    for task in labels["thresholds"]}
+
+        telemetry.capture(task_rates)
     return dict(critic=critic, labels=labels)
 
 

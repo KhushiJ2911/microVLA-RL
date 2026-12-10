@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 from core.common import DEMO_CACHE, atomic_write, microvla_root
 from infra.modal_app import modal
-from infra.spend import DEFAULT_CAP, MARGIN, reserve
+from infra.spend import DEFAULT_CAP, MARGIN, SpendRefused, assert_no_failure, reserve
 
 
 app = modal.App("microvla-sft-cli")
@@ -159,11 +159,16 @@ def main(demos_per_task: str, out: str, cache: str | None = None, gpu: str = "L4
 
         rate = GPU_RATES[gpu] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
         with reserve(spend_cap, len(calls) * 3600 * rate * MARGIN, app_name=remote_app.name) as receipt:
+            blocked = None
             with modal.enable_output(), remote_app.run(), ThreadPoolExecutor(max_workers=len(calls)) as pool:
                 pending = {}
                 for k, function in calls.items():
                     try:
+                        assert_no_failure()
                         call = function.spawn(dict(settings, demos_per_task=k), destinations[k].name, gpu)
+                    except SpendRefused as exc:
+                        blocked = exc
+                        break
                     except Exception as exc:
                         failures.append((k, exc))
                         continue
@@ -185,6 +190,8 @@ def main(demos_per_task: str, out: str, cache: str | None = None, gpu: str = "L4
                           f"estimated compute ${estimate:.4f} ({gpu} + CPU/memory)", flush=True)
                     seconds += duration
                     cost += estimate
+            if blocked is not None:
+                raise blocked
             if failures:
                 failed = ", ".join(f"K={k} ({type(exc).__name__})" for k, exc in failures)
                 raise RuntimeError(f"Modal training failed for {failed}") from failures[0][1]

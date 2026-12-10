@@ -2,14 +2,16 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 
-from core import protocols
+from core import protocols, stage_wandb
 from core.policies import checkpoint_digest, tiny_policy_spec, tiny_spec_parts
 from core.rollout import Results, add_rollout_worker_args
-from infra.spend import DEFAULT_CAP, DEFAULT_MAX_CONTAINERS
+from infra.spend import DEFAULT_CAP, DEFAULT_MAX_CONTAINERS, stage_step
 from methods.recap import stage_recording
 
 
+@stage_step("collect-pool")
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     split = parser.add_mutually_exclusive_group(required=True)
@@ -24,7 +26,10 @@ def main(argv=None):
     parser.add_argument("--spend-cap", type=float, default=DEFAULT_CAP)
     parser.add_argument("--max-containers", type=int, default=DEFAULT_MAX_CONTAINERS)
     add_rollout_worker_args(parser)
+    stage_wandb.add_args(parser)
+    argv = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(argv)
+    args._stage_cli_argv = argv
     args.sampler = args.sampler or ("euler" if args.practice else "flow-sde")
     if args.practice and args.sampler != "euler":
         parser.error("--practice requires Euler")
@@ -43,19 +48,22 @@ def main(argv=None):
 
     config = rollout_config(args)
     worker_signature = _worker_signature(config)
-    with Results(args.out) as results:
+    with Results(args.out) as results, stage_step():
         protocols.write_manifest(args.out / "manifest.json", locked)
         protocols.write_manifest(args.out / "collection.json", dict(lock_sha256=locked["sha256"],
                                                                     sampler=args.sampler, policy_spec=spec))
         if receipt_path.exists():
-            _, receipt = stage_recording(args.out, locked, worker_signature=worker_signature)
+            episodes, receipt = stage_recording(args.out, locked, worker_signature=worker_signature)
         else:
             collect_modal(results, spec, jobs, record=True, shard_size=args.shard_size, config=config,
                           spend_cap=args.spend_cap, max_containers=args.max_containers)
             if list(results.pending(spec, jobs, record=True)):
                 raise RuntimeError("Incomplete Stage 1 collection")
-            _, receipt = stage_recording(args.out, locked, collecting=True, worker_signature=worker_signature)
+            episodes, receipt = stage_recording(args.out, locked, collecting=True, worker_signature=worker_signature)
             protocols.write_manifest(receipt_path, receipt)
+    from core.stage_reporting import pool_payload
+
+    stage_wandb.publish(args, args.out, lambda: pool_payload(args, locks, locked, episodes, receipt))
     print(json.dumps({key: receipt[key] for key in ("sampler", "episodes", "per_task", "sha256")}, indent=2))
     return receipt
 

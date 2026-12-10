@@ -89,23 +89,28 @@ class _Episode:
             raise ValueError("Episode limit must be positive")
         self.n_exec = n_exec
         self.stage_eval = job.get("_stage_eval", False)
+        self.audit_render = self.stage_eval or job.get("_failure_video", False)
+        self.strict = job.get("_strict_success", False)
         self.elapsed = 0
         self.success_trace = []
         self.frames = job.get("_frames")
         self.cameras = envs.OnDemandCameras(env) if render_on_demand else None
         self.obs = envs.reset(env, job["init"], self.cameras)
+        self.progress = envs.progress_reader(env) if job.get("_progress") or self.strict else None
+        self.record_progress = job.get("_progress", False)
+        self.strict_success = False
         self.pose_hash = envs.settled_pose_hash(env) if verify_reset(job) else None
         self.text = envs.task_text(env)
         self._capture_frame()
 
     def _capture_frame(self):
         if self.frames is not None:
-            frame = envs.audit_frame(self.env) if self.stage_eval else self.env.render()[0].copy()
+            frame = envs.audit_frame(self.env) if self.audit_render else self.env.render()[0].copy()
             self.frames.append(frame)
 
     def execute(self, actions, advance=None):
         env = self.env
-        on_demand = self.cameras is not None and (self.frames is None or self.stage_eval)
+        on_demand = self.cameras is not None and (self.frames is None or self.audit_render)
         for m, action in enumerate(actions, 1):
             candidate = m == self.n_exec and self.elapsed + 1 < self.limit
             if on_demand:
@@ -123,6 +128,8 @@ class _Episode:
             if done:
                 if success and self.stage_eval:
                     self.success_trace = envs.success_hold(env, action, cameras=self.cameras, frames=self.frames)
+                    if self.strict:
+                        self.strict_success = self.progress.strict_success(self.success_trace[-1])
                 return None, m, success, done
             if m < self.n_exec and advance is not None:
                 advance(obs, self.text)
@@ -179,7 +186,7 @@ class _Trace:
                                    **(transition or {})})
         return done
 
-    def finish(self, policy, success_trace=()):
+    def finish(self, policy, success_trace=(), strict_success=False):
         job = self.job
         kind, index = job["init"]
         row = dict(suite=job["suite"], task_id=job["task_id"], task_text=self.text, init=[kind, index],
@@ -204,9 +211,15 @@ class _Trace:
                        persistent_success=bool(success_trace and success_trace[-1]),
                        success_trace=list(success_trace), mean_abs_action=self.action_abs_sum / self.action_values,
                        gripper_flips=self.gripper_flips, **{FIRST_FRAME_FIELD: self.first_frame_hash})
+        if job.get("_strict_success"):
+            row["strict_success"] = strict_success
         if job.get("_stage_record"):
             row["sampler"] = "flow-sde" if job.get("sde") is not None else "euler"
             row["behavior_sha256"] = policy.checkpoint_sha256
+        if job.get("_progress"):
+            from methods.progress import version_sha256
+
+            row["progress_sha256"] = version_sha256()
         data = {k: np.stack([d[k] for d in self.decisions]) for k in self.decisions[0]} if self.decisions else None
         if job.get("sde") is not None:
             row["sde"] = job["sde"]
@@ -314,9 +327,11 @@ def run_episode(policy, env, job, record, *, render_on_demand=True):
     trace.pose_hash = episode.pose_hash
     while True:
         prepared, proposals, actions, records = _decide(policy, [trace])
+        if episode.record_progress:
+            records[0] = {**(records[0] or {}), **episode.progress.snapshot()}
         result = episode.execute(actions[0], policy.advance if needs_history else None)
         if trace.accept(prepared[0], proposals[0], actions[0], result, records[0]):
-            return trace.finish(policy, episode.success_trace)
+            return trace.finish(policy, episode.success_trace, episode.strict_success)
 
 
 def trajectory_bytes(trajectory):
@@ -448,8 +463,12 @@ class Results:
                                     and not row.get("record_images"))))
                     or (job.get("_fingerprint") and "trajectory_sha256" not in row)
                     or (job.get("_verify_noise") and not row.get("noise_sha256"))
+                    or (job.get("_progress") and not row.get("progress_sha256"))
+                    or (job.get("_strict_success") and "strict_success" not in row)
                     or (job.get("_stage_eval") and (not row.get(FIRST_FRAME_FIELD) or row.get("arm") != job["_arm"]))
-                    or (job.get("video") and not job.get("_stage_eval") and not self._has_file(row, "video"))):
+                    or (job.get("video") and not job.get("_stage_eval")
+                        and (not job.get("_failure_video") or not row["success"])
+                        and not self._has_file(row, "video"))):
                 yield job
 
     def _has_file(self, row, kind):
@@ -515,7 +534,8 @@ class Runner:
         if job.get("video"):
             job = {**job, "_frames": []}
         row, trajectory = run_episode(policy, self.env, job, record, render_on_demand=self.render_on_demand)
-        video = _encode_video(job["_frames"], self.env) if job.get("video") else None
+        keep_video = job.get("video") and (not job.get("_failure_video") or not row["success"])
+        video = _encode_video(job["_frames"], self.env) if keep_video else None
         return _output(spec, row, trajectory, video, success_only)
 
 
@@ -558,9 +578,11 @@ def _sim_worker(pipe, render_on_demand, render_env):
                 pipe.send((True, (episode.obs, episode.text, episode.limit, episode.pose_hash)))
             else:
                 assert command == "step"
+                progress = episode.progress.snapshot() if episode.record_progress else {}
                 result = episode.execute(value)
-                video = _encode_video(episode.frames, env) if result[-1] and episode.frames is not None else None
-                pipe.send((True, (result, video, episode.success_trace)))
+                keep_video = result[-1] and (not episode.audit_render or episode.stage_eval or not result[2])
+                video = _encode_video(episode.frames, env) if keep_video and episode.frames is not None else None
+                pipe.send((True, (result, video, episode.success_trace, episode.strict_success, progress)))
     except (EOFError, BrokenPipeError):
         pass
     except Exception:
@@ -664,9 +686,10 @@ def _vector_outputs(policies, bundles, num_envs, render_on_demand, render_env, r
                 for (sim, _), chunk in zip(batch, actions, strict=True):
                     sim.send("step", chunk)
                 for index, (sim, trace) in enumerate(batch):
-                    result, video, success_trace = sim.receive()
-                    if trace.accept(prepared[index], proposals[index], actions[index], result, records[index]):
-                        row, trajectory = trace.finish(policy, success_trace)
+                    result, video, success_trace, strict_success, progress = sim.receive()
+                    transition = {**(records[index] or {}), **progress} if progress else records[index]
+                    if trace.accept(prepared[index], proposals[index], actions[index], result, transition):
+                        row, trajectory = trace.finish(policy, success_trace, strict_success)
                         del active[sim]
                         if reset_slot(sim):
                             resetting.append(sim)

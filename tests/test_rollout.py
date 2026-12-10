@@ -99,6 +99,29 @@ def test_short_libero_episode(tiny_checkpoint, libero_env):
     assert bool(data["reward"].any()) == row["success"]
 
 
+def test_spatial_drawer_progress_uses_existing_named_bodies_and_collision_geoms(libero_env_factory):
+    from methods import progress
+
+    with libero_env_factory(4) as env:
+        envs.reset(env, ("bench", 0))
+        reader = envs.progress_reader(env)
+        domain = envs._libero_env(env)._env.env
+        model = domain.sim.model
+        assert [tuple(part.lower() for part in goal) for goal in domain.parsed_problem["goal_state"]] == [
+            ("on", progress.GOAL_BOWL, progress.GOAL_PLATE)]
+        for name, body in ((progress.GOAL_BOWL, reader.bowl), (progress.GOAL_PLATE, reader.plate)):
+            assert model.body_id2name(body) == domain.objects_dict[name].root_body
+        assert reader.bowl_geoms and reader.bowl_geoms.isdisjoint(
+            model.geom_name2id(name) for name in domain.objects_dict["akita_black_bowl_2"].contact_geoms)
+        for ids, name in zip(reader.pad_geoms, ("finger1_pad_collision", "finger2_pad_collision"), strict=True):
+            geom, = ids
+            assert model.geom_id2name(geom).endswith(name)
+        cabinet_top = model.site_name2id("wooden_cabinet_1_top_side")
+        assert reader.initial_z[0] > reader.initial_z[1]
+        assert progress.z_target(reader.initial_z) > domain.sim.data.site_xpos[cabinet_top, 2]
+        assert np.isfinite(reader.snapshot()["eef_position"]).all()
+
+
 @pytest.mark.parametrize(("success", "predicate_trace"), [
     (True, [True] + [False] * 9),
     (True, [True] * 10),
@@ -106,6 +129,8 @@ def test_short_libero_episode(tiny_checkpoint, libero_env):
     (False, []),
 ], ids=["transient", "persistent", "recovered", "failure"])
 def test_stage_success_hold_preserves_policy_stream(monkeypatch, success, predicate_trace):
+    from methods import progress
+
     actions = np.ones((4, 7), dtype=np.float32)
     actions[:, -1] = [-1, -.5, .625, -1]
     image_key = "observation.images.image"
@@ -133,7 +158,7 @@ def test_stage_success_hold_preserves_policy_stream(monkeypatch, success, predic
     job = dict(suite="libero_spatial", task_id=0, init=("random", 1), noise_seed=0, _stage_eval=True,
                _eval=True, _fingerprint=True, verify_reset=True, _arm="v1")
 
-    def run(on_demand, frames):
+    def run(on_demand, frames, log_progress=False):
         domain = SimpleNamespace(done=False, ignore_done=False)
         wrapped, held, queries, noise = [], [], [], []
 
@@ -163,6 +188,16 @@ def test_stage_success_hold_preserves_policy_stream(monkeypatch, success, predic
             assert env.camera_gate is None
             return np.full((256, 256, 3), len(wrapped) + len(held), dtype=np.uint8)
 
+        def snapshot():
+            values = {key: np.zeros(shape, dtype=bool if key == "bowl_pad_contacts" else float)
+                      for key, shape in progress.FIELDS.items()}
+            values["eef_position"][0] = len(wrapped)
+            return values
+
+        def strict(on_plate):
+            assert len(held) == 10 and on_plate == predicate_trace[-1]
+            return on_plate
+
         def act(batch, *, generator):
             step_index = int(batch[0][image_key][0, 0, 0, 0])
             noise.append(generator.initial_seed())
@@ -175,18 +210,22 @@ def test_stage_success_hold_preserves_policy_stream(monkeypatch, success, predic
         policy = SimpleNamespace(reset=lambda: None, observe=lambda obs, _: obs, collate=lambda obs: obs, act=act,
                                  name="tiny", checkpoint_sha256="checkpoint", horizon=2, n_exec=2,
                                  needs_step_observations=False)
-        row, data = run_episode(policy, env, dict(job, _frames=frames), record=True, render_on_demand=on_demand)
+        monkeypatch.setattr(envs, "progress_reader", lambda _: SimpleNamespace(snapshot=snapshot, strict_success=strict))
+        row, data = run_episode(policy, env, dict(job, _frames=frames, _progress=log_progress, _strict_success=True),
+                                record=True, render_on_demand=on_demand)
         assert domain.done and not domain.ignore_done
         return row, data, wrapped, held, queries, noise
 
     frames = []
     row, data, wrapped, held, queries, noise = run(True, frames)
     for on_demand, other_frames in ((True, None), (False, None), (False, [])):
-        comparison, other_data, other_wrapped, other_held, other_queries, other_noise = run(on_demand, other_frames)
-        timing_fields = {"wall_time_s", "mean_policy_latency_s"}
+        comparison, other_data, other_wrapped, other_held, other_queries, other_noise = run(on_demand, other_frames, True)
+        timing_fields = {"wall_time_s", "mean_policy_latency_s", "progress_sha256"}
         assert {k: v for k, v in row.items() if k not in timing_fields} == {
             k: v for k, v in comparison.items() if k not in timing_fields}
-        assert data.keys() == other_data.keys()
+        assert set(other_data) - set(data) == set(progress.FIELDS)
+        progress.validate_inputs(other_data, 2)
+        assert other_data["eef_position"][:, 0].tolist() == [0., 2.]
         for key in data:
             np.testing.assert_array_equal(data[key], other_data[key])
         np.testing.assert_array_equal(wrapped, other_wrapped)
@@ -197,6 +236,7 @@ def test_stage_success_hold_preserves_policy_stream(monkeypatch, success, predic
 
     assert row["success"] is success
     assert row["persistent_success"] is bool(predicate_trace and predicate_trace[-1])
+    assert row["strict_success"] is row["persistent_success"]
     assert row["success_trace"] == predicate_trace
     assert len(held) == len(predicate_trace) and queries == list(range(1, len(held) + 1))
     for hold in held:
@@ -380,12 +420,21 @@ class _SmallSimulator:
         if command == "reset":
             self.n_exec = value["_n_exec"]
             self.remaining = value["max_steps"]
+            self.limit = self.remaining
+            self.progress = value.get("_progress", False)
             self.result = (self.obs, "put the bowl on the plate", self.remaining, "synthetic-pose")
         else:
             assert command == "step" and len(value) == self.n_exec
+            snapshot = {}
+            if self.progress:
+                from methods import progress
+
+                snapshot = {key: np.zeros(shape, dtype=bool if key == "bowl_pad_contacts" else float)
+                            for key, shape in progress.FIELDS.items()}
+                snapshot["eef_position"][0] = self.limit - self.remaining
             m = min(len(value), self.remaining)
             self.remaining -= m
-            self.result = (self.obs if self.remaining else None, m, False, self.remaining == 0), None, []
+            self.result = (self.obs if self.remaining else None, m, False, self.remaining == 0), None, [], False, snapshot
 
     def receive(self):
         return self.result
@@ -400,7 +449,7 @@ def test_stage_flow_sde_record_retains_reusable_transition(synthetic_replay, mon
     base, _, _, observations = synthetic_replay
     job, = make_jobs("libero_spatial", [0], "random:12-12", 99, max_steps=7)
     job.update(group_id="one", reset_seed=12, replica_id=0, verify_reset=True)
-    job, = stage_collection_jobs({"jobs": [job]}, "flow-sde")
+    job, = stage_collection_jobs({"protocol": "stage1-pool-v1", "seed": 0, "jobs": [job]}, "flow-sde")
     monkeypatch.setattr(rollout, "_SimProcess", _SmallSimulator)
     runner = VectorRunner(f"tiny:{base}", "cpu", 1)
     monkeypatch.setattr(runner.policy, "observe", lambda *_: {key: observations[key][0]
@@ -414,6 +463,7 @@ def test_stage_flow_sde_record_retains_reusable_transition(synthetic_replay, mon
     assert data["done"].tolist() == [False, True] and data["reward"].tolist() == [0, 0]
     assert data["chunk_seed"].tolist() == [chunk_seed(job, i) for i in range(2)]
     assert data["task_id"].tolist() == [0, 0]
+    assert row["progress_sha256"] and data["eef_position"][:, 0].tolist() == [0., 5.]
     assert row["sampler"] == data["sampler"].item() == "flow-sde"
     assert json.loads(data["sampler_settings"].item()) == dict(FLOW_SDE, times=list(FLOW_SDE["times"]))
     for field in (*rollout.GROUP_FIELDS, *rollout.SETTLED_FIELDS, "behavior_sha256"):

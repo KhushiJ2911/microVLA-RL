@@ -37,7 +37,8 @@ def select_audit_episodes(rows, audit_starts, count, seed):
     """Draw from the final result rows without reading the recorded clips."""
     if type(count) is not int or not 1 <= count <= MAX_PER_METHOD or type(seed) is not int:
         raise ValueError(f"Audit selection requires 1–{MAX_PER_METHOD} clips per method and an integer seed")
-    by_method = {method: [] for method in STAGE_METHODS}
+    tuned = sorted({row["method"] for row in rows if row["method"].endswith("-tuned")})
+    by_method = {method: [] for method in (*STAGE_METHODS, *tuned)}
     for row in rows:
         if (row["method"] in by_method and row["success"] and not row["voided"]
                 and (row["task_id"], row["start"]) in audit_starts):
@@ -105,5 +106,6 @@ def audit_report(out, rows, audit_starts, run_id, results_sha256, count, seed):
     if any(not _has_clip(path.parent / entry["video"], entry["video_sha256"]) for entry in episodes):
         raise ValueError(f"Missing or damaged published audit clips: {path.parent}")
     counts = Counter(entry["method"] for entry in episodes)
+    methods = (*STAGE_METHODS, *sorted({row["method"] for row in rows if row["method"].endswith("-tuned")}))
     return dict(selection=str(SELECTION_PATH), selection_sha256=manifest["sha256"], starts=len(audit_starts),
-                recorded_episodes=recorded, selected_per_method={method: counts[method] for method in STAGE_METHODS})
+                recorded_episodes=recorded, selected_per_method={method: counts[method] for method in methods})

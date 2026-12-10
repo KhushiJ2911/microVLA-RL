@@ -18,6 +18,7 @@ def test_task_stratified_differences_seed_t_interval_and_all_arm_void():
             outcomes[f"sft-continue:{seed}"] = outcomes[f"rft:{seed}"] = False
             outcomes[f"recap:{seed}"] = start == 21 or (start == 10 and seed in (1, 3)) or (
                 start == 20 and seed in (2, 3))
+            outcomes[f"recap-dense:{seed}"] = outcomes[f"recap-time-potential:{seed}"] = outcomes[f"recap:{seed}"]
         for arm, success in outcomes.items():
             rows.append(dict(task_id=task, start=start, arm=arm, success=success, persistent_success=False, voided=False,
                              settled_pose_sha256="pose", settled_obs_sha256="obs",
@@ -49,14 +50,39 @@ def test_holm_ties_and_constant_effects_in_both_directions():
     assert analysis.holm([.03, .01, .04, .01, .8]) == pytest.approx([.09, .05, .09, .05, .8])
     arms = {"v1": False}
     for seed in range(2):
-        arms.update({f"sft-continue:{seed}": False, f"rft:{seed}": True, f"recap:{seed}": True})
+        arms.update({f"sft-continue:{seed}": False, f"rft:{seed}": True, f"recap:{seed}": True,
+                     f"recap-dense:{seed}": True, f"recap-time-potential:{seed}": True})
     rows = [dict(task_id=0, start=10, arm=arm, success=win, voided=False,
                  settled_pose_sha256="pose", settled_obs_sha256="obs", first_frame_sha256="image")
             for arm, win in arms.items()]
     result = analysis.analyze(rows, {(0, 10)}, seeds=(0, 1), replicates=32)
-    assert [item["verdict"] for item in result["comparisons"]] == ["inconclusive", "win", "win", "inconclusive", "loss"]
+    assert [item["verdict"] for item in result["comparisons"] if item["family"] == "main"] == [
+        "inconclusive", "win", "win", "inconclusive", "loss"]
     assert result["comparisons"][1]["t"] == "inf"
-    assert result["comparisons"][-1]["t"] == "-inf"
+    assert result["comparisons"][4]["t"] == "-inf"
+
+
+def test_a5_holm_families_and_tuned_descriptives(monkeypatch):
+    from core import protocols
+
+    learning_rates = dict.fromkeys(protocols.STAGE_METHODS, 3e-5)
+    learning_rates["recap-dense"] = 3e-4
+    arms = protocols.stage_final_arm_ids(learning_rates)
+    rows = [dict(task_id=0, start=10, arm=arm, success=True, persistent_success=True,
+                 strict_success=not arm.startswith("recap-dense-tuned:"), voided=False,
+                 settled_pose_sha256="pose", settled_obs_sha256="obs", first_frame_sha256="image") for arm in arms]
+    monkeypatch.setattr(analysis, "contrast", lambda _, method, comparator, *_args:
+                        dict(method=method, comparator=comparator, estimate=.1, p=.01))
+    result = analysis.analyze(rows, {(0, 10)}, learning_rates=learning_rates, replicates=32)
+    assert result["seeds"] == list(range(7))
+    comparisons = result["comparisons"]
+    assert [(item["family"], item["p_holm"]) for item in comparisons] == [("main", .05)] * 5 + [("D", .02)] * 2
+    assert [(item["id"], item["method"], item["comparator"]) for item in comparisons[5:]] == [
+        ("D1", "recap-dense", "recap"), ("D2", "recap-dense", "recap-time-potential")]
+    assert comparisons[6]["interpretation"] == "dense vs RECAP + time-only progress (control)"
+    assert result["descriptive"]["recap-time-potential:0"]["label"] == "RECAP + time-only progress (control)"
+    assert result["descriptive"]["recap-dense-tuned:0"]["strict_success_rate"] == 0.
+    assert result["descriptive"]["recap-dense:0"]["strict_success_rate"] == 1.
 
 
 def test_a2_descriptives_weight_actions_and_flips_and_use_strict_threshold():
@@ -72,7 +98,7 @@ def test_a2_descriptives_weight_actions_and_flips_and_use_strict_threshold():
                                episode_length_q3=5.5, episode_length_iqr=3.,
                                mean_abs_action=50 / 16, gripper_flip_rate=3 / 12,
                                raw_success_rate=.75, persistent_success_rate=.5,
-                               raw_minus_persistent=.25, a2_flag=True)
+                               strict_success_rate=None, raw_minus_persistent=.25, a2_flag=True)
     assert stats["rft:0"]["raw_minus_persistent"] == .03
     assert stats["rft:0"]["a2_flag"] is False
     assert stats["rft:0"]["gripper_flip_rate"] is None

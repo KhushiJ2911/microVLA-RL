@@ -1,17 +1,21 @@
 """Freeze the Stage 1 pilot choices and check practice evidence before final evaluation."""
 from hashlib import sha256
 import json
+from math import isfinite
 from pathlib import Path
 
 from core import protocols
 from core.policies import tiny_spec_parts
+from methods.progress import version_sha256
+from methods.recap import FLIP_THRESHOLD, GATE_DECISIONS, GATE_SEED
 
 
 PRECISION = "cpu-fp32"
 SAMPLER_ARMS = ("v1-euler", "v1-flow-sde")
 COMMON_DIGESTS = ("demo_pack_sha256", "gate_decisions_sha256", "gate_recording_sha256")
 LINEAGE_FIELDS = (*COMMON_DIGESTS, "config", "gates", "qualifying", "completed_steps", "base_sha256",
-                  "practice_lock_sha256", "pool_lock_sha256", "pool_sha256", "pool_sampler", "selection_sha256")
+                  "practice_lock_sha256", "pool_lock_sha256", "pool_sha256", "pool_sampler", "selection_sha256",
+                  "recipe", "progress_sha256")
 
 
 def read_training(path, digest):
@@ -30,6 +34,10 @@ def is_digest(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
+def finite_measurement(value):
+    return type(value) is int or (type(value) is float and isfinite(value))
+
+
 def validate_training(receipt, locks, *, seed, steps):
     config = receipt.get("config") or {}
     mode = config.get("mode")
@@ -37,19 +45,33 @@ def validate_training(receipt, locks, *, seed, steps):
             or config.get("seed") != seed):
         raise ValueError("Invalid Stage 1 training method or seed")
     if (receipt.get("base_sha256") != protocols.V1_SHA256 or receipt.get("pool_sampler") != "flow-sde"
+            or receipt.get("progress_sha256") != version_sha256()
             or receipt.get("practice_lock_sha256") != locks["practice"]["sha256"]
             or receipt.get("pool_lock_sha256") != locks["pools"]["pools"][str(seed)]["sha256"]
             or any(not is_digest(receipt.get(field)) for field in (*COMMON_DIGESTS, "pool_sha256"))
-            or (receipt.get("gates") or {}).get("passed") is not True
             or receipt.get("completed_steps") != steps or config.get("steps") != steps
             or (steps > 0 and receipt.get("qualifying") is not True)):
-        raise ValueError("Stage 1 training receipt lacks a locked Flow-SDE pool, data digests or passed action gates")
+        raise ValueError("Stage 1 training receipt lacks locked Flow-SDE pool, v1 or qualifying fit evidence")
+    gates = receipt.get("gates")
+    if (not isinstance(gates, dict) or gates.get("passed") is not True
+            or gates.get("zero_update_bit_identical") is not True
+            or not finite_measurement(gates.get("mean_abs_action_delta_vs_v1"))):
+        raise ValueError("Stage 1 requires passed action gates with zero-update parity and a finite movement measurement")
+    if (type(gates.get("decisions")) is not int or gates["decisions"] != GATE_DECISIONS
+            or type(gates.get("noise_seed")) is not int or gates["noise_seed"] != GATE_SEED):
+        raise ValueError(f"Stage 1 action gates require {GATE_DECISIONS} decisions and noise seed {GATE_SEED}")
+    if mode in protocols.RECAP_VARIANTS and steps > 0:
+        delta = gates.get("mean_abs_good_bad_action_delta")
+        if (gates.get("label_flip_passed") is not True or not finite_measurement(delta)
+                or delta < FLIP_THRESHOLD):
+            raise ValueError(f"Stage 1 trained RECAP requires a passed label flip and finite good–bad delta >= {FLIP_THRESHOLD}")
     if config.get("lr") not in protocols.STAGE_LRS:
         raise ValueError("Stage 1 training LR is outside the pilot grid")
-    if mode == "recap" and (config.get("label_lr"), config.get("label_dropout")) != (
+    if mode in protocols.RECAP_VARIANTS and (config.get("label_lr"), config.get("label_dropout")) != (
             protocols.STAGE_RECAP_LABEL_LR, protocols.STAGE_RECAP_LABEL_DROPOUT):
         raise ValueError("Stage 1 RECAP requires label lr 1e-3 and label dropout 0.2")
-    if mode == "recap" and any(config.get(field) != value for field, value in protocols.STAGE_RECAP_CRITIC.items()):
+    if mode in protocols.RECAP_VARIANTS and any(
+            config.get(field) != value for field, value in protocols.STAGE_RECAP_CRITIC.items()):
         raise ValueError("Stage 1 RECAP receipt disagrees with the pinned critic budget or feature precision")
     return mode
 
@@ -103,7 +125,7 @@ def check_sampler_summary(summary):
 
 def check_deployment(spec, mode):
     kind, _, beta = tiny_spec_parts(spec)
-    if (kind, beta) != (("recap", 1.) if mode == "recap" else ("tiny", None)):
+    if (kind, beta) != (("recap", 1.) if mode in protocols.RECAP_VARIANTS else ("tiny", None)):
         raise ValueError(f"Invalid Stage 1 deployment for {mode}: {spec}")
 
 
@@ -116,76 +138,125 @@ def v1_spec(summary):
     return reference[0]
 
 
-def check_collapse_and_labels(summary, arm, mode):
+def check_collapse_and_labels(summary, arm, mode, *, gate_flags=None):
     n = summary["planned_starts"]
     wins = practice_wins(summary, arm["spec"])
-    if 10 * (practice_wins(summary, v1_spec(summary)) - wins) > n:
+    collapse_passed = 10 * (practice_wins(summary, v1_spec(summary)) - wins) <= n
+    if gate_flags is not None:
+        gate_flags.setdefault(arm["spec"], {})["collapse"] = collapse_passed
+    if not collapse_passed:
         raise ValueError(f"Stage 1 practice collapse gate failed for {arm['spec']}")
-    if mode == "recap":
-        bad = [other["spec"] for other in summary["checkpoints"] if other["sha256"] == arm["sha256"]
-               and tiny_spec_parts(other["spec"])[0] == "recap-bad"]
-        if len(bad) != 1 or wins <= practice_wins(summary, bad[0]):
+    if mode in protocols.RECAP_VARIANTS:
+        bad = [other["spec"] for other in summary["checkpoints"]
+               if matching_bad_label(arm, other)]
+        labels_passed = len(bad) == 1 and wins > practice_wins(summary, bad[0])
+        if gate_flags is not None:
+            gate_flags[arm["spec"]]["good_beats_bad"] = labels_passed
+        if not labels_passed:
             raise ValueError(f"Stage 1 practice requires RECAP good > bad for {arm['spec']}")
 
 
-def check_seed_practice(summary, seed):
-    checkpoints = summary["checkpoints"]
-    reference = v1_spec(summary)
-    if (summary["valid_starts"] != summary["planned_starts"] or summary["voided_starts"]
-            or set(summary["arms"]) != {arm["spec"] for arm in checkpoints}):
-        raise ValueError(f"Incomplete Stage 1 practice outcomes for seed {seed}")
-    trained, bad = {}, []
+def matching_bad_label(deployment, other):
+    kind, path, beta = tiny_spec_parts(other["spec"])
+    return (kind == "recap-bad" and beta == 1. and path == tiny_spec_parts(deployment["spec"])[1]
+            and other["sha256"] == deployment["sha256"]
+            and other["training_receipt_sha256"] == deployment["training_receipt_sha256"])
+
+
+def check_analysis_lineage(receipt, selection, seed, pool_digests, spec):
+    if any(receipt[field] != selection[field] for field in COMMON_DIGESTS):
+        raise ValueError(f"Stage 1 arm must share the pilot demo and gate-decision digests: {spec}")
+    pool = receipt["pool_sha256"]
+    if pool_digests.setdefault(seed, pool) != pool:
+        raise ValueError(f"Stage 1 arms for seed {seed} must share the same recorded pool")
+
+
+def seed_practice_arms(checkpoints, seed, selection, locks):
+    reference = v1_spec({"checkpoints": checkpoints})
+    expected = protocols.stage_recipes(selection["learning_rates"])
+    trained, bad, pool_digests = {}, [], {}
     for arm in checkpoints:
         spec = arm["spec"]
-        practice_wins(summary, spec)
         if spec == reference:
             continue
-        config = (arm.get("training") or {}).get("config") or {}
-        mode = config.get("mode")
-        if config.get("seed") != seed or mode not in protocols.STAGE_METHODS:
-            raise ValueError(f"Invalid Stage 1 practice checkpoint for seed {seed}: {spec}")
-        if mode == "recap" and tiny_spec_parts(spec)[0] == "recap-bad":
+        receipt = arm["training"]
+        mode = validate_training(receipt, locks, seed=seed, steps=400)
+        recipe = receipt.get("recipe")
+        if (expected.get(recipe) != (mode, receipt["config"]["lr"])
+                or receipt.get("selection_sha256") != selection["sha256"]):
+            raise ValueError(f"Practice arm does not match the frozen Stage 1 selection: {spec}")
+        check_analysis_lineage(receipt, selection, seed, pool_digests, spec)
+        if mode in protocols.RECAP_VARIANTS and tiny_spec_parts(spec)[0] == "recap-bad":
             bad.append(arm)
             continue
         check_deployment(spec, mode)
-        if mode in trained:
-            raise ValueError(f"Duplicate Stage 1 practice arm for {mode} seed {seed}")
-        trained[mode] = arm
-    if len(checkpoints) != 5 or set(trained) != set(protocols.STAGE_METHODS) or len(bad) != 1:
-        raise ValueError(f"Stage 1 practice requires five arms for seed {seed}")
-    recap = trained["recap"]
-    if (bad[0]["sha256"] != recap["sha256"]
-            or bad[0]["training_receipt_sha256"] != recap["training_receipt_sha256"]):
-        raise ValueError(f"Stage 1 practice requires the matching RECAP bad-label arm for seed {seed}")
-    for mode, arm in trained.items():
-        check_collapse_and_labels(summary, arm, mode)
+        if recipe in trained:
+            raise ValueError(f"Duplicate Stage 1 practice arm for {recipe} seed {seed}")
+        trained[recipe] = arm
+    conditioned = [arm for recipe, arm in trained.items() if expected[recipe][0] in protocols.RECAP_VARIANTS]
+    if trained.keys() != expected.keys():
+        raise ValueError(f"Stage 1 practice requires all frozen recipes for seed {seed}")
+    if len(bad) != len(conditioned) or any(sum(matching_bad_label(arm, other) for other in bad) != 1
+                                          for arm in conditioned):
+        raise ValueError(f"Stage 1 practice requires matching RECAP bad-label arms for seed {seed}")
+    return trained
 
 
-def pilot_choices(summary, locks):
-    seed = protocols.STAGE_SEEDS[0]
+def check_seed_practice(summary, seed, selection, locks, *, gate_flags=None):
+    checkpoints = summary["checkpoints"]
+    if (summary["valid_starts"] != summary["planned_starts"] or summary["voided_starts"]
+            or set(summary["arms"]) != {arm["spec"] for arm in checkpoints}):
+        raise ValueError(f"Incomplete Stage 1 practice outcomes for seed {seed}")
+    trained = seed_practice_arms(checkpoints, seed, selection, locks)
+    for arm in trained.values():
+        check_collapse_and_labels(summary, arm, arm["training"]["config"]["mode"], gate_flags=gate_flags)
+    return trained
+
+
+def check_pilot_training(checkpoints, locks):
+    shared = {}
+    for arm in checkpoints:
+        receipt = arm.get("training")
+        if receipt is None:
+            continue
+        steps = receipt.get("completed_steps")
+        if steps not in (0, 400) or not is_digest(arm.get("training_receipt_sha256")):
+            raise ValueError("Invalid Stage 1 pilot training evidence")
+        validate_training(receipt, locks, seed=protocols.STAGE_SEEDS[0], steps=steps)
+        lineage = {field: receipt[field] for field in (*COMMON_DIGESTS, "pool_sha256")}
+        if shared and lineage != shared:
+            raise ValueError("Stage 1 pilot receipts must share the pool, demo, gate-decision and gate-recording digests")
+        shared = lineage
+    return shared
+
+
+def pilot_choices(summary, locks, *, gate_flags=None):
     reference = v1_spec(summary)
+    lineage = check_pilot_training(summary["checkpoints"], locks)
     trials = {mode: {} for mode in protocols.STAGE_METHODS}
     zero_steps = set()
-    shared = set()
     for arm in summary["checkpoints"]:
         receipt = arm.get("training")
         if receipt is None or tiny_spec_parts(arm["spec"])[0] == "recap-bad":
             continue
         steps = receipt.get("completed_steps")
-        if steps not in (0, 400) or not is_digest(arm.get("training_receipt_sha256")):
-            raise ValueError("Invalid Stage 1 pilot training evidence")
-        mode = validate_training(receipt, locks, seed=seed, steps=steps)
+        mode = receipt["config"]["mode"]
+        if receipt.get("recipe") != mode:
+            raise ValueError("Pilot trials must use a primary Stage 1 recipe ID")
         check_deployment(arm["spec"], mode)
-        shared.add(tuple(receipt[field] for field in (*COMMON_DIGESTS, "pool_sha256")))
         spec = arm["spec"]
         wins = practice_wins(summary, spec)
         if steps == 0:
             pair = summary["paired"].get(f"{reference} vs {spec}", summary["paired"].get(f"{spec} vs {reference}"))
-            if (mode in zero_steps or not pair or pair["complete_pairs"] != summary["planned_starts"]
-                    or pair["incomplete_pairs"] != 0 or pair["table"]["both_succeed"] != wins
-                    or pair["table"]["both_fail"] != summary["planned_starts"] - wins
-                    or pair["table"]["only_a"] or pair["table"]["only_b"]
-                    or wins != practice_wins(summary, reference)):
+            parity_passed = not (
+                mode in zero_steps or not pair or pair["complete_pairs"] != summary["planned_starts"]
+                or pair["incomplete_pairs"] != 0 or pair["table"]["both_succeed"] != wins
+                or pair["table"]["both_fail"] != summary["planned_starts"] - wins
+                or pair["table"]["only_a"] or pair["table"]["only_b"]
+                or wins != practice_wins(summary, reference))
+            if gate_flags is not None:
+                gate_flags.setdefault(spec, {})["zero_step_rollout_parity"] = parity_passed
+            if not parity_passed:
                 raise ValueError(f"Stage 1 zero-step rollout parity failed for {mode}")
             zero_steps.add(mode)
         else:
@@ -196,20 +267,18 @@ def pilot_choices(summary, locks):
 
     if zero_steps != set(trials) or any(set(results) != set(protocols.STAGE_LRS) for results in trials.values()):
         raise ValueError("Stage 1 requires zero-step rollout parity and all three pilot trials per method")
-    if len(shared) != 1:
-        raise ValueError("Stage 1 pilot receipts must share the pool, demos and gate-decision digests")
     choices = {}
     for mode, results in trials.items():
         lr = min(results, key=lambda lr: (-results[lr][0], lr))
-        check_collapse_and_labels(summary, results[lr][1], mode)
         choices[mode] = lr
-    lineage, = shared
-    return choices, dict(zip(COMMON_DIGESTS, lineage[:-1], strict=True))
+    for mode, lr in protocols.stage_recipes(choices).values():
+        check_collapse_and_labels(summary, trials[mode][lr][1], mode, gate_flags=gate_flags)
+    return choices, {field: lineage[field] for field in COMMON_DIGESTS}
 
 
-def selection_from_practice(locks, pilot, sampler):
+def selection_from_practice(locks, pilot, sampler, *, gate_flags=None):
     check_sampler_summary(sampler)
-    learning_rates, common = pilot_choices(pilot, locks)
+    learning_rates, common = pilot_choices(pilot, locks, gate_flags=gate_flags)
     return protocols.seal_manifest(stage=1, pilot_seed=protocols.STAGE_SEEDS[0], learning_rates=learning_rates,
                                    practice_lock_sha256=locks["practice"]["sha256"],
                                    lock_file_sha256=protocols.stage_lock_file_digests(locks),
@@ -217,18 +286,22 @@ def selection_from_practice(locks, pilot, sampler):
                                    **common)
 
 
-def check_final_practice(summaries, digest, receipt_digest, mode, seed):
-    kind = "recap" if mode == "recap" else "tiny"
+def final_practice_by_seed(summaries, selection, locks):
+    by_seed = {}
     for summary in summaries:
         if "pool_sampler_parity" in summary:
             continue
-        for arm in summary["checkpoints"]:
-            arm_kind, _, beta = tiny_spec_parts(arm["spec"])
-            if (arm["sha256"] == digest and arm.get("training_receipt_sha256") == receipt_digest
-                    and (arm_kind, beta) == (kind, 1. if kind == "recap" else None)):
-                check_seed_practice(summary, seed)
-                return summary["sha256"]
-    raise ValueError(f"Missing checkpoint-bound Stage 1 practice summary for {mode} ({digest})")
+        seeds = {(arm["training"].get("config") or {}).get("seed") for arm in summary["checkpoints"]
+                 if arm.get("training") is not None}
+        if len(seeds) != 1:
+            raise ValueError("Stage 1 final practice summary must cover exactly one analysis seed")
+        seed, = seeds
+        if type(seed) is not int or seed not in protocols.STAGE_SEEDS[1:]:
+            raise ValueError("Stage 1 final practice summary must cover exactly one analysis seed")
+        if by_seed.setdefault(seed, summary)["sha256"] != summary["sha256"]:
+            raise ValueError(f"Stage 1 final requires exactly one practice summary digest for seed {seed}")
+    return {seed: (summary["sha256"], check_seed_practice(summary, seed, selection, locks))
+            for seed, summary in by_seed.items()}
 
 
 def final_run_marker(lock, arms_sha256, selection_sha256, worker, *, audit_count, audit_seed):
