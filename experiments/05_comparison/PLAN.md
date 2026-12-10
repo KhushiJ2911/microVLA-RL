@@ -220,6 +220,35 @@ Power to detect a +4-point effect, two-sided, unadjusted α = .05 / worst-case H
   Σ_t w_t² (q_t − δ_t²)/n_t. Reusing starts and v1 induces covariance across seeds, hence the conditional scope above.
 - Proposed: **N = 600 final-test starts** (60 per task).
 
+**A5 power (Modal CPU report `runs/stage1/power-cost.json`, sha256 `4a4383ca39a20a9b…`).** S = 7 seeds (df = 6), N = 400 final starts, discordance q = 0.2. First Holm thresholds: main α = .010, D α = .025. `shared` is the fraction of the within-seed sampling variance q/N common to all seeds because they share one locked start set (it does not shrink with more seeds and cancels out of the seed SD). Null rejection above α at shared > 0, judged against a fresh lock, is why the seed-t interval is conditional on this lock and the two-way bootstrap is reported alongside (§1.6).
+
+| SD of d_s (pp) | shared | family | α | null rejection | power at +4 pp | 80% MDE (pp) |
+|---:|---:|---|---:|---:|---:|---:|
+| 2 | 0.0 | main | 0.010 | 0.010 | 0.88 | 3.6 |
+| 2 | 0.0 | D | 0.025 | 0.025 | 0.97 | 3.0 |
+| 3 | 0.0 | main | 0.010 | 0.010 | 0.50 | 5.4 |
+| 3 | 0.0 | D | 0.025 | 0.025 | 0.70 | 4.5 |
+| 4 | 0.0 | main | 0.010 | 0.010 | 0.27 | 7.2 |
+| 4 | 0.0 | D | 0.025 | 0.025 | 0.44 | 6.0 |
+| 5 | 0.0 | main | 0.010 | 0.010 | 0.16 | 9.0 |
+| 5 | 0.0 | D | 0.025 | 0.025 | 0.29 | 7.4 |
+| 2 | 0.5 | main | 0.010 | 0.161 | 0.75 | 4.3 |
+| 2 | 0.5 | D | 0.025 | 0.248 | 0.84 | 3.7 |
+| 3 | 0.5 | main | 0.010 | 0.074 | 0.50 | 5.9 |
+| 3 | 0.5 | D | 0.025 | 0.134 | 0.64 | 5.0 |
+| 4 | 0.5 | main | 0.010 | 0.043 | 0.31 | 7.6 |
+| 4 | 0.5 | D | 0.025 | 0.086 | 0.45 | 6.4 |
+| 5 | 0.5 | main | 0.010 | 0.029 | 0.20 | 9.4 |
+| 5 | 0.5 | D | 0.025 | 0.063 | 0.32 | 7.8 |
+| 2 | 1.0 | main | 0.010 | 0.280 | 0.70 | 4.8 |
+| 2 | 1.0 | D | 0.025 | 0.378 | 0.78 | 4.2 |
+| 3 | 1.0 | main | 0.010 | 0.145 | 0.50 | 6.4 |
+| 3 | 1.0 | D | 0.025 | 0.228 | 0.62 | 5.5 |
+| 4 | 1.0 | main | 0.010 | 0.083 | 0.33 | 8.0 |
+| 4 | 1.0 | D | 0.025 | 0.147 | 0.46 | 6.8 |
+| 5 | 1.0 | main | 0.010 | 0.054 | 0.22 | 9.7 |
+| 5 | 1.0 | D | 0.025 | 0.104 | 0.34 | 8.2 |
+
 ## 4. Stage 1 cost estimate
 
 The counts below describe the original design. Before the Stage 1 pilot, add the A5 cost estimate for 36 primary
@@ -258,6 +287,25 @@ Frugal levers, with what each costs in rigour:
 - **N = 400:** saves about $1.8. Power drops (table).
 - **Tune on seed 0 instead of a separate pilot seed:** saves $1.10. Seed 0's chosen config was selected on its own
   practice score, which is a mild optimistic bias, equal across methods.
+
+**A5 cost (same report).** Measured rates as listed in this section; ×1.3 overhead and the A2 video allowance included, plus the CPU-tests cap.
+
+| Item | 0 tuned | 1 tuned | 2 tuned |
+|---|---:|---:|---:|
+| pilot pool | 1,600 · $1.10 | 1,600 · $1.10 | 1,600 · $1.10 |
+| pilot lr fits | 15 · $1.95 | 15 · $1.95 | 15 · $1.95 |
+| pilot zero step exports | 5 · $0.65 | 5 · $0.65 | 5 · $0.65 |
+| pilot practice | 6,000 · $3.36 | 6,000 · $3.36 | 6,000 · $3.36 |
+| sampler parity | 400 · $0.22 | 400 · $0.22 | 400 · $0.22 |
+| action gate recording | 200 · $0.14 | 200 · $0.14 | 200 · $0.14 |
+| analysis pools | 11,200 · $7.73 | 11,200 · $7.73 | 11,200 · $7.73 |
+| analysis fits | 35 · $4.55 | 42 · $5.46 | 49 · $6.37 |
+| analysis practice | 6,300 · $3.53 | 7,700 · $4.31 | 9,100 · $5.10 |
+| final test | 14,400 · $8.06 | 17,200 · $9.63 | 20,000 · $11.20 |
+| subtotal | $31.30 | $34.56 | $37.82 |
+| **total** (×overhead + videos + tests cap) | **$42.61** | **$47.00** | **$51.38** |
+
+Final arms: 0 tuned → 36, 1 tuned → 43, 2 tuned → 50. Ledger compute at publication: $33.34; CAP $72.56 leaves $39.22, below every total. The pilot (≈ $12 with overhead) fits; the Stage 1 budget is re-decided with the user at the pilot review (§0).
 
 ## 5. Decisions needed from the user before any spend
 
