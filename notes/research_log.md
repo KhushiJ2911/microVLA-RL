@@ -460,3 +460,9 @@ Workspace compute so far (`modal billing summary`, 2026-12-10, all sessions this
   Modal tests 371 passed / 1 skipped (v3); demo Φ (hash 72be5687) shows a grasp in 20/20 demos; in task 2/6 demo_0 the
   fingers still touch the bowl at the success frame (Φ stays at hover until the terminal Φ = 0). A5 power and cost
   tables published in PLAN §3–4. Ledger $33.46.
+- Review 2 passed (pilot-a): sampler parity Euler 74.5% vs Flow-SDE 70.5% (gap 4.0 pp ≤ 5, 200/200 pairs; 129/20/12/39).
+  Ten highest-Φ v1 pool failures (clip digests match the manifest; peak Φ 0.67–0.69) all show genuine near-misses:
+  goal bowl grasped and carried to the plate, then held/pressed at or beside the plate without a clean release, or set
+  down off-centre/tilted. No exploitation pattern (no pinning or pushing without carrying). Watch item for the trained
+  dense arm: "hold without release"; under PBRS γ=1 with terminal Φ = 0 it earns no extra return, and A2 persistence,
+  strict-success and behaviour stats measure it.
