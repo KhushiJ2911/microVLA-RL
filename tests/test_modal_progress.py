@@ -32,10 +32,22 @@ def spatial_demos(monkeypatch, tmp_path):
     monkeypatch.setattr(modal_progress, "REMOTE_MANIFEST", manifest)
     monkeypatch.setattr(modal_progress, "REMOTE_DEMOS", tmp_path)
 
-    download = Mock(side_effect=lambda *, filename, **_: str(tmp_path / Path(filename).name))
     demo = MagicMock(attrs={"model_file": "<mujoco/>"})
     demo.__getitem__.return_value = [0]
     hdf5 = Mock(side_effect=lambda *_: nullcontext({"data": {"demo_0": demo}}))
+    downloaded = []
+
+    def fetch(*, filename, cache_dir, **_):
+        assert hdf5.call_count == len(downloaded)
+        assert not downloaded or not downloaded[-1].parent.exists()
+        source = Path(cache_dir) / Path(filename).name
+        source.write_bytes((tmp_path / source.name).read_bytes())
+        downloaded.append(source)
+        return str(source)
+
+    download = Mock(side_effect=fetch)
+    disk_usage = Mock(return_value=SimpleNamespace(free=1024**3))
+    monkeypatch.setattr(modal_progress, "disk_usage", disk_usage)
     env = Mock(return_value=Mock())
     suite = SimpleNamespace(get_task=tasks.__getitem__)
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=download))
@@ -47,7 +59,8 @@ def spatial_demos(monkeypatch, tmp_path):
     monkeypatch.setattr(modal_progress, "demo_model", lambda xml, _: xml)
     monkeypatch.setattr(modal_progress.progress, "LiberoProgress", Mock())
     monkeypatch.setattr(modal_progress.progress, "from_recording", lambda _: 0.5)
-    return SimpleNamespace(expected=expected, download=download, hdf5=hdf5, env=env, manifest=manifest)
+    return SimpleNamespace(expected=expected, download=download, downloaded=downloaded, disk_usage=disk_usage,
+                           hdf5=hdf5, env=env, manifest=manifest)
 
 
 @pytest.mark.parametrize("local", [False, True])
@@ -76,15 +89,20 @@ def test_demo_progress_json_records_verified_dataset(monkeypatch, tmp_path, spat
     mounts = [call(spatial_demos.manifest, str(modal_progress.REMOTE_MANIFEST))]
     if local:
         spatial_demos.download.assert_not_called()
+        spatial_demos.disk_usage.assert_not_called()
         mounts.extend(call(tmp_path / name, str(modal_progress.REMOTE_DEMOS / name)) for name in spatial_demos.expected)
     else:
+        directories = [str(source.parent) for source in spatial_demos.downloaded]
         assert spatial_demos.download.call_args_list == [
             call(repo_id=REPO, filename=f"libero_spatial/{name}", repo_type="dataset", revision=REVISION,
-                 cache_dir=modal_progress.HF_CACHE) for name in spatial_demos.expected
+                 cache_dir=directory) for name, directory in zip(spatial_demos.expected, directories, strict=True)
         ]
+        assert spatial_demos.disk_usage.call_args_list == [call(directory) for directory in directories]
+        assert all(not source.parent.exists() for source in spatial_demos.downloaded)
     assert image.add_local_file.call_args_list == mounts
     config = app.function.call_args.kwargs
-    assert config["ephemeral_disk"] == 32 * 1024
+    assert "ephemeral_disk" not in config
+    assert config["env"] == {"HF_HUB_DISABLE_XET": "1"}
     timeout = 600 if local else 1800
     assert config["timeout"] == timeout
     estimate = timeout / 3600 * modal_progress.CONFIG.hourly_cost * modal_progress.MARGIN
@@ -93,13 +111,32 @@ def test_demo_progress_json_records_verified_dataset(monkeypatch, tmp_path, spat
 
 
 @pytest.mark.parametrize(("contents", "error"), [(b"task_x", "SHA-256"), (b"short", "Size")])
-def test_demo_progress_rejects_mismatch_before_opening_hdf5(tmp_path, spatial_demos, contents, error):
+@pytest.mark.parametrize("local", [False, True])
+def test_demo_progress_rejects_mismatch_before_opening_hdf5(tmp_path, spatial_demos, contents, error, local):
     name = "task_9_demo.hdf5"
     (tmp_path / name).write_bytes(contents)
 
     with pytest.raises(ValueError, match=f"{error} mismatch for {name}"):
+        modal_progress.audit_demos(per_task=1, use_local_demos=local)
+
+    if local:
+        spatial_demos.download.assert_not_called()
+        spatial_demos.hdf5.assert_not_called()
+        spatial_demos.env.assert_not_called()
+    else:
+        assert spatial_demos.download.call_count == 10
+        assert spatial_demos.hdf5.call_args_list == [call(source, "r") for source in spatial_demos.downloaded[:-1]]
+        assert all(not source.parent.exists() for source in spatial_demos.downloaded)
+
+
+def test_demo_progress_checks_file_size_and_margin_before_download(spatial_demos):
+    name = "task_0_demo.hdf5"
+    required = spatial_demos.expected[name]["size"] + modal_progress.DOWNLOAD_MARGIN_BYTES
+    spatial_demos.disk_usage.return_value.free = required - 1
+
+    with pytest.raises(RuntimeError, match=rf"Insufficient disk space to download {name} .*need {required} bytes"):
         modal_progress.audit_demos(per_task=1)
 
-    assert spatial_demos.download.call_count == 10
+    spatial_demos.disk_usage.assert_called_once()
+    spatial_demos.download.assert_not_called()
     spatial_demos.hdf5.assert_not_called()
-    spatial_demos.env.assert_not_called()
