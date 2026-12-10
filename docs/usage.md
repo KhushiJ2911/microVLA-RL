@@ -11,10 +11,21 @@ export PYTHONPATH=
 export MICROVLA_ROOT=$PWD/../microVLA
 PY="$MICROVLA_ROOT/.venv/bin/python"
 V1="$MICROVLA_ROOT/runs/libero_tiny/latest.pt"
-DEMOS="$MICROVLA_ROOT/runs/libero_cache_128"
+DEMOS="$MICROVLA_ROOT/runs/libero_cache_96"
 ```
 
 Use `MUJOCO_GL=egl` with the Intel Mesa device settings from microVLA's README on the laptop. CPU Linux can use `MUJOCO_GL=osmesa` with OSMesa installed, or `MUJOCO_GL=egl LIBGL_ALWAYS_SOFTWARE=1` with Mesa EGL/llvmpipe. Set `NUMBA_CACHE_DIR` to a writable directory when running from a read-only environment. Modal defaults to software EGL and accepts either renderer through `MUJOCO_GL`.
+
+**Demo cache.** From the phase-2 repository root, rebuild the 96 px v1 cache from the pinned Spatial data. Set `CAP` to the approved cumulative Modal compute cap. The launcher uses the existing 128 px cache to identify source shards and check reference pixels, rebuilds from the original images, and verifies each downloaded file before publishing `../Mujuco/.worktrees/infer/runs/libero_cache_96`. Set `DEMOS` to that directory for this layout.
+
+```bash
+PY=../Mujuco/.venv/bin/python
+"$PY" -m infra.modal_demo_cache --spend-cap "$CAP"
+```
+
+The builder compares both cameras byte-for-byte at 128 px against the existing cache and at 96 px against the rebuild. The fixed `(episode_index, frame_index)` samples are `(1261, 0)`, `(1315, 26)`, `(1370, 76)`, `(1425, 64)`, `(1484, 90)`, `(1535, 23)`, `(1590, 123)`, and `(1692, 108)`. It records a passing result in `pixel_check.json`.
+
+Stage 1 requires v1's image size in both admission paths. Fingerprint admission verifies the manifest digest against v1. Content admission requires v1's normalization and tokenizer, ordered episode records and validation IDs from the pinned 128 px manifest, and a valid passing `pixel_check.json` for the rebuilt manifest. Fresh and reused fits require a valid `demo_cache_admission` value in `training.json`.
 
 ## Running the tests (on Modal)
 
@@ -79,7 +90,7 @@ Run these commands from the repository on a machine with Modal access. Set the c
 export PYTHONPATH= MICROVLA_ROOT=$PWD/../microVLA MUJOCO_GL=egl
 PY="$MICROVLA_ROOT/.venv/bin/python"
 V1="$MICROVLA_ROOT/runs/libero_tiny/latest.pt"
-DEMO="$MICROVLA_ROOT/runs/libero_cache_128"
+DEMO="$MICROVLA_ROOT/runs/libero_cache_96"
 RECORDED=$PWD/runs/v1-grpo-rft-night1
 OUT="$PWD/runs/v1-offline-recap"
 CAP=$("$PY" -c 'from infra.spend import metered_cost; print(metered_cost() + 5)')
@@ -108,7 +119,7 @@ The guard reserves before submission and records the app name and local PID. It 
 
 ## Stage 1 comparison
 
-Use the preregistered v1 checkpoint, its 128 px demo cache and the approved cumulative Modal spend cap. Run these commands from the repository root. `PY` is the Python interpreter for the project environment. Verify the locks from the frozen commit before collection and log the printed counts and SHA-256 values with that commit. Lock generation and verification require the historical phase-1 files. Use `--recap-run`, `--fresh-600` and `--fresh-75` to locate those files when working outside the original worktree layout.
+Use the preregistered v1 checkpoint, the 96 px demo cache and the approved cumulative Modal spend cap. Run these commands from the repository root. `PY` is the Python interpreter for the project environment. Verify the locks from the frozen commit before collection and log the printed counts and SHA-256 values with that commit. Lock generation and verification require the historical phase-1 files. Use `--recap-run`, `--fresh-600` and `--fresh-75` to locate those files when working outside the original worktree layout.
 
 ### Parallel runner
 

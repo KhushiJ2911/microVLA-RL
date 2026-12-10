@@ -14,7 +14,7 @@ import torch
 from core import evaluate, protocols, stage_audit, stage_evidence, stage_wandb as wb
 from core.policies import checkpoint_digest, read_tiny, torch_save
 from core.stage_reporting import pool_payload
-from infra import modal_app, modal_posttrain, modal_sft, modal_wandb, spend
+from infra import modal_app, modal_demo_cache, modal_posttrain, modal_sft, modal_wandb, spend
 from infra.spend import SpendRefused
 from methods import progress, recap, sft
 from scripts import posttrain
@@ -116,6 +116,10 @@ def stage_fit_cli(tmp_path, synthetic_replay, monkeypatch):
             model.final_norm.modulation.weight.normal_()
             model.action_out.weight.mul_(2)
     checkpoint["model"] = model.state_dict()
+    meta = dict(complete=True, image_size=checkpoint["config"]["image_size"], frames=3,
+                val_episodes=[], norm=checkpoint["norm"], tokenizer=checkpoint["tokenizer"],
+                identity=dict(tasks=["pick"], episodes=[dict(episode_index=0, tasks=["pick"], offset=0, length=3)]))
+    meta["fingerprint"] = checkpoint["cache_fingerprint"] = modal_demo_cache.manifest_fingerprint(meta)
     torch_save(base, checkpoint)
     base_hash = checkpoint_digest(base)
     monkeypatch.setattr(protocols, "V1_SHA256", base_hash)
@@ -141,9 +145,6 @@ def stage_fit_cli(tmp_path, synthetic_replay, monkeypatch):
     monkeypatch.setattr(modal_posttrain, "stage_recording", lambda *_: (episodes[::-1], {"sha256": "gates"}))
     cache = tmp_path / "cache"
     cache.mkdir()
-    meta = dict(complete=True, image_size=128, frames=3, fingerprint="fixture-cache", val_episodes=[],
-                norm=checkpoint["norm"], tokenizer=checkpoint["tokenizer"],
-                identity=dict(tasks=["pick"], episodes=[dict(episode_index=0, tasks=["pick"], offset=0, length=3)]))
     arrays = sft.mv.open_arrays(cache, meta, "w+")
     arrays["frame"][:] = np.arange(3)
     for array in arrays.values():
@@ -242,6 +243,7 @@ def test_stage_fit_is_byte_identical_with_logging_and_offline_fallback(tmp_path,
         heldout_forwards.clear()
         receipt = modal_posttrain.main([*cli, "--out", str(out), "--wandb", mode])
         assert receipt["qualifying"] and receipt["checkpoint_sha256"] == checkpoint_digest(path)
+        assert receipt["demo_cache_admission"] == "fingerprint"
         assert {"gpu_seconds", "modal_cost", "rollout_pack_seconds"}.isdisjoint(receipt)
         assert len(heldout_forwards) == protocols.STAGE_RECAP_CRITIC["critic_folds"]
         assert "zero_update_bit_identical" in (out / "train.log").read_text()
@@ -276,6 +278,37 @@ def test_stage_fit_is_byte_identical_with_logging_and_offline_fallback(tmp_path,
     assert len(list((out / "wandb").glob("offline-run-*"))) == 1
     warning, = (out / "wandb").glob("*.receipt.json")
     assert "Replaying offline" in json.loads(warning.read_text())["warnings"][0]
+
+
+@pytest.mark.parametrize("admission", [None, "unknown", "fingerprint", "content"])
+def test_stage_fit_reuse_requires_cache_admission(tmp_path, final_stage, monkeypatch, admission):
+    out = tmp_path / "sft-continue-100-400-0.0001"
+    checkpoint = out / "latest.pt"
+    receipt_path = out / "training.json"
+    receipt = json.loads(receipt_path.read_text())
+    receipt["config"].update(modal_posttrain.OFFLINE_SETTINGS, demo_frac=1.)
+    if admission is None:
+        del receipt["demo_cache_admission"]
+    else:
+        receipt["demo_cache_admission"] = admission
+    receipt_path.write_text(json.dumps(receipt))
+    (out / "train.log").touch()
+    (out / "compute.json").write_text("{}")
+    monkeypatch.setenv("MICROVLA_STAGE1_STATE", str(tmp_path / "fit-state"))
+    monkeypatch.setenv("MICROVLA_STAGE1_FAILURE", str(tmp_path / "failure.json"))
+    monkeypatch.setattr(modal_app, "import_modal", lambda: None)
+    monkeypatch.setattr(modal_posttrain, "stage_demo_ids", lambda *_: pytest.fail("Reopened the demo cache"))
+    args = ["--base", final_stage.base, "--pool", "pool", "--gate-decisions", "practice",
+            "--locks", str(tmp_path / "locks"), "--mode", "sft-continue", "--seed", "100", "--steps", "400",
+            "--batch-size", "64", "--freeze", "vision+prefix", "--ema", ".999", "--wandb", "disabled",
+            "--out", str(out)]
+    if admission in ("fingerprint", "content"):
+        lineage, _ = stage_evidence.read_training(checkpoint, checkpoint_digest(checkpoint))
+        assert lineage["demo_cache_admission"] == admission
+        assert modal_posttrain.main(args) == receipt
+    else:
+        with pytest.raises(ValueError, match="valid demo_cache_admission"):
+            modal_posttrain.main(args)
 
 
 @pytest.mark.parametrize("mode", ["disabled", "online"])

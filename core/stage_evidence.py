@@ -15,7 +15,12 @@ SAMPLER_ARMS = ("v1-euler", "v1-flow-sde")
 COMMON_DIGESTS = ("demo_pack_sha256", "gate_decisions_sha256", "gate_recording_sha256")
 LINEAGE_FIELDS = (*COMMON_DIGESTS, "config", "gates", "qualifying", "completed_steps", "base_sha256",
                   "practice_lock_sha256", "pool_lock_sha256", "pool_sha256", "pool_sampler", "selection_sha256",
-                  "recipe", "progress_sha256")
+                  "recipe", "progress_sha256", "demo_cache_admission")
+
+
+def require_demo_cache_admission(receipt):
+    if receipt.get("demo_cache_admission") not in ("fingerprint", "content"):
+        raise ValueError("Stage 1 training receipt requires a valid demo_cache_admission")
 
 
 def read_training(path, digest):
@@ -27,6 +32,7 @@ def read_training(path, digest):
     receipt = json.loads(data)
     if receipt.get("checkpoint_sha256") != digest:
         raise ValueError(f"Checkpoint and Stage 1 training receipt disagree: {path}")
+    require_demo_cache_admission(receipt)
     return {field: receipt.get(field) for field in LINEAGE_FIELDS}, sha256(data).hexdigest()
 
 
@@ -39,6 +45,7 @@ def finite_measurement(value):
 
 
 def validate_training(receipt, locks, *, seed, steps):
+    require_demo_cache_admission(receipt)
     config = receipt.get("config") or {}
     mode = config.get("mode")
     if (mode not in protocols.STAGE_METHODS or type(seed) is not int or seed not in protocols.STAGE_SEEDS

@@ -58,7 +58,7 @@ uv sync
 export PYTHONPATH=                                                 # keep e.g. ROS packages out
 export MICROVLA_ROOT=../microVLA                                   # model code (train.py) comes from microVLA
 export MICROVLA_V1=$MICROVLA_ROOT/runs/libero_tiny/latest.pt       # the base policy, trained with microVLA
-export MICROVLA_DEMO_CACHE=$MICROVLA_ROOT/runs/libero_cache_128    # demo cache, for demo replay
+export MICROVLA_DEMO_CACHE=$MICROVLA_ROOT/runs/libero_cache_96     # demo cache, for demo replay
 modal setup                                                        # once
 ```
 

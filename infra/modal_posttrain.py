@@ -143,15 +143,32 @@ def checkpoint_demo_ids(checkpoint):
         return None
 
 
-def stage_demo_ids(cache, ids, fingerprint):
-    manifest = json.loads((Path(cache) / "manifest.json").read_text())
-    if manifest["image_size"] != 128 or (fingerprint is not None and manifest["fingerprint"] != fingerprint):
-        raise ValueError("Stage-1 training requires v1's 128 px demo cache")
-    if ids is not None:
-        return ids
-    if fingerprint is None:
-        raise ValueError("v1 must identify its demonstration IDs or its training cache")
-    return sorted({ep["episode_index"] for ep in manifest["identity"]["episodes"]} - set(manifest["val_episodes"]))
+def stage_demo_ids(cache, ids, checkpoint):
+    from infra import modal_demo_cache
+    from train import CAMERAS
+
+    cache = Path(cache)
+    manifest = json.loads((cache / "manifest.json").read_text())
+    fingerprint = checkpoint.get("cache_fingerprint")
+    size = checkpoint["config"]["image_size"]
+    if manifest.get("image_size") != size:
+        raise ValueError(f"Stage 1 demo cache must match v1's {size} px image size "
+                         f"(cache image size {manifest.get('image_size')})")
+    computed = modal_demo_cache.manifest_fingerprint(manifest)
+    if computed == manifest.get("fingerprint") == fingerprint:
+        admission = "fingerprint"
+    else:
+        if any(checkpoint.get(key) is None or manifest.get(key) != checkpoint[key] for key in ("norm", "tokenizer")):
+            raise ValueError("Stage 1 demo cache must match v1's recomputed fingerprint or its normalization "
+                             "and tokenizer exactly")
+        reference = modal_demo_cache.read_reference(modal_demo_cache.REFERENCE_CACHE / "manifest.json")
+        if not modal_demo_cache.matches_reference_episodes(manifest, reference):
+            raise ValueError("Stage 1 demo cache episodes and validation split must match the pinned Spatial reference")
+        modal_demo_cache.validate_pixel_check(cache, computed, CAMERAS)
+        admission = "content"
+    if ids is None:
+        ids = sorted({ep["episode_index"] for ep in manifest["identity"]["episodes"]} - set(manifest["val_episodes"]))
+    return ids, admission
 
 
 def train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False):
@@ -342,7 +359,7 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
             raise ValueError("--base must be the preregistered v1 checkpoint")
         ids = checkpoint_demo_ids(ckpt)
         if stage:
-            ids = stage_demo_ids(args.demo_cache, ids, ckpt.get("cache_fingerprint"))
+            ids, demo_cache_admission = stage_demo_ids(args.demo_cache, ids, ckpt)
         slim = slim_weights(ckpt)
         if ids is not None:
             slim["meta"] = {"demo_episode_ids": ids}
@@ -355,7 +372,7 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
                         rollout_pack_bytes=0, demo_pack_bytes=0)
         stage_pool = None
         if stage:
-            metadata.update(recipe=recipe, progress_sha256=version_sha256())
+            metadata.update(recipe=recipe, progress_sha256=version_sha256(), demo_cache_admission=demo_cache_admission)
             if selection is not None:
                 metadata["selection_sha256"] = selection["sha256"]
             stage_pool = read_stage_pool(pool_dir, digest, args.seed, locks["pools"], require_flow_sde=not smoke)

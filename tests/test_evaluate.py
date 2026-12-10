@@ -230,7 +230,7 @@ def final_stage(tmp_path, monkeypatch, request):
             practice_lock_sha256=practice["sha256"], pool_sampler="flow-sde",
             pool_lock_sha256=locks["pools"]["pools"][str(seed)]["sha256"],
             pool_sha256=sha256(str(seed).encode()).hexdigest(), selection_sha256=selection,
-            recipe=recipe or mode, progress_sha256=stage_evidence.version_sha256()))
+            recipe=recipe or mode, progress_sha256=stage_evidence.version_sha256(), demo_cache_admission="content"))
         return f"recap:{path}@beta=1.0" if mode in protocols.RECAP_VARIANTS else f"tiny:{path}"
 
     def write_summary(path, arms, scores, pairs, **extras):
@@ -821,6 +821,7 @@ def test_stage_practice_requires_training_receipts_before_spend(final_stage, tmp
 @pytest.mark.parametrize("field, reason", [
     ("pool_sha256", "share the same recorded pool"),
     ("demo_pack_sha256", "share the pilot demo and gate-decision digests"),
+    ("demo_cache_admission", "valid demo_cache_admission"),
     ("gate_decisions_sha256", "share the pilot demo and gate-decision digests"),
     ("gate_recording_sha256", "share the pilot demo and gate-decision digests"),
     ("base_sha256", "v1 or qualifying fit evidence"),
