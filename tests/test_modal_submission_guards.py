@@ -1,10 +1,33 @@
-"""Require the shared failure guard at each paid Modal call site."""
+"""Require shared SDK loading and failure guards for Modal submissions."""
 import ast
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SUBMISSION_METHODS = {"remote", "remote_gen", "map", "starmap", "spawn", "spawn_map"}
+
+
+def test_modal_sdk_imports_use_shared_loader():
+    violations = []
+    for directory in ("infra", "scripts", "core", "methods"):
+        for path in sorted((ROOT / directory).rglob("*.py")):
+            tree = ast.parse(path.read_bytes(), filename=str(path))
+            relative = path.relative_to(ROOT)
+            allowed = set()
+            if relative == Path("infra/modal_app.py"):
+                for node in tree.body:
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "import_modal":
+                        allowed.update(ast.walk(node))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    modules = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    modules = [node.module]
+                else:
+                    continue
+                if node not in allowed and any(module.split(".", 1)[0] == "modal" for module in modules):
+                    violations.append(f"{relative}:{node.lineno}")
+    assert not violations, "Use the shared Modal SDK loader in infra.modal_app:\n" + "\n".join(violations)
 
 
 def guarded_calls(tree):

@@ -116,7 +116,7 @@ def _submit_tests(args, pytest_args):
             exit_code = evidence["exit_code"]
             if args.stage1_report is not None and (
                     not passed_preflight(evidence, expected_source) or expected_source != source_tree_hash(REPO_ROOT)):
-                failure = "Stage 1 preflight requires both pytest passes from the current source tree."
+                failure = "All required Stage 1 preflight tests must pass on the current source tree."
                 record_failure(failure, status=exit_code or 1)
         cost = seconds * rate
         receipt(cost)

@@ -83,8 +83,9 @@ elif module == "infra.modal_tests":
     event("assets", step, v1=os.environ["MICROVLA_V1"], demos=os.environ["MICROVLA_DEMO_CACHE"])
     required = dict.fromkeys(REQUIRED_TESTS, "PASSED")
     preflight_issue = os.environ.get("STUB_PREFLIGHT")
-    if preflight_issue in ("drawer", "parity"):
-        required[REQUIRED_TESTS[int(preflight_issue == "parity")]] = "SKIPPED"
+    test_names = ("drawer", "parity", "modal-imports")
+    if preflight_issue in test_names:
+        required[REQUIRED_TESTS[test_names.index(preflight_issue)]] = "SKIPPED"
     write(Path(value("--stage1-report")), dict(exit_code=0, required_tests=required,
                                                source_tree_sha256="old" if preflight_issue == "stale"
                                                else source_tree_hash()))
@@ -337,8 +338,8 @@ def test_stage1_runner_drains_active_steps_and_blocks_rerun_after_failure(runner
     assert events(tmp_path) == journal
 
 
-@pytest.mark.parametrize("preflight", ["drawer", "parity", "stale"])
-def test_stage1_runner_requires_both_current_preflight_passes(runner, tmp_path, preflight):
+@pytest.mark.parametrize("preflight", ["drawer", "parity", "modal-imports", "stale"])
+def test_stage1_runner_requires_current_preflight_passes(runner, tmp_path, preflight):
     result = runner("pilot-a", reviews="reviewed\nreviewed\n", preflight=preflight)
     assert result.returncode == 1, result.stdout + result.stderr
     active = {e["step"] for e in events(tmp_path) if e["action"] == "start"}
