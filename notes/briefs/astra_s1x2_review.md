@@ -1,0 +1,3 @@
+**PASS.** Item 2 meets the S1x2 brief. For states where grasp is false, the count and first/last indices use the same contact buffer and configured pad–bowl pairs as Φ. The pad test includes contacts regardless of `constraint_active`. The summary counts raw finger–bowl pairs separately, and each per-state contact retains its activity flag. [Diagnostic summary](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/infra/modal_phi_diagnostic.py:106) · [Φ contact test](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/methods/progress.py:86)
+
+Static inspection found no new launch-time defect. No project code, tests, or Modal jobs ran.

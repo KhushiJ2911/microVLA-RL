@@ -18,6 +18,7 @@ from core.stage_preflight import validate_power_report, validate_progress_report
 from core.stage_test_evidence import certified, source_tree_hash
 from core.stage_wandb import missing_analysis_publications
 from infra.spend import SpendRefused, assert_no_failure, record_failure, stage_failure_path
+from methods import progress
 
 
 PHASES = ("pilot-a", "pilot-b", "freeze", "seeds", "final")
@@ -68,12 +69,15 @@ def completed_report(path, kind):
     if kind == "power":
         validate_power_report(json.loads(path.read_bytes()), path)
     else:
-        progress_sha256 = file_hash(Path("methods/progress.py"))
         try:
-            validate_progress_report(json.loads(path.read_bytes()), path, progress_sha256=progress_sha256)
+            validate_progress_report(json.loads(path.read_bytes()), path, progress_sha256=progress.version_sha256())
         except (FileNotFoundError, KeyError, TypeError, ValueError):
             return False
     return True
+
+
+def current_progress(path):
+    return path.is_file() and json.loads(path.read_bytes()).get("progress_sha256") == progress.version_sha256()
 
 
 def missing_audit_clip(audit):
@@ -157,7 +161,7 @@ class Runner:
                              "Complete pilot-a to certify the current source.")
         self.check_committed_files("tests", [log, report])
 
-    async def step(self, name, command, files=(), *, env=None, adopt=None, repair=None):
+    async def step(self, name, command, files=(), *, env=None, adopt=None, repair=None, progress_artifact=None):
         self.check_active()
         log = self.logs / f"{name}.log"
         receipt = self.receipt(name)
@@ -168,6 +172,14 @@ class Runner:
 
         def evidence():
             return dict(command=identity, env=env, files=hashes(files))
+
+        if progress_artifact is not None and progress_artifact.is_file() and not current_progress(progress_artifact):
+            # The collector and fitter resume in place. Move old outputs and publication state aside together.
+            archived = self.state / "stale-progress" / self.token / name
+            archived.mkdir(parents=True)
+            if state.exists():
+                state.rename(archived / "state")
+            progress_artifact.parent.rename(archived / "output")
 
         if receipt.is_file():
             previous = json.loads(receipt.read_bytes())
@@ -211,6 +223,8 @@ class Runner:
                 raise StepFailed(name, status if status > 0 else 128 - status)
             if adopt is not None and not adopt():
                 raise StepFailed(name, 1)
+            if progress_artifact is not None and not current_progress(progress_artifact):
+                raise StepFailed(name, 1, detail="is missing current progress evidence")
             committed = await asyncio.to_thread(evidence)
             if repair is not None and repair():
                 raise StepFailed(name, 1, detail="is missing required completion evidence")
@@ -258,6 +272,7 @@ class Runner:
         out = RUN / name
         await self.module(name, "scripts.collect_pool", *split, "--locks", LOCKS, "--base", self.v1,
                           "--out", out, *self.spend,
+                          progress_artifact=out / "collection-manifest.json",
                           files=[out / file for file in ("manifest.json", "collection.json", "collection-manifest.json",
                                                         "results.jsonl")])
 
@@ -269,6 +284,7 @@ class Runner:
                               "--gate-decisions", RUN / "gate-decisions", "--demo-cache", os.environ["DEMOS"],
                               "--steps", steps, "--batch-size", 64, "--lr", rate, "--freeze", "vision+prefix",
                               "--ema", ".999", "--out", out, *self.spend, *(["--tuned-recipe"] if tuned else []),
+                              progress_artifact=out / "training.json",
                               files=[out / file for file in ("latest.pt", "training.json", "train.log", "compute.json")])
 
     async def practice(self, name, arms, *args):
@@ -356,6 +372,9 @@ class Runner:
         (self.state / "final.done").unlink(missing_ok=True)
         out = RUN / "final"
         audit = out / "audit-videos/selection.json"
+        marker = out / "run-id.json"
+        if marker.is_file() and not current_progress(marker):
+            raise ValueError("Stage 1 final run-id marker has a different or missing progress implementation")
         recipes = self.recipes()
         arms = [self.v1, *(policy(mode, RUN / f"{recipe}-{seed}") for seed in protocols.STAGE_SEEDS[1:]
                            for recipe, (mode, _) in recipes.items())]

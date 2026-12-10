@@ -8,10 +8,10 @@ def pose(x, y, z):
     return np.array([x, y, z, 1., 0., 0., 0.])
 
 
-def phi(bowl, pads, *, eef=None, initial=(.90, .90)):
+def phi(bowl, contacts, *, eef=None, initial=(.90, .90)):
     bowl = np.asarray(bowl)
     return progress.potential(bowl[..., :3] if eef is None else eef, bowl, pose(0, 0, .9),
-                              np.asarray(pads), np.asarray(initial))
+                              np.asarray(contacts), np.asarray(initial))
 
 
 def test_pick_place_potential_increases_through_grasp_lift_and_hover_then_falls_on_release():
@@ -30,13 +30,19 @@ def test_pick_place_potential_increases_through_grasp_lift_and_hover_then_falls_
 @pytest.mark.parametrize("pairs, flags", [
     ([(1, 30), (30, 2)], [False, False]),  # Distractor bowl.
     ([(1, 40), (2, 40), (40, 10)], [False, False]),  # Drawer wall also touches the goal bowl.
-    ([(10, 1), (2, 30)], [True, False]),
-    ([(10, 1), (2, 11)], [True, True]),
-], ids=["wrong-bowl", "drawer-wall", "one-pad", "both-pads"])
-def test_grasp_uses_both_pad_collision_pairs_with_named_goal_bowl(pairs, flags):
-    contacts = progress.pad_contacts(pairs, {10, 11}, ({1}, {2}))
+    ([(10, 1), (2, 30)], [True, False]),  # Right finger is touching the distractor.
+    ([(10, 1), (4, 11)], [True, True]),  # Left pad and right finger body.
+    ([(10, 3)], [True, False]),  # Left finger body only.
+    ([], [False, False]),
+], ids=["wrong-bowl", "drawer-wall", "one-finger-on-goal", "pad-and-finger-body", "one-finger-body", "released"])
+def test_grasp_and_release_use_whole_finger_collision_pairs_with_named_goal_bowl(pairs, flags):
+    # IDs 1 and 2 are pads. IDs 3 and 4 are finger bodies.
+    contacts = progress.finger_contacts(pairs, {10, 11}, ({1, 3}, {2, 4}))
     assert contacts.tolist() == flags
     assert phi(pose(0., 0., 1.), contacts) == pytest.approx(.7 if all(flags) else .1)
+    plate_position = np.zeros(3)
+    released = progress.strict_success(True, contacts, 1., np.zeros(3), plate_position, plate_position)
+    assert released == (not any(flags))
 
 
 def test_drawer_target_clears_raised_start_and_plate():

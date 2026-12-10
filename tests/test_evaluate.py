@@ -363,6 +363,7 @@ def test_stage_final_keeps_36_arms_together_and_voids_whole_start(final_stage, m
     assert summary["run_id"] == marker["run_id"]
     assert all(row["run_id"] == marker["run_id"] for row in rows)
     assert marker["arms_sha256"] == sha256((out / "arms.json").read_bytes()).hexdigest()
+    assert marker["progress_sha256"] == stage_evidence.version_sha256()
     assert evaluate.main(args) == summary
     assert json.loads((out / "run-id.json").read_text()) == marker
     with pytest.raises(ValueError, match="Job manifest changed: .*run-id.json"):
@@ -531,6 +532,20 @@ def test_stage_analysis_refuses_swapped_seed_labels(final_stage, modal_workers):
     arms.write_bytes(protocols.manifest_bytes(manifest))
     with pytest.raises(ValueError, match="admitted arms disagree with the Stage 1 run-id marker"):
         analysis.main(args)
+
+
+def test_stage_analysis_refuses_old_progress_evidence(final_stage, modal_workers, monkeypatch):
+    evaluate.main(final_stage.args)
+    out = final_stage.out
+    marker = json.loads((out / "run-id.json").read_bytes())
+    assert marker["progress_sha256"] == stage_evidence.version_sha256()
+    monkeypatch.setattr(stage_evidence, "version_sha256", lambda: sha256(b"changed progress implementation").hexdigest())
+
+    analysis = import_module("experiments.05_comparison.analysis")
+    report = out / "analysis.json"
+    with pytest.raises(ValueError, match="run-id marker has a different or missing progress implementation"):
+        analysis.main(["--results", str(out / "results.jsonl"), "--out", str(report), "--wandb", "disabled"])
+    assert not report.exists()
 
 
 @pytest.mark.parametrize("alternate", [True, False], ids=["alternate-bundle", "wrong-selection"])

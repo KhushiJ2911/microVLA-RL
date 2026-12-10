@@ -447,3 +447,12 @@ Workspace compute so far (`modal billing summary`, 2026-12-10, all sessions this
   commands): Astra found 4 + 3 + 3 issues, all fixed. The final code review passed; the documented-command issues
   were fixed by me (CAP must be set explicitly, tests with v1 assets, `set -euo pipefail` from the first command).
 - Operator mistake: two `pkill -f` calls matched their own shell and killed it (no spend impact; relaunched).
+
+## 2026-12-10 — Pilot-a launch fixes and Φ amendment A6 (no policy outcomes seen)
+- Launch failures (both $0, before any submission): modal_power imported modal directly (S1v); demo-progress asked
+  for 32 GiB ephemeral disk, Modal minimum is 512 GiB (S1w, now default disk + per-file download). Guards added.
+- Review 1: demo Φ missed the grasp in 2/20 demos. Diagnostic ($0.03, runs/phi-diagnostic.json): rim held between
+  finger1 pad and finger2 body. User approved fix A6: robosuite whole-finger groups for grasp and A2 release.
+  Φ hash 400ef16a → 72be5687. Φ-derived receipts now bound to the Φ hash (S1y2). Astra PASS.
+- A5 cost table: Stage 1 $42.6 (0 tuned recipes) to ~$51 (2) vs $39.2 left under CAP 72.56; user to decide the
+  final budget at the pilot review.

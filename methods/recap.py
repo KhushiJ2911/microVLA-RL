@@ -187,7 +187,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
     if config["lock_sha256"] != locked["sha256"] or not spec.startswith("tiny:"):
         raise ValueError("Stage 1 collection config disagrees with its lock")
     grouped = locked["protocol"] == "stage1-pool-v1"
-    progress_digest = progress.version_sha256() if grouped else None
+    progress_digest = progress.version_sha256()
     if not grouped and sampler != "euler":
         raise ValueError("Practice gate decisions require Euler rollouts")
     jobs = protocols.stage_collection_jobs(locked, sampler)
@@ -263,11 +263,11 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
         per_task[str(task)]["successes"] += row["success"]
         episodes.append(Episode(str(folder / shard), task, row["init"][1], protocols.V1_SHA256, row["success"],
                                 row["policy_calls"], row["episode_length"], row["max_episode_steps"]))
-    audit = {"progress_sha256": progress_digest} if grouped else {}
+    audit = {}
     if grouped and locked["seed"] == protocols.STAGE_SEEDS[0]:
         ranked = sorted(failure_videos, key=lambda row: (-row["peak_phi"], row["task_id"], row["start"], row["replica_id"]))
         audit.update(failure_videos=len(ranked), top_phi_failures=ranked[:10])
-    receipt = protocols.seal_manifest(**config, base_sha256=protocols.V1_SHA256, **audit,
+    receipt = protocols.seal_manifest(**config, base_sha256=protocols.V1_SHA256, progress_sha256=progress_digest, **audit,
                                       results_sha256=sha256(results).hexdigest(), shard_sha256=digests,
                                       per_task=per_task, episodes=len(episodes))
     if not collecting and json.loads((folder / "collection-manifest.json").read_bytes()) != receipt:

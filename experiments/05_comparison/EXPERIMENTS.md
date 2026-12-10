@@ -40,7 +40,8 @@ Each stage's design and estimate are re-checked by Astra and approved by the use
 Question: **does perfect (simulator-state) progress information help, and for which methods?** It is a separate
 pre-registered family (it does not change the main comparison's Holm family).
 - Reward: potential-based shaping F = Φ(s') − Φ(s) (γ = 1), Φ = robosuite PickPlace staged progress on the **goal
-  bowl** (reach 0.1, grasp 0.35, lift ≤ 0.5, hover ≤ 0.7; lift/hover only while both fingerpads hold the goal bowl),
+  bowl** (reach 0.1, grasp 0.35, lift ≤ 0.5, hover ≤ 0.7). Lift and hover require both robosuite whole-finger groups
+  to touch the goal bowl. Each group includes its pad and finger body.
   Φ = 0 at every episode end incl. timeout. Weights copied, not tuned. Success always dominates (Φ ≤ 0.7 < 1).
 - Same pools (the dense arm relabels the same episodes), demos, budgets, gates, final test.
 - **Tuning parity:** the dense arm gets its own 3-lr sweep on the pilot seed, exactly like the sparse arm.
