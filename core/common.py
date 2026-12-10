@@ -10,7 +10,7 @@ MICROVLA_ROOT = Path(os.environ.get(
     "MICROVLA_ROOT", Path(__file__).resolve().parents[2] / "microVLA"
 )).expanduser().resolve()
 DEMO_CACHE = Path(os.environ.get(
-    "MICROVLA_DEMO_CACHE", MICROVLA_ROOT / "runs/libero_cache_128"
+    "MICROVLA_DEMO_CACHE", MICROVLA_ROOT / "runs/libero_cache_96"
 )).expanduser().resolve()
 V1_CHECKPOINT = Path(os.environ.get(
     "MICROVLA_V1", MICROVLA_ROOT / "runs/libero_tiny/latest.pt"

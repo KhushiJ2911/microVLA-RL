@@ -11,8 +11,7 @@ import pytest
 import torch
 
 from core import evaluate
-from infra import modal_app
-from infra import modal_posttrain
+from infra import modal_app, modal_demo_cache, modal_posttrain
 from core import protocols
 from methods import recap
 from methods import progress
@@ -443,14 +442,101 @@ def test_stage_recap_refuses_pilot_critic_step_override():
     assert modal_posttrain.offline_settings(args, stage=False)["value_steps"] == 301
 
 
-def test_stage_demo_selection_uses_v1_entire_training_split(tmp_path):
-    manifest = dict(image_size=128, fingerprint="v1-cache", val_episodes=[2],
+@pytest.mark.parametrize("case, error", [("valid", None), ("stale", "recomputed fingerprint"),
+                                         ("wrong-stored-digest", "recomputed fingerprint"),
+                                         ("wrong-size", "96 px image size"),
+                                         ("stale-wrong-size", "96 px image size")])
+def test_stage_demo_cache_fingerprint_admission(tmp_path, case, error):
+    manifest = dict(image_size=128 if case == "wrong-size" else 96, val_episodes=[2],
                     identity=dict(episodes=[dict(episode_index=i) for i in range(4)]))
+    digest = sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+    checkpoint = dict(config=dict(image_size=96), cache_fingerprint=digest)
+    manifest["fingerprint"] = "0" * 64 if case == "wrong-stored-digest" else digest
+    if case == "stale":
+        manifest["val_episodes"] = [1]
+    if case == "stale-wrong-size":
+        manifest["image_size"] = 128
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
-    assert modal_posttrain.stage_demo_ids(tmp_path, None, "v1-cache") == [0, 1, 3]
-    assert modal_posttrain.stage_demo_ids(tmp_path, [1], "v1-cache") == [1]
-    with pytest.raises(ValueError, match="v1's 128 px demo cache"):
-        modal_posttrain.stage_demo_ids(tmp_path, None, "other-cache")
+    if error:
+        with pytest.raises(ValueError, match=error):
+            modal_posttrain.stage_demo_ids(tmp_path, None, checkpoint)
+    else:
+        assert modal_posttrain.stage_demo_ids(tmp_path, None, checkpoint) == ([0, 1, 3], "fingerprint")
+        assert modal_posttrain.stage_demo_ids(tmp_path, [1], checkpoint) == ([1], "fingerprint")
+
+
+@pytest.mark.parametrize("case, error", [
+    ("valid", None),
+    ("stale-v1-fingerprint", None),
+    ("wrong-size", "96 px image size"),
+    ("normalization", "normalization and tokenizer"),
+    ("tokenizer", "normalization and tokenizer"),
+    ("episode-order", "pinned Spatial reference"),
+    ("episode-record", "pinned Spatial reference"),
+    ("validation-split", "pinned Spatial reference"),
+    ("untrusted-reference", "pinned Spatial reference"),
+    ("missing-check", "passed demo cache pixel check"),
+    ("unequal-pixels", "passed demo cache pixel check"),
+    ("missing-frame", "passed demo cache pixel check"),
+    ("missing-camera", "passed demo cache pixel check"),
+    ("wrong-cache", "passed demo cache pixel check"),
+    ("bad-check-digest", "passed demo cache pixel check"),
+])
+def test_stage_demo_cache_content_admission(tmp_path, monkeypatch, case, error):
+    from train import CAMERAS
+
+    norm = {"state": {"center": [0.], "scale": [1.]}}
+    tokenizer = {"length": 1, "vocab": ["<pad>", "pick"]}
+    episodes = [dict(episode_index=i, tasks=["pick"], offset=i, length=1) for i in range(4)]
+    reference = dict(image_size=128, norm=norm, tokenizer=tokenizer, val_episodes=[2, 3],
+                     identity=dict(tasks=["pick"], episodes=episodes, files={}))
+    reference["fingerprint"] = sha256(json.dumps(reference, sort_keys=True).encode()).hexdigest()
+    reference_cache = tmp_path / "reference"
+    reference_cache.mkdir()
+    monkeypatch.setattr(modal_demo_cache, "REFERENCE_CACHE", reference_cache)
+    monkeypatch.setattr(modal_demo_cache, "REFERENCE_FINGERPRINT", reference["fingerprint"])
+    if case == "untrusted-reference":
+        reference["image_size"] = 96
+    (reference_cache / "manifest.json").write_text(json.dumps(reference))
+
+    checkpoint = dict(config=dict(image_size=96), cache_fingerprint="0" * 64, norm=norm, tokenizer=tokenizer)
+    manifest = dict(reference, image_size=96, identity=reference["identity"].copy())
+    if case == "wrong-size":
+        manifest["image_size"] = 128
+    elif case == "normalization":
+        manifest["norm"] = {"state": {"center": [0.], "scale": [1.000000000001]}}
+    elif case == "tokenizer":
+        manifest["tokenizer"] = dict(tokenizer, length=2)
+    elif case == "episode-order":
+        manifest["identity"]["episodes"] = episodes[::-1]
+    elif case == "episode-record":
+        manifest["identity"]["episodes"] = [dict(episodes[0], length=2), *episodes[1:]]
+    elif case == "validation-split":
+        manifest["val_episodes"] = [3, 2]
+    computed = modal_demo_cache.manifest_fingerprint(manifest)
+    manifest["fingerprint"] = checkpoint["cache_fingerprint"] if case == "stale-v1-fingerprint" else computed
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+
+    if case != "missing-check":
+        check = modal_demo_cache.pixel_check_result(computed, CAMERAS)
+        if case == "unequal-pixels":
+            check["equal"] = False
+        elif case == "missing-frame":
+            check["frames"].pop()
+        elif case == "missing-camera":
+            check["cameras"].pop()
+        elif case == "wrong-cache":
+            check["cache_fingerprint"] = "0" * 64
+        check["sha256"] = sha256(json.dumps(check, sort_keys=True).encode()).hexdigest()
+        if case == "bad-check-digest":
+            check["sha256"] = "0" * 64
+        (tmp_path / modal_demo_cache.PIXEL_CHECK).write_text(json.dumps(check))
+    if error:
+        with pytest.raises(ValueError, match=error):
+            modal_posttrain.stage_demo_ids(tmp_path, None, checkpoint)
+    else:
+        assert modal_posttrain.stage_demo_ids(tmp_path, None, checkpoint) == ([0, 1], "content")
+        assert modal_posttrain.stage_demo_ids(tmp_path, [1], checkpoint) == ([1], "content")
 
 
 @pytest.mark.parametrize("sampler, corrupt", [

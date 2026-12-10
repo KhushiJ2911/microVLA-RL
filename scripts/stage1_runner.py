@@ -161,7 +161,8 @@ class Runner:
                              "Complete pilot-a to certify the current source.")
         self.check_committed_files("tests", [log, report])
 
-    async def step(self, name, command, files=(), *, env=None, adopt=None, repair=None, progress_artifact=None):
+    async def step(self, name, command, files=(), *, env=None, adopt=None, repair=None, progress_artifact=None,
+                   validate=None):
         self.check_active()
         log = self.logs / f"{name}.log"
         receipt = self.receipt(name)
@@ -171,6 +172,8 @@ class Runner:
         identity = [value for i, value in enumerate(command) if i == 0 or command[i - 1] != "--spend-cap"]
 
         def evidence():
+            if validate is not None:
+                validate()
             return dict(command=identity, env=env, files=hashes(files))
 
         if progress_artifact is not None and progress_artifact.is_file() and not current_progress(progress_artifact):
@@ -277,15 +280,19 @@ class Runner:
                                                         "results.jsonl")])
 
     async def fit(self, seed, mode, rate, steps, name, *, tuned=False):
+        from core.stage_evidence import require_demo_cache_admission
+
         out = RUN / name
+        receipt = out / "training.json"
         async with self.fit_slots:
             await self.module(name, "infra.modal_posttrain", "--mode", mode, "--seed", seed, "--base", self.v1,
                               "--gpu", "L4", "--pool", RUN / f"pool-{seed}", "--locks", LOCKS,
                               "--gate-decisions", RUN / "gate-decisions", "--demo-cache", os.environ["DEMOS"],
                               "--steps", steps, "--batch-size", 64, "--lr", rate, "--freeze", "vision+prefix",
                               "--ema", ".999", "--out", out, *self.spend, *(["--tuned-recipe"] if tuned else []),
-                              progress_artifact=out / "training.json",
-                              files=[out / file for file in ("latest.pt", "training.json", "train.log", "compute.json")])
+                              progress_artifact=receipt,
+                              files=[out / file for file in ("latest.pt", "training.json", "train.log", "compute.json")],
+                              validate=lambda: require_demo_cache_admission(json.loads(receipt.read_bytes())))
 
     async def practice(self, name, arms, *args):
         out = RUN / name

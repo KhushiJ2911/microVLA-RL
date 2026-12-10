@@ -77,7 +77,7 @@ The pilot seed's pool and models are never used in the final analysis.
     are run on the same starts and noise seeds and their success is reported (phase 1's zero-update Gate 2 found no
     difference). A difference of more than 5 points stops the stage for review.
 - **Demonstrations:** every method uses exactly the **same demo set**: v1's own training demos, from the microVLA
-  128 px cache. The demo share is the same in every method (25% of each batch). SFT-continue is the exception by
+  96 px cache. The demo share is the same in every method (25% of each batch). SFT-continue is the exception by
   definition: 100% demos.
 - **Update budget:** at most 400 policy optimizer steps × batch 64 on one L4, with the same freezing rule
   (`vision+prefix`), EMA 0.999 and bf16 for every trained method.

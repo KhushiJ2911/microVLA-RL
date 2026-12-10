@@ -116,6 +116,8 @@ elif module in {"scripts.collect_pool", "infra.modal_posttrain"}:
              if module == "scripts.collect_pool" else ("latest.pt", "training.json", "train.log", "compute.json"))
     for filename in files:
         data = progress_evidence() if filename in ("collection-manifest.json", "training.json") else None
+        if filename == "training.json":
+            data["demo_cache_admission"] = "content"
         write(Path(value("--out")) / filename, data)
 elif module == "core.evaluate":
     if args[2] == "freeze-selection":
@@ -346,6 +348,25 @@ def test_stage1_runner_recomputes_stale_progress_evidence(runner, tmp_path, step
     assert json.loads(receipt.read_bytes())["files"][relative] == sha256(pinned).hexdigest()
     archived, = (state / "stale-progress").glob(f"*/{step}/output/{filename}")
     assert json.loads(archived.read_bytes()) == stale
+
+
+def test_stage1_runner_rejects_committed_fit_without_cache_admission(runner, tmp_path):
+    succeeded(runner("pilot-a", reviews="reviewed\nreviewed\n"))
+    before = events(tmp_path)
+    run = tmp_path / "runs/stage1"
+    step = "pilot-recap-time-potential-1e-4"
+    training = run / step / "training.json"
+    receipt = run / ".stage1-runner/steps" / step / "complete.json"
+    metadata = json.loads(training.read_bytes())
+    del metadata["demo_cache_admission"]
+    training.write_text(json.dumps(metadata))
+    committed = json.loads(receipt.read_bytes())
+    committed["files"][str(training.relative_to(tmp_path))] = sha256(training.read_bytes()).hexdigest()
+    receipt.write_text(json.dumps(committed))
+
+    result = runner("pilot-a")
+    assert result.returncode == 1 and "valid demo_cache_admission" in result.stderr
+    assert events(tmp_path) == before
 
 
 def test_stage1_runner_drains_active_steps_and_blocks_rerun_after_failure(runner, tmp_path):
