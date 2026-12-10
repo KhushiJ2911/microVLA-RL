@@ -16,7 +16,7 @@ import tempfile
 import time
 import tomllib
 
-from core.common import microvla_root
+from core.common import MICROVLA_REFERENCE_SOURCES, microvla_root
 from infra.spend import DEFAULT_CAP, DEFAULT_MAX_CONTAINERS
 
 
@@ -68,7 +68,7 @@ class RolloutConfig:
 
 HOURLY_COST = RolloutConfig().hourly_cost
 ROLLOUT_TIMEOUT = 2400
-STAGE_EVALUATION_TIMEOUT = 3600
+STAGE_EVALUATION_TIMEOUT = 4800
 AUDIT_RECORDING_SECONDS_PER_EPISODE = 10
 STARTUP_ALLOWANCE = 15
 BASELINE_EPISODE_COST = .00072
@@ -151,11 +151,11 @@ config.mkdir(parents=True, exist_ok=True)
              .run_commands(f"python -c \"import base64; exec(base64.b64decode({encoded_assets!r}))\""))
     if extra_packages:
         image = image.pip_install(*extra_packages)
-    image = (image.add_local_python_source("infra.modal_app", "infra.spend", "core.common", "core.rollout",
-                                          "core.envs", "core.policies", "methods.dsrl", "methods.recap_policy")
-             .add_local_file(root / "train.py", "/opt/microvla/train.py")
-             .add_local_file(root / "bench" / "__init__.py", "/opt/microvla/bench/__init__.py")
-             .add_local_file(root / "bench" / "eval_libero.py", "/opt/microvla/bench/eval_libero.py"))
+    image = image.add_local_python_source("infra.modal_app", "infra.spend", "core.common", "core.rollout",
+                                          "core.envs", "core.policies", "methods.dsrl", "methods.recap_policy",
+                                          "methods.progress")
+    for path in MICROVLA_REFERENCE_SOURCES:
+        image = image.add_local_file(root / path, f"/opt/microvla/{path}")
     if checkpoint is not None:
         image = image.add_local_file(checkpoint, MOUNTED_CHECKPOINT)
     if noise_checkpoint is not None:
@@ -338,9 +338,9 @@ def _mount_policies(specs, folder):
 
 
 def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, max_containers,
-                   timeout=ROLLOUT_TIMEOUT, *, audit_video_keys=frozenset()):
+                   timeout=ROLLOUT_TIMEOUT, *, audit_video_keys=frozenset(), failure_video_keys=frozenset()):
     from core.rollout import job_key
-    from infra.spend import MARGIN, reserve
+    from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name, stage_step
 
     signature = _worker_signature(config)
     start = time.perf_counter()
@@ -352,12 +352,13 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
         expected_episodes = len(pending)
         durations = []
         estimated = max(rollout_reservation(config, len(wave), timeout), rollout_charge(config, [], expected_episodes))
-        audit_seconds = len(pending.intersection(audit_video_keys)) * AUDIT_RECORDING_SECONDS_PER_EPISODE
+        audit_seconds = len(pending.intersection(audit_video_keys | failure_video_keys)) * AUDIT_RECORDING_SECONDS_PER_EPISODE
         estimated += MARGIN * audit_seconds * config.hourly_cost / 3600
-        remote_app = modal.App("microvla-rl")
+        remote_app = modal.App(stage_app_name("microvla-rl"))
         remote = build(remote_app)
         with reserve(spend_cap, estimated, app_name=remote_app.name) as receipt:
-            with (nullcontext() if quiet else modal.enable_output()), remote_app.run():
+            with (nullcontext() if quiet else modal.enable_output()), remote_app.run(), stage_step():
+                assert_no_failure()
                 for outputs, duration, renderer in remote.starmap(calls, order_outputs=False):
                     if not outputs:
                         raise RuntimeError("Modal returned an empty rollout shard")
@@ -371,7 +372,7 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                         key = job_key(spec, row)
                         if key not in pending:
                             raise RuntimeError(f"Unexpected or duplicate Modal rollout result for {key}")
-                        if key in audit_video_keys:
+                        if key in audit_video_keys or (key in failure_video_keys and not row["success"]):
                             if not video:
                                 raise RuntimeError(f"Modal returned no in-run audit video for {key}")
                             row["video_sha256"] = sha256(video).hexdigest()
@@ -383,8 +384,8 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                         episodes += 1
                         if not quiet:
                             print(f"{episodes}/{total} episodes", flush=True)
-            if pending or len(durations) != len(wave):
-                raise RuntimeError("Modal returned an incomplete rollout wave")
+                if pending or len(durations) != len(wave):
+                    raise RuntimeError("Modal returned an incomplete rollout wave")
             receipt(sum(durations) * config.hourly_cost / 3600)
     if not quiet:
         throughput = 60 * episodes / (time.perf_counter() - start)
@@ -435,8 +436,9 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
 
         shards = [((worker_spec, chunk, record, success_only, config, base_digest),
                    {job_key(spec, job) for job in chunk}) for chunk in chunks]
+        failure_video_keys = {job_key(spec, job) for job in jobs if job.get("_failure_video")}
         _collect_waves(results, shards, build, {worker_spec: (spec, digests[spec])},
-                       config, quiet, spend_cap, max_containers)
+                       config, quiet, spend_cap, max_containers, failure_video_keys=failure_video_keys)
 
 
 def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConfig(),
@@ -445,7 +447,7 @@ def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConf
 
     if min(shard_size, max_containers) < 1:
         raise ValueError("Shard size and maximum containers must be positive")
-    # 25 episodes at 70 s take about 1,750 s. Budget one whole start per call.
+    # Keep a whole start together. Up to 50 episodes share the worker, including the video allowance.
     timeout = STAGE_EVALUATION_TIMEOUT if stage else ROLLOUT_TIMEOUT
     if stage:
         shard_size = 1

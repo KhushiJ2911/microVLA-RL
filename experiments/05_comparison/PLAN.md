@@ -110,6 +110,10 @@ The pilot seed's pool and models are never used in the final analysis.
   checkpoint, same starts and noise).
 - The flip and collapse gates apply to the **deployed** checkpoints (EMA, with β as deployed), for every analysis
   seed, before the final evaluation.
+- Practice and final admission require an explicit zero-update parity result and a finite movement measurement.
+  Each trained RECAP checkpoint at the common or tuned rate needs an explicit flip pass and a finite good–bad
+  action delta ≥ 0.01. Before submitting an analysis seed's practice evaluation, verify v1, one shared recorded
+  pool digest, and the pilot's demo and gate-decision digests across the trained arms.
 - Pilot practice and sampler parity use the full 200-start lock. The analysis-seed practice gates default to the
   same lock. An amendment can select 10 starts per task, using the first 10 for each task in lock order. Practice
   evaluation before submission and final admission use the last `practice-starts-per-task` entry in PLAN.
@@ -173,6 +177,11 @@ The critic fit counts against the GPU-seconds cap. The policy budget stays at 40
 
 ## 3. Power analysis (stage 1)
 
+The calculations below describe the original design. Before the Stage 1 pilot, add the A5 table from
+[`power.py`](power.py) for seven training seeds and 400 final starts. The table reports conditional power and
+shared-start sensitivity at the first Holm thresholds for main and D. The CPU command is in the
+[Stage 1 usage guide](../../docs/usage.md#stage-1-comparison).
+
 The quantity that matters is the seed-to-seed variability of the **paired difference** d_s, not the raw success
 rate. Its SD is sqrt(τ² + q/N):
 - τ is the true between-seed SD of the method's effect.
@@ -212,6 +221,9 @@ Power to detect a +4-point effect, two-sided, unadjusted α = .05 / worst-case H
 - Proposed: **N = 600 final-test starts** (60 per task).
 
 ## 4. Stage 1 cost estimate
+
+The counts below describe the original design. Before the Stage 1 pilot, add the A5 cost estimate for 36 primary
+arms and up to 14 tuned arms from the same Modal CPU report. It uses the measured rates below and the A2 video allowance.
 
 Measured phase-1 container rates:
 - evaluation: $0.00056 per episode (recap test: $1.32 / 2,400 episodes)
@@ -283,3 +295,136 @@ The persistence metric adds up to ten steps per successful episode. In-run video
 1,000 of 15,000 final episodes. At the default Stage 1 worker rate, the spend guard's ten-second allowance per
 recorded episode adds about $0.55 to cumulative wave estimates with the spend margin. The sample publishes up
 to 30 clips using the recorded MP4s, with zero additional Modal jobs.
+
+**A3 (2026-12-10, user decision, before any training). Stage 1 size: 7 seeds, lean evaluation.**
+- Analysis seeds s = 0..6 (7, replacing 8). The pilot seed 100 is unchanged.
+- Practice gates for the analysis seeds use 10 starts per task (100 starts). The pilot and the sampler parity check
+  still use the full 200.
+
+- `practice-starts-per-task: 10`
+
+- Stage 1 final test: **40 starts per task (N = 400)**, replacing 60.
+- Pools stay at 1,600 episodes per seed, because Stage 2 reuses them as its round 1.
+- Power is recomputed for S = 7 and N = 400 and published in §3 before the pilot.
+- Stage 2+ size is decided by the user after the Stage 1 results.
+
+**A4 (2026-12-10, user decision, before any training). Stage 1 dense-reward ablation, RECAP only.**
+Separate pre-registered family; the main five-comparison Holm family is unchanged.
+
+**Arms.** These share the pools, demos, budgets, critic architecture, critic loss, critic budget, folds, lookahead
+(3 decisions), the per-task 70th-percentile threshold, label lr, dropout, CFG β and gates:
+- RECAP (sparse);
+- RECAP-dense;
+- RECAP + time-only progress (control), variant ID `recap-time-potential`.
+
+**Base reward, identical in all three arms.** The implemented critic is a binary-success critic: V(s) ≈ P(success | s),
+which equals the γ = 1 return of reward 1 on success and 0 otherwise. The advantage is A_t = V(s_{t+3}) − V(s_t), with
+V(end) = success (methods/recap.py advantage_labels). This is kept exactly. (It is not π\*0.6's −1/step reward; that
+difference is disclosed and applies to all three arms equally.)
+
+**Dense arm (potential-based, γ = 1, per decision).**
+- Shaping F_t = Φ(s_{t+1}) − Φ(s_t), with Φ(end) = 0 at success, failure and timeout. The shaped return from s_t
+  is therefore y'_t = success − Φ(s_t), which lies in [−0.7, 1].
+- **Critic:** the same network and loss. The target is mapped to [0, 1] as q = (y' + 0.7)/1.7 and fit with the same
+  binary cross-entropy (soft targets). The value is recovered as V' = 1.7·q − 0.7.
+- **Advantage:** A'_t = [Φ(s_{t+3}) − Φ(s_t)] + V'(s_{t+3}) − V'(s_t), with V'(end) = success and Φ(end) = 0. The
+  same terminal mask is used in shaping and bootstrapping.
+- **What this tests.** If V' = V − Φ exactly, A' = A. So any effect comes only from the privileged progress signal
+  correcting the image critic's errors. This is the stated hypothesis, not a confound.
+
+**Φ (fixed in advance, not tuned).**
+- robosuite PickPlace staged progress on the BDDL goal bowl (`akita_black_bowl_1`) and goal plate (`plate_1`).
+  It is never computed against the nearest bowl.
+  - reach = 0.1·(1 − tanh(10·d_eef,bowl));
+  - grasp = 0.35 if both fingerpads contact the goal bowl;
+  - lift = 0.35 + 0.15·(1 − tanh(15·max(0, z_target − z_bowl))), only while grasped;
+  - hover = 0.5 + 0.2·(1 − tanh(10·d_xy,bowl-plate)), only while grasped and with z_bowl ≥ z_target − 0.02;
+  - Φ = max of the active stages.
+- z_target = max(initial bowl z, initial plate z) + 0.10 m.
+- When d_xy ≤ 0.03 m (LIBERO's own On tolerance) while grasped, Φ holds at its hover value as the bowl is lowered.
+- Φ ≤ 0.7, below success (1).
+- Inputs are logged per decision at collection: eef position, goal-bowl and plate pose, contact flags for each
+  fingerpad with the goal bowl, and initial z. No replay is needed. The Φ code is version-hashed into the receipt.
+
+**RECAP + time-only progress (control).**
+- Φ_p(s_t) = mean of Φ over the training-fold decisions of the same task at the same decision index. Missing
+  indices take the last available value. Φ_p(end) = 0.
+- It has the same scale and smoothness and the same start/terminal convention, but no episode-specific information.
+- It is fit fold-isolated: each critic fold's Φ_p uses only that fold's training episodes.
+- The Φ and Φ_p distributions (start value, increments, smoothness) are reported.
+- Dense vs the time-only control tests the episode-specific progress information. Dense vs sparse tests the total effect.
+
+**Hyperparameters.**
+- All three arms get the identical 3-lr pilot sweep.
+- **Primary (reward attribution):** all three arms are trained at the lr the sparse arm selected (common
+  hyperparameters).
+- **Secondary (tuned recipe):** if the dense arm or time-only control selects a different lr on the pilot, that arm is also
+  trained at its own lr, labelled "tuned recipe", and reported separately. If its lr is the same, no extra fits.
+
+**Gates.**
+- The same five gates, plus free pre-flight checks before spend:
+  - Φ rises over the course of the demos;
+  - the 10 highest-Φ failures in the pilot pool are viewed on video (near-misses, not exploits);
+  - the distractor bowl and the drawer-start task are verified in a unit test.
+
+**Analysis (family D).**
+- D1: RECAP-dense − RECAP (primary).
+- D2 compares RECAP-dense with RECAP + time-only progress (control).
+- Both use the same estimator as §1.6, with Holm over the 2.
+- Reported descriptively:
+  - the audit (A2) for all three arms;
+  - high-Φ failures;
+  - strict success (released, upright, at rest).
+- **Not concluded:** anything about PPO, GRPO, DSRL or EXPO from a RECAP null; efficiency (only final success is
+  measured).
+
+**Scope of claims (Astra fairness review, notes/briefs/astra_experiments_review.md).**
+- The Stage 1 comparisons estimate **deployed recipes** at fixed budgets:
+  - SFT-continue draws 4× the demos and no rollouts;
+  - RFT filters successes;
+  - RFT and RECAP train on Flow-SDE data.
+- A single shared lock supports paired comparisons and a descriptive ordering. Only the pre-registered contrasts are
+  inferential.
+
+**A5 (2026-12-10, before any training). Resolutions of Astra's A3/A4 review (notes/briefs/astra_a3a4_review.md).**
+1. **One critic encoding for all RECAP arms.** The main-family RECAP uses the same affine soft-target encoding with
+   Φ ≡ 0: q = (success + 0.7)/1.7, and so do the dense arm and time-only control. This makes D1 a pure shaping contrast.
+   - Decoded V' + Φ is passed to the existing `advantage_labels`. It substitutes success when t + 3 ≥ n, which
+     implements Φ(end) = 0 for every termination.
+   - Success diagnostics (AUC, Brier) use the binary outcomes.
+2. **Time-only control.** One task × elapsed-decision table per critic fold, built from that fold's training episodes only,
+   with all replicas of a start kept in one fold. The same table gives training targets and held-out labels.
+   - Report bin counts, start values and increment distributions, including terminal jumps.
+   - D2 is reported as "dense vs RECAP + time-only progress (control)". No claim of exact scale matching is made unless the reported
+     distributions show it.
+3. **Φ precise definition.**
+   - *Grasp* = simultaneous contact of the left and right fingerpad collision geoms with the collision geoms of the
+     named goal bowl `akita_black_bowl_1`. Unit tests cover:
+     - the wrong bowl (negative);
+     - drawer-wall contact (negative);
+     - one pad only (negative).
+   - *z_target* = max(settled world-frame z of the goal bowl, of the plate) + 0.10 m, frozen at the settled start.
+     A unit test checks that the drawer-start task's z_target clears the drawer.
+   - *Hover is active* while grasped AND (z_bowl ≥ z_target − 0.02 OR d_xy ≤ 0.03 m). It is stateless, with no
+     latch, so lowering inside LIBERO's xy tolerance keeps the hover value.
+   - On release (not grasped), Φ falls back to the reach term.
+   - Inputs are logged **before** each decision's actions. The implementation is hashed into the receipts, and
+     pilot failure footage is retained.
+   - *Strict success* (descriptive, all arms) is measured at the end of the 10-step hold:
+     - no pad contact with the bowl;
+     - bowl tilt < 15° from upright;
+     - bowl linear speed < 0.01 m/s;
+     - plate displaced < 0.02 m from its settled position;
+     - LIBERO On still true.
+4. **Learning rates and admission.** Every deployed checkpoint passes the same gates and is frozen before the final
+   test: the common-lr arms, plus any tuned-recipe arms. Tuned results are descriptive only.
+   - Variant IDs, receipts, selection, practice validation and final admission are extended to the three RECAP
+     variants.
+   - The final-arm cap is raised to cover 1 + 7 × 5 = 36 primary arms (up to 50 with tuned recipes).
+   - Holm families are kept separate: main (5) and D (2).
+5. **A3 implementation.**
+   - Fix the practice marker (above).
+   - S = 7, `FINAL_PER_TASK` = 40.
+   - Regenerate the fixtures.
+   - Recompute the power table on Modal (df = 6, N = 400, shared-start sensitivity, first Holm thresholds
+     .010/.025) and the cost estimate, and publish both here before the pilot.

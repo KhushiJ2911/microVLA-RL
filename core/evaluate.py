@@ -12,8 +12,8 @@ import sys
 from core.common import sync_directory, wandb_options
 from core.envs import bench
 from core.policies import RECAP_SPECS, add_sde_args, checkpoint_digest, sde_settings, tiny_policy_spec, tiny_spec_parts
-from infra.spend import DEFAULT_CAP, DEFAULT_MAX_CONTAINERS
-from core import protocols, stage_audit, stage_evidence
+from infra.spend import DEFAULT_CAP, DEFAULT_MAX_CONTAINERS, record_failure, stage_step
+from core import protocols, stage_audit, stage_evidence, stage_wandb
 from core.protocols import SUITE, TASKS, evaluation_jobs, fresh_test_lock, recap_dev_jobs, write_manifest
 from core.rollout import (FIRST_FRAME_FIELD, SETTLED_FIELDS, Results, add_rollout_worker_args, atomic_bytes,
                           collect_evaluation_local, job_args, job_key, make_jobs, pending_evaluation, same_shard)
@@ -195,6 +195,8 @@ def stage_arms(specs, locks, *, selection=None, practice=()):
     arms = []
     pool_digests = {}
     final = selection is not None
+    recipes = protocols.stage_recipes(selection["learning_rates"]) if final else {}
+    practice_by_seed = stage_evidence.final_practice_by_seed(practice, selection, locks) if final else {}
     for spec in specs:
         kind, path, _ = tiny_spec_parts(spec)
         if kind not in ("tiny", "recap", "recap-bad") or (final and kind == "recap-bad"):
@@ -211,16 +213,17 @@ def stage_arms(specs, locks, *, selection=None, practice=()):
                 raise ValueError("Final evaluation requires every analysis seed and excludes the pilot")
             mode = stage_evidence.validate_training(receipt, locks, seed=seed, steps=400)
             stage_evidence.check_deployment(spec, mode)
-            if (config.get("lr") != selection["learning_rates"][mode]
+            recipe = receipt.get("recipe")
+            if (recipes.get(recipe) != (mode, config.get("lr"))
                     or receipt.get("selection_sha256") != selection["sha256"]):
                 raise ValueError(f"Final arm does not match the frozen Stage 1 selection: {path}")
-            if any(receipt[field] != selection[field] for field in stage_evidence.COMMON_DIGESTS):
-                raise ValueError(f"Final arm must share the pilot demo and gate-decision digests: {path}")
-            pool = receipt["pool_sha256"]
-            if pool_digests.setdefault(seed, pool) != pool:
-                raise ValueError(f"Final arms for seed {seed} must share the same recorded pool")
-            practice_digest = stage_evidence.check_final_practice(practice, digest, receipt_digest, mode, seed)
-            arm.update(arm=f"{mode}:{seed}", training_receipt_sha256=receipt_digest,
+            stage_evidence.check_analysis_lineage(receipt, selection, seed, pool_digests, spec)
+            practice_digest, practiced = practice_by_seed.get(seed, (None, {}))
+            practice_arm = practiced.get(recipe)
+            if (practice_arm is None or practice_arm["sha256"] != digest
+                    or practice_arm.get("training_receipt_sha256") != receipt_digest):
+                raise ValueError(f"Missing checkpoint-bound Stage 1 practice summary for {recipe} seed {seed} ({digest})")
+            arm.update(arm=f"{recipe}:{seed}", training_receipt_sha256=receipt_digest,
                        practice_summary_sha256=practice_digest,
                        zero_step_summary_sha256=selection["pilot_summary_sha256"], selection_sha256=selection["sha256"])
         else:
@@ -228,9 +231,8 @@ def stage_arms(specs, locks, *, selection=None, practice=()):
             arm.update(training=training, training_receipt_sha256=receipt_digest)
         arms.append(arm)
     labels = {arm["arm"] for arm in arms}
-    expected = {"v1", *(f"{mode}:{seed}" for mode in protocols.STAGE_METHODS for seed in protocols.STAGE_SEEDS[1:])}
-    if len(labels) != len(arms) or (final and labels != expected):
-        raise ValueError("Use distinct arms and include exactly v1 and the 24 analysis checkpoints for the final lock")
+    if len(labels) != len(arms) or (final and labels != protocols.stage_final_arm_ids(selection["learning_rates"])):
+        raise ValueError("Use distinct arms and include v1 and all frozen analysis recipes for the final lock")
     return arms
 
 
@@ -265,24 +267,50 @@ def add_stage_pilot_args(parser, *, required=False):
     parser.add_argument("--sampler-summary", type=Path, required=required, help="Stage 1 sampler parity summary.json")
 
 
+@stage_step("freeze-selection")
 def freeze_stage_selection(argv):
+    from core.stage_reporting import practice_payload
     from methods.sft import output_lock
 
     parser = argparse.ArgumentParser(description="Freeze the Stage 1 learning rates from the completed pilot")
     parser.add_argument("--locks", type=Path, required=True)
     add_stage_pilot_args(parser, required=True)
+    stage_wandb.add_args(parser)
+    parser.add_argument("--spend-cap", type=float, default=DEFAULT_CAP)
     args = parser.parse_args(argv)
+    args._stage_cli_argv = ["freeze-selection", *argv]
     locks = protocols.read_stage_locks(args.locks)
     path = protocols.STAGE_SELECTION
     digest_path = path.with_suffix(".sha256")
-    with output_lock(path.parent):
-        if path.exists() or digest_path.exists():
+    gate_flags = {}
+    with output_lock(path.parent), stage_step():
+        resume = stage_wandb.runner_state() is not None
+        if (path.exists() or digest_path.exists()) and not resume:
             raise ValueError("Stage 1 selection is already frozen")
-        selection = stage_pilot_evidence(args, locks)
+        pilot = stage_evidence.read_practice_summary(args.pilot_summary, locks["practice"])
+        sampler = stage_evidence.read_practice_summary(args.sampler_summary, locks["practice"])
+        try:
+            selection = stage_evidence.selection_from_practice(locks, pilot, sampler, gate_flags=gate_flags)
+        except ValueError as exc:
+            record_failure(exc)
+            stage_wandb.publish(args, args.pilot_summary.parent, lambda: practice_payload(
+                args, locks, pilot, protocols.STAGE_SEEDS[0], variant="selection",
+                gate_flags=gate_flags, selection_gate=dict(passed=False, reason=str(exc))), local_only=True)
+            raise
         data = protocols.manifest_bytes(selection)
-        atomic_bytes(path, data)
-        atomic_bytes(digest_path, (sha256(data).hexdigest() + "\n").encode())
+        if path.exists():
+            if path.read_bytes() != data:
+                raise ValueError("Frozen Stage 1 selection and pilot evidence disagree")
+        elif digest_path.exists():
+            raise ValueError("Stage 1 selection is missing")
+        else:
+            atomic_bytes(path, data)
+        if not digest_path.exists():
+            atomic_bytes(digest_path, (sha256(data).hexdigest() + "\n").encode())
         protocols.read_stage_selection(locks)
+    stage_wandb.publish(args, args.pilot_summary.parent, lambda: practice_payload(
+        args, locks, pilot, protocols.STAGE_SEEDS[0], variant="selection",
+        gate_flags=gate_flags, selection_gate=dict(passed=True, learning_rates=selection["learning_rates"])))
     print(json.dumps(selection, indent=2), flush=True)
     return selection
 
@@ -322,6 +350,11 @@ def evaluate_stage(args):
             gate = "PLAN's analysis-seed practice gate" if analysis_seed is not None else "Pilot and sampler practice"
             raise ValueError(f"{gate} requires {starts_per_task} starts per task")
         jobs = protocols.stage_practice_jobs(lock, starts_per_task)
+        if analysis_seed is not None:
+            selection = protocols.read_stage_selection(locks)
+            stage_evidence.seed_practice_arms(arms, analysis_seed, selection, locks)
+        elif not args.compare_sde:
+            stage_evidence.check_pilot_training(arms, locks)
     settings = [None] * len(arms)
     labels = args.policy
     if args.compare_sde:
@@ -341,6 +374,8 @@ def evaluate_stage(args):
     bundles = []
     for job in jobs:
         settings_for_start = dict(job, _eval=True, _stage_eval=True, _verify_noise=True)
+        if split == "final":
+            settings_for_start["_strict_success"] = True
         if (job["task_id"], job["init"][1]) in audit_starts:
             settings_for_start["video"] = True
         bundles.append([(arm["spec"], dict(settings_for_start, _arm=arm["arm"], _method=method, sde=sde))
@@ -351,15 +386,16 @@ def evaluate_stage(args):
     all_rows, voided = [], defaultdict(int)
     results_path = out / "results.jsonl"
     summary_path = out / "summary.json"
-    seed_gate_failure = None
+    gate_failure = None
+    gate_flags = {}
     run = None
-    if selection is not None:
+    if split == "final":
         audit_count = args.audit_videos if args.audit_videos is not None else stage_audit.MAX_PER_METHOD
         audit_seed = args.audit_seed if args.audit_seed is not None else stage_audit.DEFAULT_SEED
         run = stage_evidence.final_run_marker(lock, sha256(protocols.manifest_bytes(arms)).hexdigest(),
                                               selection["sha256"], _worker_signature(config),
                                               audit_count=audit_count, audit_seed=audit_seed)
-    with Results(out / "commits", completion_path=summary_path if run is not None else None) as results:
+    with Results(out / "commits", completion_path=summary_path if run is not None else None) as results, stage_step():
         if split == "practice" and summary_path.exists():
             previous = json.loads(summary_path.read_bytes())
             if previous.get("practice_starts_per_task", protocols.PRACTICE_PER_TASK) != starts_per_task:
@@ -411,14 +447,19 @@ def evaluate_stage(args):
                        modal_cost=sum(row.get("modal_cost", 0.) for row in all_rows))
         if args.compare_sde:
             summary["pool_sampler_parity"] = stage_evidence.pool_sampler_gate(summary)
+            if not summary["pool_sampler_parity"]["passed"]:
+                gate_failure = "Stage 1 pool-sampler parity gate failed"
         if analysis_seed is not None:
             try:
-                stage_evidence.check_seed_practice(summary, analysis_seed)
+                stage_evidence.check_seed_practice(summary, analysis_seed, selection, locks, gate_flags=gate_flags)
             except ValueError as exc:
-                seed_gate_failure = str(exc)
-            summary["analysis_seed_gate"] = dict(seed=analysis_seed, passed=seed_gate_failure is None)
-            if seed_gate_failure is not None:
-                summary["analysis_seed_gate"]["reason"] = seed_gate_failure
+                gate_failure = str(exc)
+            summary["analysis_seed_gate"] = dict(seed=analysis_seed, passed=gate_failure is None)
+            if gate_failure is not None:
+                summary["analysis_seed_gate"]["reason"] = gate_failure
+        if gate_failure is not None:
+            gate_failure = f"{gate_failure}. See {summary_path}."
+            record_failure(gate_failure)
         if run is not None:
             summary.update(selection_sha256=run["selection_sha256"], run_id=run["run_id"])
             summary["audit_recording"] = dict(starts=len(audit_starts),
@@ -437,19 +478,23 @@ def evaluate_stage(args):
                 write_manifest(summary_path, summary)
             else:
                 atomic_bytes(summary_path, protocols.manifest_bytes(summary))
-        if seed_gate_failure is not None:
-            raise SystemExit(f"{seed_gate_failure}. See {summary_path}.")
-        if args.compare_sde:
-            gate = summary["pool_sampler_parity"]
-            print(json.dumps(gate, indent=2), flush=True)
-            if not gate["passed"]:
-                raise SystemExit(f"Stage 1 pool-sampler parity gate failed. See {summary_path}.")
         if run is not None:
             path = stage_audit.publish_audit_videos(out, all_rows, audit_starts, run["run_id"],
                                                     sha256(results_data).hexdigest(),
                                                     run["audit_count"], run["audit_seed"])
             print(f"Stage 1 audit video selection: {path}", flush=True)
-    log_evaluation(args, summary, [])
+    if split == "practice":
+        from core.stage_reporting import practice_payload
+
+        variant = "sampler-parity" if args.compare_sde else "practice"
+        logging_seed = protocols.STAGE_SEEDS[0] if analysis_seed is None else analysis_seed
+        stage_wandb.publish(args, out, lambda: practice_payload(
+            args, locks, summary, logging_seed, variant=variant, gate_flags=gate_flags),
+            local_only=gate_failure is not None)
+        if args.compare_sde:
+            print(json.dumps(summary["pool_sampler_parity"], indent=2), flush=True)
+        if gate_failure is not None:
+            raise SystemExit(gate_failure)
     print(f"Stage 1 {split} {good_starts}/{len(bundles)} valid starts with {len(arms)} arms", flush=True)
     return summary
 
@@ -473,6 +518,7 @@ def log_evaluation(args, summary, rows):
         run.log({"per_task": table, **videos})
 
 
+@stage_step()
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "freeze-selection":
@@ -508,6 +554,12 @@ def main(argv=None):
     add_sde_args(parser)
     add_rollout_worker_args(parser)
     args = parser.parse_args(argv)
+    step = "pool-sampler-parity" if args.compare_sde else args.lock.stem if args.lock else "evaluation"
+    with stage_step(step, enabled=args.protocol == "stage"):
+        return _run_evaluation(args, parser, argv)
+
+
+def _run_evaluation(args, parser, argv):
     if (args.audit_videos is not None or args.audit_seed is not None) and (
             args.protocol != "stage" or args.lock is None or args.lock.name != "final.json"):
         parser.error("Video audit options require the Stage 1 final lock")
@@ -535,10 +587,12 @@ def main(argv=None):
             args.protocol != "stage" or args.lock is None or args.lock.stem != "practice"):
         parser.error("--practice-starts-per-task requires the Stage 1 practice lock")
     if args.protocol == "stage":
+        args._stage_cli_argv = list(argv)
         if (args.backend != "modal" or args.lock is None or args.lock.name not in ("practice.json", "final.json")
                 or args.noise_replicates != 1 or args.recap_run or args.fresh_lock or args.videos
-                or len(args.policy) > 25):
-            parser.error("Stage 1 requires Modal, --lock practice.json or final.json, and at most 25 arms")
+                or len(args.policy) > protocols.STAGE_MAX_ARMS):
+            parser.error(f"Stage 1 requires Modal, --lock practice.json or final.json, and at most "
+                         f"{protocols.STAGE_MAX_ARMS} arms")
         if args.rollout_gpu or args.device != "cpu":
             parser.error("Stage 1 evaluation uses CPU FP32")
         if args.lock.stem == "final":

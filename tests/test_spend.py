@@ -1,3 +1,4 @@
+from contextlib import contextmanager, nullcontext
 from decimal import Decimal
 import json
 import os
@@ -47,6 +48,71 @@ def test_billing_sums_compute_breakdown_before_credits(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", billing)
     assert spend.metered_cost() == Decimal("14.49")
+
+
+def test_stage1_waits_only_when_active_reservations_use_the_available_cap(billing_ledger, monkeypatch):
+    monkeypatch.setenv("MICROVLA_STAGE1_STEP", "microvla-s1-test")
+    with spend.reserve(7, 1.5) as receipt:
+        with pytest.raises(spend.SpendBusy):
+            spend.check(7, 1)
+        with pytest.raises(spend.SpendRefused) as refused:
+            spend.check(7, 3)
+        assert type(refused.value) is spend.SpendRefused
+        receipt(.1)
+    assert spend.check(7, 1) == Decimal("6.1")
+
+
+@pytest.mark.parametrize("during_billing", [False, True])
+def test_stage1_checks_failure_before_entering_paid_context(billing_ledger, monkeypatch, tmp_path, during_billing):
+    ledger, billing = billing_ledger
+    marker = tmp_path / "failure.json"
+    monkeypatch.setenv("MICROVLA_STAGE1_FAILURE", str(marker))
+
+    def actual():
+        assert during_billing
+        marker.touch()
+        return billing.actual
+
+    if not during_billing:
+        marker.touch()
+    monkeypatch.setattr(spend, "metered_cost", actual)
+    with pytest.raises(spend.SpendRefused, match="blocked by .*failure.json"):
+        with spend.reserve(10, 2):
+            pytest.fail("The paid context was entered after the failure marker appeared")
+    if ledger.exists():
+        assert all(entry["complete"] and Decimal(entry["dollars"]) == 0
+                   for entry in json.loads(ledger.read_text())["pending"].values())
+
+
+def test_stage_step_records_the_first_failure_before_outer_cleanup(stage_failure_path):
+    with pytest.raises(ValueError, match="first failure"):
+        with spend.stage_step("practice"):
+            try:
+                with spend.stage_step():
+                    raise ValueError("first failure")
+            finally:
+                record = json.loads(stage_failure_path.read_text())
+                assert record["step"] == "practice" and record["error"] == "first failure"
+                spend.record_failure("later failure", step="another-step")
+    assert json.loads(stage_failure_path.read_text()) == record
+    with pytest.raises(spend.SpendRefused, match="blocked by .*failure.json"):
+        spend.assert_no_failure()
+
+
+def test_stage1_failure_stops_cap_wait_and_preserves_running_reservation(billing_ledger, monkeypatch, tmp_path):
+    path, billing = billing_ledger
+    monkeypatch.setenv("MICROVLA_STAGE1_STEP", "microvla-s1-test")
+    marker = tmp_path / "failure.json"
+    monkeypatch.setenv("MICROVLA_STAGE1_FAILURE", str(marker))
+    monkeypatch.setattr(spend.time, "sleep", lambda _: marker.touch())
+    with spend.reserve(10, 4) as receipt:
+        with pytest.raises(spend.SpendRefused, match="blocked by .*failure.json"):
+            with spend.reserve(10, 3):
+                pytest.fail("A waiting submission started after the failure marker appeared")
+        running, = json.loads(path.read_text())["pending"].values()
+        assert not running["complete"] and Decimal(running["dollars"]) == 4
+        receipt(1)
+    assert spend.check(10) == billing.actual + 1
 
 
 def test_billing_falls_back_to_text_without_json_flag(monkeypatch):
@@ -233,25 +299,25 @@ def test_overlap_carries_billing_for_newer_job_across_older_receipt_shrink(billi
     assert_projection(baseline + 7)
 
 
-def test_overlap_credits_billing_between_release_and_late_receipt(billing_ledger, monkeypatch):
+def test_overlap_retains_live_reservations_even_without_a_listed_app(billing_ledger, monkeypatch):
     from contextlib import ExitStack
 
     path, billing = billing_ledger
     baseline, now = billing.actual, 10000
     monkeypatch.setattr(spend.time, "time", lambda: now)
-    monkeypatch.setattr(spend, "active_apps", lambda: [("older", 1)])
+    monkeypatch.setattr(spend, "active_apps", lambda: pytest.fail("Live clients must retain their reservations"))
     with ExitStack() as older, ExitStack() as newer:
         a = older.enter_context(spend.reserve(20, 5, app_name="older"))
         b = newer.enter_context(spend.reserve(20, 5, app_name="later"))
         now += spend.RESERVATION_GRACE + 1
         billing.actual = baseline + 3
-        assert spend.check(20) == baseline + 5 >= billing.actual
+        assert spend.check(20) == baseline + 10 >= billing.actual
         state = json.loads(path.read_text())
-        assert len(state["inflight"]["released"]) == 1
+        assert len(state["pending"]) == 2
         a(1)
         older.close()
         billing.actual = baseline + 5
-        assert spend.check(20) == billing.actual
+        assert spend.check(20) == baseline + 6
         b(5)
     assert spend.check(20) == baseline + 6 >= billing.actual
     billing.actual = baseline + 6
@@ -305,7 +371,7 @@ def test_legacy_receipts_age_from_last_write_and_negative_cost_clamps(tmp_path, 
     assert [entry["action"] for entry in state["receipt_audit"]] == ["expired", "shrunk"]
 
 
-def test_legacy_interrupted_reservations_release_after_grace(tmp_path, monkeypatch):
+def test_legacy_interrupted_reservations_reconcile_after_grace(tmp_path, monkeypatch):
     path = tmp_path / "ledger.json"
     pending = {str(i): dict(dollars=amount, complete=False)
                for i, amount in enumerate(["4.91", "1.45", "0.13", "0.35"])}
@@ -326,12 +392,14 @@ def test_legacy_interrupted_reservations_release_after_grace(tmp_path, monkeypat
     assert spend.check(25) == Decimal("18.83")
     assert calls == []
     clock += 1
-    assert spend.check(12) == Decimal("11.99")
+    assert spend.check(25) == Decimal("18.83")
     assert calls == [APPS]
     state = json.loads(path.read_text())
-    assert state["pending"] == {}
-    assert state["receipt_audit"] == [dict(id=key, action="released_no_app", at=clock,
-                                           before=entry["dollars"], after="0") for key, entry in pending.items()]
+    receipt, = state["pending"].values()
+    assert receipt["complete"] and Decimal(receipt["dollars"]) == Decimal("6.84")
+    assert state["receipt_audit"] == [dict(id=key, action="reconciled_no_app", at=clock,
+                                           before=entry["dollars"], after=entry["dollars"])
+                                      for key, entry in pending.items()]
 
 
 def test_old_named_reservations_match_app_description(tmp_path, monkeypatch):
@@ -340,8 +408,8 @@ def test_old_named_reservations_match_app_description(tmp_path, monkeypatch):
     monkeypatch.setattr(spend, "metered_cost", lambda: Decimal(5))
     now = 10000
     monkeypatch.setattr(spend.time, "time", lambda: now)
-    original = dict(dollars="1", complete=False, created_at=now - spend.RESERVATION_GRACE - 1,
-                    pid=os.getpid())
+    monkeypatch.setattr(spend, "pid_exited", lambda _: True)
+    original = dict(dollars="1", complete=False, created_at=now - spend.RESERVATION_GRACE - 1, pid=12345)
     path.write_text(json.dumps(dict(pending={"named": dict(original, app_name="microvla-rl"),
                                              "other": dict(original, app_name="microvla-sft"),
                                              "unnamed": original})))
@@ -355,20 +423,24 @@ def test_old_named_reservations_match_app_description(tmp_path, monkeypatch):
         ]))
 
     monkeypatch.setattr(subprocess, "run", list_apps)
-    assert spend.check(10) == 7
-    assert set(json.loads(path.read_text())["pending"]) == {"named", "unnamed"}
+    assert spend.check(10) == 8
+    state = json.loads(path.read_text())
+    assert {key for key, entry in state["pending"].items() if not entry["complete"]} == {"named", "unnamed"}
+    assert [event["id"] for event in state["receipt_audit"]] == ["other"]
 
 
-@pytest.mark.parametrize(("listing", "released"), [
-    (None, False), ('[{"state":"running"}]', False), ('[{"state":"running","tasks":"1"}]', True),
+@pytest.mark.parametrize(("listing", "reconciled"), [
+    (None, False), ('[{"state":"running"}]', False),
+    ('[{"state":"stopping","description":"fit","tasks":"0"}]', False),
+    ('[{"state":"ephemeral","description":"fit","tasks":"1"}]', False), ("[]", True),
 ])
-def test_exited_pid_releases_without_grace_only_with_valid_app_listing(tmp_path, monkeypatch, listing, released):
-    path = tmp_path / "ledger.json"
-    monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(path))
-    monkeypatch.setattr(spend, "metered_cost", lambda: Decimal(5))
+def test_exited_pid_holds_estimate_until_app_is_absent(billing_ledger, monkeypatch, listing, reconciled):
+    path, billing = billing_ledger
     now = 10000
     monkeypatch.setattr(spend.time, "time", lambda: now)
-    path.write_text(json.dumps(dict(pending={"exited": dict(dollars="2", complete=False, created_at=now, pid=12345)})))
+    path.write_text(json.dumps(dict(pending={"exited": dict(dollars="2", complete=False, created_at=now,
+                                                            pid=12345, app_name="fit")})))
+    calls = []
 
     def kill(pid, signal):
         assert (pid, signal) == (12345, 0)
@@ -376,52 +448,23 @@ def test_exited_pid_releases_without_grace_only_with_valid_app_listing(tmp_path,
 
     def list_apps(command, **kwargs):
         assert command == APPS
+        calls.append(command)
         if listing is None:
             raise subprocess.TimeoutExpired(command, 25)
         return SimpleNamespace(stdout=listing)
 
     monkeypatch.setattr(os, "kill", kill)
     monkeypatch.setattr(subprocess, "run", list_apps)
-    if released:
-        assert spend.check(5) == 5
-        state = json.loads(path.read_text())
-        assert state["pending"] == {}
-        assert state["receipt_audit"][0]["action"] == "released_no_app"
-    else:
+    assert spend.check(10) == 7 and not calls
+    now += spend.RESERVATION_GRACE + 1
+    assert spend.check(10) == 7 and calls == [APPS]
+    state = json.loads(path.read_text())
+    assert state["pending"]["exited"]["complete"] == reconciled
+    if reconciled:
+        assert state["receipt_audit"][0]["action"] == "reconciled_no_app"
+        billing.actual = Decimal(7)
         assert spend.check(10) == 7
-        assert "receipt_audit" not in json.loads(path.read_text())
-
-
-def test_completion_can_record_receipt_after_another_check_releases_it(tmp_path, monkeypatch):
-    monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(tmp_path / "ledger.json"))
-    monkeypatch.setattr(spend, "metered_cost", lambda: Decimal(5))
-    now = 10000
-    monkeypatch.setattr(spend.time, "time", lambda: now)
-
-    def list_apps(command, **kwargs):
-        assert command == APPS
-        return SimpleNamespace(stdout="[]")
-
-    monkeypatch.setattr(subprocess, "run", list_apps)
-    with spend.reserve(10, "3", app_name="microvla-rl") as receipt:
-        now += spend.RESERVATION_GRACE + 1
-        assert spend.check(10) == 5
-        receipt("1")
-    assert spend.check(10) == Decimal("6")
-
-
-def test_completion_keeps_billing_credit_when_another_check_releases_it(billing_ledger, monkeypatch):
-    path, billing = billing_ledger
-    now = 10000
-    monkeypatch.setattr(spend.time, "time", lambda: now)
-    monkeypatch.setattr(spend, "active_apps", lambda: [])
-    with spend.reserve(10, 3, app_name="microvla-rl") as receipt:
-        now += spend.RESERVATION_GRACE + 1
-        billing.actual = Decimal(6)
-        assert spend.check(10) == billing.actual
         assert json.loads(path.read_text())["pending"] == {}
-        receipt(2)
-    assert spend.check(10) == billing.actual + 1
 
 
 @pytest.mark.parametrize("failure", [subprocess.TimeoutExpired("modal", 25), ValueError("bad JSON")])
@@ -449,7 +492,6 @@ def test_fixed_stratified_audit_covers_rare_strata_and_has_no_duplicates():
 
 
 def test_collection_admits_only_one_bounded_wave_before_cap_refusal(tmp_path, monkeypatch):
-    from contextlib import nullcontext
     from pathlib import Path
 
     from infra import modal_app
@@ -477,3 +519,41 @@ def test_collection_admits_only_one_bounded_wave_before_cap_refusal(tmp_path, mo
             modal_app.collect_modal(results, "tiny:mock", jobs, shard_size=1, max_containers=2, spend_cap=cap, quiet=True)
         assert len(results.rows) == 2
     assert wave_sizes == [2]
+
+
+@pytest.mark.parametrize("benchmark", [False, True])
+def test_rollouts_block_wave_when_stop_marker_appears_during_setup(tmp_path, monkeypatch, billing_ledger, benchmark):
+    from core import bench_rollout
+    from core.rollout import Results, make_jobs
+    from infra import modal_app
+
+    marker = tmp_path / "failure.json"
+    monkeypatch.setenv("MICROVLA_STAGE1_FAILURE", str(marker))
+    submissions = []
+
+    @contextmanager
+    def cold_setup():
+        assert not marker.exists()
+        marker.touch()
+        yield
+
+    def starmap(calls, **_):
+        submissions.extend(calls)
+        return ()
+
+    modal = SimpleNamespace(App=lambda name: SimpleNamespace(name=name, run=cold_setup),
+                            enable_output=nullcontext)
+    monkeypatch.setattr(modal_app, "modal", modal)
+    monkeypatch.setattr(bench_rollout, "modal", modal)
+    for module in (modal_app, bench_rollout):
+        monkeypatch.setattr(module, "rollout_function", lambda *_, **__: SimpleNamespace(starmap=starmap))
+    monkeypatch.setattr(modal_app, "slim_checkpoint", lambda *_: "checkpoint")
+    jobs = make_jobs("libero_spatial", [0], "random:2", 0)
+    spec = "tiny:mock"
+    with pytest.raises(spend.SpendRefused, match="blocked by .*failure.json"):
+        if benchmark:
+            bench_rollout.run_arm(modal_app.RolloutConfig(), spec, tmp_path / "checkpoint.pt", jobs, 1, 2)
+        else:
+            with Results(tmp_path / "collection") as results:
+                modal_app.collect_modal(results, spec, jobs, shard_size=1, max_containers=2, quiet=True)
+    assert not submissions

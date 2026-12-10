@@ -431,3 +431,19 @@ Workspace compute so far (`modal billing summary`, 2026-12-10, all sessions this
 - Stage 1 cost (PLAN §4, recomputed after the audit): **$39.05** with full 200-start per-seed practice gates, $36.13
   with 100. Pending user decisions: practice gate size, keep 400 steps, keep 1,600 episodes, credit balance.
 - Modal test runs so far: ≈ $0.08 total.
+
+## 2026-12-10 — Stage 1 approved (A3–A5), build reviewed
+- User decisions:
+  - Stage 1 with 7 seeds, lean evaluation (100-start practice for the analysis seeds, N = 400 final).
+  - RECAP sparse vs dense, plus RECAP + time-only potential (control); variant ID `recap-time-potential`, renamed
+    at the user's request from my earlier ad hoc "placebo".
+  - Full wandb logging.
+- **User approved the Stage 1 budget.** Ledger compute at approval: $32.56 → CAP = $72.56 (≈ $40 Stage 1 estimate,
+  to be replaced by the A5 power/cost output). The pilot runs first; the PLAN §0 review of the pilot gates with the
+  user happens before the analysis seeds.
+- Pilot cost correction: with five trained methods, the pilot is ≈ $9.6 (not the $8 I quoted; that figure was
+  computed before the extra RECAP arms).
+- Review rounds S1l–S1o (dense/time-potential build, wandb, gate evidence, lineage before spend, documented
+  commands): Astra found 4 + 3 + 3 issues, all fixed. The final code review passed; the documented-command issues
+  were fixed by me (CAP must be set explicitly, tests with v1 assets, `set -euo pipefail` from the first command).
+- Operator mistake: two `pkill -f` calls matched their own shell and killed it (no spend impact; relaunched).

@@ -1,0 +1,5 @@
+The Stage 1 demo audit now downloads all ten LIBERO-Spatial HDF5 files inside the Modal CPU worker from `yifengzhu-hf/LIBERO-datasets` at revision `f13aa24a3da8c43c7225569f28c562979fa0e35a`. It checks every file’s size and SHA-256 against the manifest before opening any HDF5 file and records the revision and verified digests in `demo-progress.json`. [Modal audit](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/infra/modal_progress.py:68)
+
+The worker has 32 GiB of ephemeral disk and a 30-minute timeout. The spend guard reserves about **$0.083**, including its margin. The runner defaults to the pinned download, with `RAW_SPATIAL_DEMOS` and `--demos DIR` available as verified local overrides. [Usage](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/docs/usage.md:115)
+
+Added tests for the mocked download, recorded provenance, size and hash failures before HDF5 opens, and both runner paths. Source inspection confirmed that `assert_no_failure()` is still immediately before submission. **No project code, tests, or Modal jobs were run.** [Change and test report](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/notes/briefs/sol_s1t_report.md)

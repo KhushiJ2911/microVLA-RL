@@ -1,5 +1,7 @@
 """Fail-closed Modal spend admission for all submitters on this machine."""
 from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import fcntl
 import json
@@ -15,14 +17,86 @@ from uuid import uuid4
 
 DEFAULT_CAP = 25.5
 DEFAULT_MAX_CONTAINERS = 40
+DEFAULT_STAGE_FAILURE = Path("runs/stage1/failure.json")
 MARGIN = 1.4
 RECEIPT_MARGIN = Decimal("1")
 RECEIPT_TTL = 2 * 60 * 60
 RESERVATION_GRACE = 10 * 60
+_stage_step = ContextVar("stage_step", default=None)
 
 
 class SpendRefused(RuntimeError):
     pass
+
+
+class SpendBusy(SpendRefused):
+    pass
+
+
+def stage_app_name(default, suffix=""):
+    name = os.environ.get("MICROVLA_STAGE1_STEP")
+    return f"{name}{suffix}" if name else default
+
+
+def stage_failure_path():
+    value = os.environ.get("MICROVLA_STAGE1_FAILURE")
+    return Path(value) if value else DEFAULT_STAGE_FAILURE
+
+
+def stage_failure_record():
+    path = stage_failure_path()
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return None
+    return path
+
+
+def assert_no_failure():
+    if failure := stage_failure_record():
+        raise SpendRefused(f"Stage 1 submission blocked by {failure}")
+
+
+def record_failure(error, *, phase=None, step=None, status=1):
+    from core.common import atomic_write
+
+    if stage_failure_record() is not None:
+        return
+    path = stage_failure_path()
+    phase = phase or os.environ.get("MICROVLA_STAGE1_PHASE")
+    state = os.environ.get("MICROVLA_STAGE1_STATE")
+    step = Path(state).name if state else step or _stage_step.get()
+    try:
+        with atomic_write(path, "w", overwrite=False) as file:
+            json.dump(dict(phase=phase, step=step, status=status, error=str(error),
+                           time=datetime.now(timezone.utc).isoformat()), file, indent=2)
+            file.write("\n")
+    except FileExistsError:
+        pass  # Keep the first failure when children and the runner report concurrently.
+
+
+@contextmanager
+def stage_step(step=None, *, enabled=True):
+    """Record errors at the Stage 1 command boundary or before a resource is released."""
+    name = step or _stage_step.get() or os.environ.get("MICROVLA_STAGE1_STEP")
+    if not enabled or name is None:
+        yield
+        return
+    token = _stage_step.set(name)
+    try:
+        yield
+    except SystemExit as exc:
+        if exc.code:
+            record_failure(exc, status=exc.code if isinstance(exc.code, int) else 1)
+        raise
+    except (Exception, KeyboardInterrupt) as exc:
+        if isinstance(exc, KeyboardInterrupt):
+            record_failure("Interrupted by SIGINT", status=130)
+        else:
+            record_failure(exc)
+        raise
+    finally:
+        _stage_step.reset(token)
 
 
 def dollars(value):
@@ -108,7 +182,7 @@ def active_apps():
     for row in data:
         app = {field_name(key): value for key, value in row.items()}
         status = app["state"].strip().lower()
-        if status in {"running", "ephemeral", "ephemeral (detached)"}:
+        if status not in {"stopped", "disabled"}:
             tasks = int(str(app["tasks"]))
             if tasks < 0:
                 raise ValueError("Expected a nonnegative Modal task count")
@@ -166,29 +240,26 @@ def audit_receipt(state, key, action, now, before, after):
     return event
 
 
-def release_interrupted(state, now):
+def reconcile_interrupted(state, now):
     pending = state["pending"]
-    candidates = []
-    for key, entry in pending.items():
-        if entry["complete"]:
-            continue
-        exited = pid_exited(entry.get("pid"))
-        if exited or now - entry["created_at"] > RESERVATION_GRACE:
-            candidates.append((key, entry, exited))
+    candidates = {key: entry for key, entry in pending.items() if not entry["complete"]
+                  and now - entry["created_at"] > RESERVATION_GRACE
+                  and (entry.get("pid") is None or pid_exited(entry["pid"]))}
     if not candidates:
         return
     try:
         apps = active_apps()
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
         return
-    for key, entry, exited in candidates:
+    for key, entry in candidates.items():
         app_name = entry.get("app_name")
         has_app = any(name == app_name if app_name else tasks > 0 for name, tasks in apps)
-        if exited or not has_app:
-            audit_receipt(state, key, "released_no_app", now, dollars(entry["dollars"]), 0)
-            if not exited:
-                # A live client can still hand in a measurement after its app stops.
-                billing_group(state)["released"][key] = dict(at=now, pid=entry.get("pid"))
+        if not has_app:
+            # Carry the full unmeasured estimate through normal billing reconciliation.
+            estimate = dollars(entry["dollars"])
+            group = billing_group(state)
+            group.update(measured=str(dollars(group["measured"]) + estimate), receipt_id=key, completed_at=now)
+            audit_receipt(state, key, "reconciled_no_app", now, estimate, estimate)
             del pending[key]
 
 
@@ -268,12 +339,11 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
                 audit_receipt(state, key, "credited", now, remaining, entry["dollars"])
         group = state.get("inflight")
         if delta and (any(not entry["complete"] for entry in pending.values()) or (group and group["released"])):
-            # Keep billing in the overlap group until all running estimates are replaced
-            # by receipts or released. Future receipts may use any excess group credit.
+            # Keep billing in the overlap group until running estimates become receipts.
+            # Future receipts may use any excess group credit.
             group = billing_group(state)
             group["billed"] = str(dollars(group["billed"]) + delta)
-        # A stopped app can have newly reported charges before its client records a receipt.
-        release_interrupted(state, now)
+        reconcile_interrupted(state, now)
         close_group(state, now)
         running = sum(dollars(entry["dollars"]) for entry in pending.values() if not entry["complete"])
         completed_cost = sum(dollars(entry["dollars"]) for entry in pending.values() if entry["complete"])
@@ -284,6 +354,9 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
             pending[reservation_id] = dict(dollars=str(estimate), complete=False, created_at=now,
                                            pid=os.getpid(), app_name=app_name)
     if projected > cap:
+        without_running = actual + completed_cost + (group_remainder(group) if group else 0) + estimate
+        if os.environ.get("MICROVLA_STAGE1_STEP") and running and without_running <= cap:
+            raise SpendBusy("Waiting for active Modal reservations to clear")
         raise SpendRefused(f"Modal projected spend ${projected:.4f} exceeds cap ${cap:.2f} "
                            f"(compute ${actual:.4f}, next submission ${estimate:.4f})")
     return projected
@@ -296,7 +369,14 @@ def reserve(cap, estimate, *, app_name=None):
     A successful exit without a receipt retains the unbilled estimate until expiry.
     """
     key = uuid4().hex
-    check(cap, estimate, reservation_id=key, app_name=app_name)
+    while True:
+        assert_no_failure()
+        try:
+            check(cap, estimate, reservation_id=key, app_name=app_name)
+            break
+        except SpendBusy as exc:
+            print(f"spend: {exc}", file=sys.stderr, flush=True)
+            time.sleep(5)
     estimate = charge = dollars(estimate)
 
     def receipt(cost):
@@ -309,7 +389,12 @@ def reserve(cap, estimate, *, app_name=None):
         charge = max(Decimal(0), measured) * RECEIPT_MARGIN
 
     try:
-        yield receipt
+        # Billing lookup and cap waits can outlast the runner's stop decision.
+        failure = stage_failure_record()
+        if failure is None:
+            yield receipt
+        else:
+            charge = Decimal(0)  # This reservation never reached the app context.
     except BaseException:
         # A lost client can leave work running. Retain the active reservation.
         raise
@@ -329,3 +414,5 @@ def reserve(cap, estimate, *, app_name=None):
             if charge != estimate:
                 audit_receipt(state, key, "shrunk" if charge < estimate else "increased", now, estimate, charge)
             close_group(state, now)
+    if failure is not None:
+        raise SpendRefused(f"Stage 1 submission blocked by {failure}")

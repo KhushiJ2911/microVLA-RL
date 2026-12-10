@@ -35,12 +35,12 @@ def test_stage_locks_exclude_phase_one_and_select_intact_round_one_groups(tmp_pa
                                                for name in ("practice.json", "final.json", "pools.json")]
     displayed = capsys.readouterr().out.splitlines()
     assert displayed == [f"{split} {count} episodes {locks[split]['sha256']}"
-                         for split, count in (("practice", 200), ("final", 600), ("pools", 14_400))]
+                         for split, count in (("practice", 200), ("final", 400), ("pools", 12_800))]
     protocols.main(lock_cmd)
     protocols.main(verify_cmd)
     dev_and_bench = {job["init"][1] for split in ("dev", "test") for job in protocols.evaluation_jobs(split)}
     used = set(dev_and_bench | training_resets | set(fresh_resets))
-    for split, count in (("practice", 20), ("final", 60)):
+    for split, count in (("practice", 20), ("final", 40)):
         lock = locks[split]
         assert set(lock["excluded_resets"]) == dev_and_bench | training_resets | set(fresh_resets)
         assert lock["sha256"] == protocols.manifest_sha256(lock)
@@ -54,7 +54,7 @@ def test_stage_locks_exclude_phase_one_and_select_intact_round_one_groups(tmp_pa
     assert len(final["audit_starts"]) == len(audit_starts) == 40
     assert Counter(task for task, _ in audit_starts) == dict.fromkeys(protocols.TASKS, 4)
     assert audit_starts <= {(job["task_id"], job["init"][1]) for job in final["jobs"]}
-    assert set(locks["pools"]["pools"]) == {str(seed) for seed in (100, *range(8))}
+    assert set(locks["pools"]["pools"]) == {str(seed) for seed in (100, *range(7))}
     for pool in locks["pools"]["pools"].values():
         assert len(pool["jobs"]) == len({job["noise_seed"] for job in pool["jobs"]}) == 1600
         selected = set(pool["round_one_group_ids"])
@@ -100,10 +100,20 @@ def test_stage_locks_verify_all_pinned_file_digests(tmp_path):
 
 
 def test_stage_locks_refuse_self_consistent_final_size_outside_plan(tmp_path):
-    locks = protocols.stage_locks(list(range(50)), {}, 59)
+    locks = protocols.stage_locks(list(range(50)), {}, 60)
     protocols.write_stage_locks(tmp_path, locks)
-    with pytest.raises(ValueError, match="PLAN's 60 starts per task"):
+    with pytest.raises(ValueError, match="PLAN's 40 starts per task"):
         protocols.read_stage_locks(tmp_path)
+
+
+def test_a3_uses_actual_plan_and_keeps_the_full_pilot_lock():
+    lock = protocols.stage_locks(list(range(50)), {}, 40)["practice"]
+    analysis = protocols.stage_practice_jobs(lock, protocols.stage_practice_starts_per_task())
+    pilot_and_parity = protocols.stage_practice_jobs(lock, protocols.PRACTICE_PER_TASK)
+    assert len(analysis) == 100 and pilot_and_parity == lock["jobs"] and len(pilot_and_parity) == 200
+    for task in protocols.TASKS:
+        assert [job for job in analysis if job["task_id"] == task] == [
+            job for job in pilot_and_parity if job["task_id"] == task][:10]
 
 
 def test_stage_final_lock_rejects_redrawn_audit_starts_and_legacy_locks(tmp_path):

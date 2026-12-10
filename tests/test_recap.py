@@ -15,6 +15,7 @@ from infra import modal_app
 from infra import modal_posttrain
 from core import protocols
 from methods import recap
+from methods import progress
 from core.policies import (checkpoint_digest, flow_sde_mean, flow_sde_variance, gaussian_logprob, load_policy,
                            read_tiny, sde_indices)
 from methods.recap_policy import (BAD, EMBED, GOOD, NULL, RecapModel, RecapVLA, drop_labels,
@@ -110,6 +111,80 @@ def test_grouped_folds_and_out_of_fold_behavior_baseline(monkeypatch):
     assert values.shape == (120,) and np.all((values > 0) & (values < 1))
     assert metrics["baseline_oof_auc"] == 1 and metrics["baseline_oof_brier"] == 0
     assert all(fold == {"episodes": 8, "starts": 2} for fold in metrics["folds"])
+
+
+@pytest.mark.parametrize("variant", protocols.RECAP_VARIANTS)
+def test_stage_critic_shares_affine_bce_and_fold_potential_for_targets_and_labels(monkeypatch, variant):
+    episodes = [recap.Episode("", task, reset, "base", bool(replica), reset + 1, 5 * (reset + 1), 220)
+                for task in range(2) for reset in range(2) for replica in range(2)]
+    dense = [np.arange(ep.decisions) * .1 + .1 + .2 * ep.task + .2 * ep.reset + .02 * ep.success for ep in episodes]
+    assignment = recap.grouped_folds(episodes, seed=3, folds=2)
+    binary = np.repeat([ep.success for ep in episodes], [ep.decisions for ep in episodes]).astype(float)
+    partitions = np.cumsum([0, *(ep.decisions for ep in episodes)])
+    indices = [np.arange(i, j) for i, j in zip(partitions[:-1], partitions[1:], strict=True)]
+    fitted_indices, fitted_batches = [], []
+
+    class Head(torch.nn.Module):
+        def __init__(self, *_):
+            super().__init__()
+            self.logit = torch.nn.Parameter(torch.zeros(()))
+
+        def forward(self, features, _):
+            if torch.is_grad_enabled():
+                fitted_indices.append(features[:, 0].numpy().astype(int))
+            return self.logit.expand(len(features))
+
+    bce = torch.nn.functional.binary_cross_entropy_with_logits
+
+    def capture(logits, target):
+        if torch.is_grad_enabled():
+            fitted_batches.append(target.numpy().copy())
+        return bce(logits, target)
+
+    monkeypatch.setattr(recap, "ValueHead", Head)
+    monkeypatch.setattr(recap.F, "binary_cross_entropy_with_logits", capture)
+    monkeypatch.setattr(torch.optim.AdamW, "step", lambda self: None)
+    monkeypatch.setattr(torch, "multinomial", lambda weights, n, **_: torch.arange(n) % len(weights))
+    values, metrics = recap.cross_fit(torch.arange(len(binary), dtype=torch.float32)[:, None], episodes,
+                                      torch.ones(len(binary)), seed=3, steps=1, folds=2, variant=variant,
+                                      phi=dense if variant != "recap" else None)
+    expected_values = np.empty(len(binary))
+    expected_terminal = []
+    for fold in range(2):
+        expected_phi = np.zeros(len(binary))
+        for i, episode in enumerate(episodes):
+            if variant == "recap-dense":
+                expected_phi[indices[i]] = dense[i]
+            elif variant == "recap-time-potential":
+                members = [dense[j] for j, ep in enumerate(episodes) if ep.task == episode.task and assignment[j] != fold]
+                # The only training start for this task contributes its two replicas.
+                mean = (members[0] + members[1]) / 2
+                expected_phi[indices[i]] = [mean[min(t, len(mean) - 1)] for t in range(episode.decisions)]
+            if assignment[i] == fold:
+                expected_values[indices[i]] = .15 + expected_phi[indices[i]]
+                expected_terminal.append(-expected_phi[indices[i][-1]])
+        selected = fitted_indices[fold]
+        assert set(selected) == set(np.concatenate([idx for idx, f in zip(indices, assignment, strict=True) if f != fold]))
+        np.testing.assert_allclose(fitted_batches[fold], (binary[selected] - expected_phi[selected] + .7) / 1.7,
+                                   atol=1e-7)
+    np.testing.assert_allclose(values, expected_values, atol=1e-7)
+    assert metrics["oof_brier"] == pytest.approx(np.mean((expected_values - binary)**2))
+    assert metrics["baseline_oof_brier"] == pytest.approx(.25)
+    if variant != "recap":
+        assert sum(metrics["phi"]["values"]["counts"]) == len(binary)
+        assert sum(metrics["phi"]["start_values"]["counts"]) == len(episodes)
+    else:
+        assert metrics["phi"]["values"]["counts"] == [len(binary), 0, 0, 0, 0, 0, 0]
+    if variant == "recap-time-potential":
+        distribution = metrics["phi_time_potential"]
+        assert distribution["terminal_jumps"]["mean"] == pytest.approx(np.mean(expected_terminal))
+        assert sum(distribution["increments"]["counts"]) == len(binary)
+        assert sum(distribution["terminal_jumps"]["counts"]) == len(episodes)
+        assert len(distribution["fold_bins"]) == 2
+        for f, table in enumerate(distribution["fold_bins"]):
+            for task, bins in table["tasks"].items():
+                assert bins["counts"] == [2] * max(ep.decisions for ep, fold in zip(episodes, assignment, strict=True)
+                                                   if ep.task == int(task) and fold != f)
 
 
 def test_advantages_use_future_or_terminal_and_strict_thresholds():
@@ -352,12 +427,12 @@ def test_stage_offline_settings_match_apart_from_data_and_recap_knobs(lr):
         config = modal_posttrain.offline_settings(args, stage=True)
         expected_knobs = (dict(value_steps=300, critic_folds=5, critic_lr=1e-3, critic_batch_size=256,
                                critic_feature_precision="bf16", label_lr=1e-3, label_dropout=.2)
-                          if mode == "recap" else {})
+                          if mode in protocols.RECAP_VARIANTS else {})
         assert {k: config.pop(k) for k in expected_knobs} == expected_knobs
         assert config.pop("mode") == mode
         assert config.pop("demo_frac") == (1. if mode == "sft-continue" else .25)
         settings[mode] = config
-    assert settings["sft-continue"] == settings["rft"] == settings["recap"]
+    assert all(settings[mode] == settings["sft-continue"] for mode in protocols.STAGE_METHODS)
 
 
 def test_stage_recap_refuses_pilot_critic_step_override():
@@ -384,6 +459,7 @@ def test_stage_demo_selection_uses_v1_entire_training_split(tmp_path):
     ("flow-sde", "executed_actions"), ("flow-sde", "nonfinite_logp"), ("flow-sde", "mu_old"),
     ("flow-sde", "proposal"), ("euler", "proposal"), ("euler", "proposal_shape"),
     ("flow-sde", "proposal_overflow"), ("euler", "proposal_overflow"),
+    ("flow-sde", "eef_position"), ("euler", "bowl_pose"), ("euler", "initial_bowl_plate_z"),
 ])
 def test_collect_stage_pool_resumes_and_packs_both_samplers(tmp_path, monkeypatch, synthetic_replay, sampler, corrupt):
     from scripts import collect_pool
@@ -422,6 +498,12 @@ def test_collect_stage_pool_resumes_and_packs_both_samplers(tmp_path, monkeypatc
                          settled_pose_sha256="pose", settled_obs_sha256="obs", chunk_seed=np.array(seeds, dtype=np.uint64))
             if "group_id" in job:
                 shard.update(group_id=job["group_id"], replica_id=job["replica_id"])
+            if job.get("_progress"):
+                shard.update({name: np.zeros((8, *shape), dtype=bool if name == "bowl_pad_contacts" else float)
+                              for name, shape in progress.FIELDS.items()})
+                shard["eef_position"][:, 0] = np.arange(8, 0, -1) * .01 * job["replica_id"]
+                if corrupt in progress.FIELDS:
+                    shard[corrupt][0, 0] = np.nan
             if actual_sampler == "flow-sde":
                 # A full Flow-SDE transition for a synthetic denoiser with zero velocity.
                 generators = [torch.Generator().manual_seed(seed) for seed in seeds]
@@ -459,16 +541,19 @@ def test_collect_stage_pool_resumes_and_packs_both_samplers(tmp_path, monkeypatc
             elif corrupt == "proposal_overflow":
                 shard["proposal"] = shard["proposal"].astype(np.float64)
                 shard["proposal"][0, 0, 0] = 1e100
+            video = b"pilot failure" if job.get("_failure_video") and not success else None
             results.commit(dict(job, **metadata, policy_spec=spec, checkpoint_sha256=v1, behavior_sha256=v1,
                                 device="cpu", modal_worker=worker, mujoco_gl=worker["mujoco_gl"],
                                 success=success, sampler=actual_sampler, settled_pose_sha256="pose",
                                 settled_obs_sha256="obs", steps=10, policy_calls=8, episode_length=40,
-                                max_episode_steps=220, n_action_steps=5), trajectory_bytes(shard))
+                                progress_sha256=progress.version_sha256() if job.get("_progress") else None,
+                                video_sha256=sha256(video).hexdigest() if video else None,
+                                max_episode_steps=220, n_action_steps=5), trajectory_bytes(shard), video)
         if len(pending) > 4:
             raise RuntimeError("interrupted mock collection")
 
     monkeypatch.setattr(modal_app, "collect_modal", collect)
-    args = ["--base", f"tiny:{base}", "--locks", str(locks_dir), "--spend-cap", "4"]
+    args = ["--base", f"tiny:{base}", "--locks", str(locks_dir), "--spend-cap", "4", "--wandb", "disabled"]
     pool_args = [*args, "--seed", "100", "--out", str(directory)]
     if sampler == "euler":
         pool_args += ["--sampler", "euler"]
@@ -480,7 +565,8 @@ def test_collect_stage_pool_resumes_and_packs_both_samplers(tmp_path, monkeypatc
                   "wrong_variance": "incorrect transition variance s2", "executed_actions": "nonfinite executed actions",
                   "nonfinite_logp": "invalid logp_old", "mu_old": "invalid mu_old",
                   "proposal": "nonfinite proposal prefix", "proposal_shape": "invalid proposal shape",
-                  "proposal_overflow": "must use float16 proposals"}[corrupt]
+                  "proposal_overflow": "must use float16 proposals",
+                  **{field: f"Invalid progress field {field}" for field in progress.FIELDS}}[corrupt]
         with pytest.raises(ValueError, match=reason):
             collect_pool.main(pool_args)
         assert not (directory / "collection-manifest.json").exists()
@@ -495,6 +581,7 @@ def test_collect_stage_pool_resumes_and_packs_both_samplers(tmp_path, monkeypatc
     rows = [json.loads(line) for line in original_results.splitlines()]
     first = rows[0]
     for update, reason in ((dict(device="cuda"), "recorded CPU device"),
+                           (dict(progress_sha256="0" * 64), "progress implementation"),
                            (dict(modal_worker=dict(first["modal_worker"], gpu="L4")), "CPU worker configuration")):
         tampered_results = "".join(json.dumps(row) + "\n" for row in (dict(first, **update), *rows[1:])).encode()
         results_path.write_bytes(tampered_results)
@@ -509,6 +596,25 @@ def test_collect_stage_pool_resumes_and_packs_both_samplers(tmp_path, monkeypatc
     assert calls == [8, 4]
     assert receipt["sampler"] == sampler and receipt["per_task"] == {"0": {"episodes": 8, "successes": 4}}
     assert len(receipt["shard_sha256"]) == 8
+    assert receipt["progress_sha256"] == progress.version_sha256()
+    assert receipt["failure_videos"] == len(receipt["top_phi_failures"]) == 4
+    assert [entry["replica_id"] for entry in receipt["top_phi_failures"]] == [1, 1, 3, 3]
+    assert all(entry["decision"] == 7 for entry in receipt["top_phi_failures"])
+    clip = directory / receipt["top_phi_failures"][0]["video"]
+    original_clip = clip.read_bytes()
+    clip.write_bytes(b"changed clip")
+    with pytest.raises(ValueError, match="Pilot failure video hash"):
+        recap.read_stage_pool(directory, v1, 100, locks["pools"])
+    clip.write_bytes(original_clip)
+    shard_path = directory / rows[0]["trajectory"]
+    original_shard = shard_path.read_bytes()
+    with np.load(shard_path, allow_pickle=False) as data:
+        altered = dict(data)
+    altered["eef_position"][0, 0] += .01
+    shard_path.write_bytes(trajectory_bytes(altered))
+    with pytest.raises(ValueError, match="shard or results hashes"):
+        recap.read_stage_pool(directory, v1, 100, locks["pools"])
+    shard_path.write_bytes(original_shard)
     pool = recap.read_stage_pool(directory, v1, 100, locks["pools"])
     if sampler == "euler":
         with pytest.raises(ValueError, match="requires a Flow-SDE seed pool"):
@@ -516,7 +622,7 @@ def test_collect_stage_pool_resumes_and_packs_both_samplers(tmp_path, monkeypatc
     else:
         assert pool == recap.read_stage_pool(directory, v1, 100, locks["pools"], require_flow_sde=True)
     stats = {}
-    for mode in ("rft", "recap"):
+    for mode in ("rft", *protocols.RECAP_VARIANTS):
         pack_path = tmp_path / f"{mode}.zip"
         stats[mode] = modal_posttrain.build_rollout_pack([], mode, pack_path, stage_pool=pool)
         with ZipFile(pack_path) as pack:
@@ -524,7 +630,7 @@ def test_collect_stage_pool_resumes_and_packs_both_samplers(tmp_path, monkeypatc
         replay = recap.RecapReplay(tmp_path / mode, successes_only=mode == "rft")
         assert bool(replay.sample(1, np.random.default_rng(0)))
         assert len(replay.episodes) == (4 if mode == "rft" else 8)
-    assert stats["rft"]["pool_sha256"] == stats["recap"]["pool_sha256"] == pool[1]
+    assert all(item["pool_sha256"] == pool[1] for item in stats.values())
     gate_path = tmp_path / "gate.npz"
     recap.pack_gate_decisions(pool[0], gate_path)
     with np.load(gate_path) as decisions:
@@ -586,8 +692,9 @@ def test_stage_gates_compare_ema_proposals_on_the_same_noise(tmp_path, tiny_mode
     assert metrics["mean_abs_good_bad_action_delta"] == metrics["mean_abs_good_null_action_delta"]
 
 
+@pytest.mark.parametrize("variant", protocols.RECAP_VARIANTS)
 @pytest.mark.parametrize("zero_passes", [False, True], ids=["zero-update", "label-flip"])
-def test_stage_gate_failure_never_publishes_latest(tmp_path, monkeypatch, synthetic_replay, zero_passes):
+def test_stage_gate_failure_never_publishes_latest(tmp_path, monkeypatch, synthetic_replay, zero_passes, variant):
     from scripts import posttrain
 
     base, _, rollouts, data = synthetic_replay
@@ -595,7 +702,11 @@ def test_stage_gate_failure_never_publishes_latest(tmp_path, monkeypatch, synthe
     replay = SimpleNamespace(ends=[1], shards=[], fingerprint="pool", counts={0: 1},
                              sample=lambda count, _: [sample] * count)
     monkeypatch.setattr(recap, "RecapReplay", lambda _: replay)
-    monkeypatch.setattr(recap, "prepare_recap", lambda *args, **kwargs: {})
+    def prepare(*_, **kwargs):
+        assert kwargs["variant"] == variant
+        return {}
+
+    monkeypatch.setattr(recap, "prepare_recap", prepare)
 
     def measure(*_, **kwargs):
         assert kwargs["conditioned"]
@@ -603,7 +714,7 @@ def test_stage_gate_failure_never_publishes_latest(tmp_path, monkeypatch, synthe
         return dict(zero_update_bit_identical=True, label_flip_passed=False, mean_abs_good_bad_action_delta=0.)
 
     monkeypatch.setattr(recap, "ActionGates", lambda *_: SimpleNamespace(zero_update=zero_passes, measure=measure))
-    args = SimpleNamespace(base=f"tiny:{base}", out=tmp_path / "worker", stage_pool=True, mode="recap",
+    args = SimpleNamespace(base=f"tiny:{base}", out=tmp_path / "worker", stage_pool=True, mode=variant,
                            gate_pack=tmp_path / "gate-decisions.npz",
                            device="cpu", seed=0, label_dropout=.2, label_lr=.001, demo_cache=None,
                            demo_episodes_from_base=False, demo_frac=0., rollouts=[rollouts], value_steps=1,

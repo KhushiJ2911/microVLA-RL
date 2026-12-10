@@ -1,0 +1,8 @@
+Implemented all four Stage 1 fixes.
+
+- **W&B and GPU budget.** Each critic fold now computes held-out loss once, using its final scoring pass in every W&B mode. `compute.json` records measured GPU time, rollout packing time, and estimated cost. The launcher still uses measured GPU time to enforce the 3,600-second cap. [Launcher regression tests](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_stage_wandb.py:176)
+- **Action-gate evidence.** Practice and final admission require zero-update parity and finite movement. Every trained RECAP deployment at the common or tuned rate also needs a passed label flip and a finite good–bad delta of at least `0.01`. Updated the 36- and 50-arm fixtures. [Admission regression tests](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_evaluate.py:811)
+- **Practice lineage.** The preflight checks v1, a shared pool digest, and the pilot’s demo and gate digests before submitting any rollout. [Zero-submission tests](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_evaluate.py:777)
+- **Telemetry and naming.** Fixed the pool-lock lookup and updated the docs and reports to display **RECAP + time-only progress (control)**. [Telemetry test](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_stage_wandb.py:313) · [Usage docs](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/docs/usage.md:164)
+
+The byte-invariance test exercises the real launcher and training worker through an in-process Modal transport. No project code, tests, or Modal jobs were run.

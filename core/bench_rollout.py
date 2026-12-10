@@ -10,7 +10,7 @@ from core.common import MICROVLA_ROOT, V1_CHECKPOINT
 from core.rollout import index_range, job_key, make_jobs
 from infra.modal_app import (MOUNTED_CHECKPOINT, RolloutConfig, modal, rollout_function,
                              rollout_reservation, slim_checkpoint)
-from infra.spend import DEFAULT_CAP, reserve
+from infra.spend import DEFAULT_CAP, assert_no_failure, reserve
 
 
 ARMS = ("cpu2-old", "cpu2-on-demand", "cpu8-vector", "gpu-vector")
@@ -27,6 +27,7 @@ def run_arm(config, spec, checkpoint, jobs, shard_size, max_containers, spend_ca
         with reserve(spend_cap, rollout_reservation(config, len(group)), app_name=app.name) as receipt:
             durations = []
             with modal.enable_output(), app.run():
+                assert_no_failure()
                 for outputs, seconds, renderer in remote.starmap(group, order_outputs=False):
                     durations.append(seconds)
                     worker_seconds += seconds

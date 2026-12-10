@@ -1,0 +1,5 @@
+Both `pilot-a` reuse paths now require `demo-progress.json` to record the pinned repository and revision and match all ten manifest filenames, sizes, and SHA-256 digests. Missing or mismatched provenance triggers a fresh audit, even when the receipt matches the old report. [Validator](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/core/stage_preflight.py:31) · [Runner](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/scripts/stage1_runner.py:172)
+
+Updated the runner fixture to emit a pinned report and added a regression test covering legacy reports with and without a matching receipt. Both cases assert that the audit reruns and replaces the report and receipt. [Regression test](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_stage1_runner.py:286)
+
+No tests, runner commands, or Modal jobs were run.

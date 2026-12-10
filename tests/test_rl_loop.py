@@ -1,4 +1,4 @@
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -14,6 +14,7 @@ from methods import grpo
 from infra import modal_app
 from infra import modal_posttrain
 from infra import modal_sft
+from infra.spend import SpendRefused
 from scripts import rl_loop
 from infra.modal_posttrain import build_rollout_pack, cached_demo_pack
 from scripts.rl_loop import SUITE, metrics_for, mixed_group_signal, run_loop, total_cost
@@ -295,7 +296,11 @@ def test_demo_pack_cache_is_shared_by_selection(tmp_path, demo_cache, monkeypatc
     assert cached_demo_pack(cache, 2, 0, selected) == (pack, selected)
 
 
-def test_modal_grpo_records_worker_batch_and_pass_config(tmp_path, monkeypatch):
+@pytest.mark.parametrize("check", [False, True])
+def test_modal_grpo_records_config_or_blocks_check_on_stop_marker(tmp_path, monkeypatch, check):
+    marker = tmp_path / "failure.json"
+    monkeypatch.setenv("MICROVLA_STAGE1_FAILURE", str(marker))
+
     class Image:
         def apt_install(self, *args, **kwargs):
             return self
@@ -303,11 +308,18 @@ def test_modal_grpo_records_worker_batch_and_pass_config(tmp_path, monkeypatch):
         add_local_python_source = add_local_file = apt_install
 
     def remote(settings, *args):
+        assert not check, "A stop marker appeared during setup"
         assert settings["grpo_rollout_batch"] == 128 and settings["grpo_demo_batch"] == 32
         assert settings["grpo_passes"] == 3
         return b"checkpoint", "training log", None, 1., {}
 
-    app = SimpleNamespace(name="microvla-posttrain", run=nullcontext,
+    @contextmanager
+    def cold_setup():
+        if check:
+            marker.touch()
+        yield
+
+    app = SimpleNamespace(name="microvla-posttrain", run=cold_setup,
                           function=lambda **_: lambda _: SimpleNamespace(remote=remote))
     monkeypatch.setattr(modal_app, "import_modal", lambda: SimpleNamespace(App=lambda name: app))
     monkeypatch.setattr(modal_posttrain, "read_tiny", lambda _: ({}, "digest"))
@@ -322,6 +334,11 @@ def test_modal_grpo_records_worker_batch_and_pass_config(tmp_path, monkeypatch):
     args.rollouts = [tmp_path / "shards"]
     args.rollouts[0].mkdir()
     (args.rollouts[0] / "data.npz").write_bytes(episode(0, True))
+
+    if check:
+        with pytest.raises(SpendRefused, match="blocked by .*failure.json"):
+            modal_posttrain.run_modal_posttrain(args, quiet=True, check=True)
+        return
 
     modal_posttrain.run_modal_posttrain(args, quiet=True)
     config = json.loads((args.out / "training.json").read_text())["config"]
