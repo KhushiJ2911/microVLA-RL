@@ -153,7 +153,7 @@ class Runner:
     def check_preflight(self):
         log, report = self.logs / "tests.log", self.logs / "tests.json"
         if not certified(report, source_tree_hash()):
-            raise ValueError("Preflight requires passed drawer simulator and v1 parity tests for this source tree. "
+            raise ValueError("All required preflight tests must pass on the current source tree. "
                              "Complete pilot-a to certify the current source.")
         self.check_committed_files("tests", [log, report])
 

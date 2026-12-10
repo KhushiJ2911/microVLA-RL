@@ -5,10 +5,9 @@ from pathlib import Path
 from runpy import run_path
 import time
 
-import modal
-
 from core.common import atomic_write
 from core.stage_preflight import validate_power_report
+from infra.modal_app import modal
 from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name, stage_step
 
 

@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_TESTS = (
     "tests/test_rollout.py::test_spatial_drawer_progress_uses_existing_named_bodies_and_collision_geoms",
     "tests/test_policies.py::test_tiny_matches_eval[libero_tiny/latest.pt]",
+    "tests/test_modal_submission_guards.py::test_modal_sdk_imports_use_shared_loader",
 )
 
 

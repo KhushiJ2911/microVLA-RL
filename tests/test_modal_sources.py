@@ -47,7 +47,7 @@ def test_modal_pytest_reports_required_node_outcomes_and_source(monkeypatch, tmp
         path.write_text("# original reference\n")
     monkeypatch.setattr(common, "MICROVLA_ROOT", reference)
     (tmp_path / "pyproject.toml").write_text("[project]\n")
-    drawer, parity = (test.split("::") for test in REQUIRED_TESTS)
+    drawer, *other_required = (test.split("::") for test in REQUIRED_TESTS)
     edit_during_pytest = None
 
     def case(test, result=""):
@@ -61,7 +61,7 @@ def test_modal_pytest_reports_required_node_outcomes_and_source(monkeypatch, tmp
                       "MISSING": "", "AMBIGUOUS": case(drawer) * 2}[drawer_result]
         report.write_text(f"""<testsuites><testsuite>
             {drawer_xml}
-            {case(parity)}
+            {''.join(case(test) for test in other_required)}
             <testcase><skipped type="pytest.skip" message="v1 missing"/></testcase>
             <testcase><skipped type="pytest.skip" message="v1 missing"/></testcase>
             <testcase><skipped type="pytest.xfail" message="expected failure"/></testcase>
@@ -74,7 +74,9 @@ def test_modal_pytest_reports_required_node_outcomes_and_source(monkeypatch, tmp
     monkeypatch.setattr(modal_tests.subprocess, "run", run)
     result, _, skips = modal_tests.run_pytest(["-q"], root=tmp_path)
     assert result["exit_code"] == 0
-    assert result["required_tests"] == dict(zip(REQUIRED_TESTS, (drawer_result, "PASSED"), strict=True))
+    expected = dict.fromkeys(REQUIRED_TESTS, "PASSED")
+    expected[REQUIRED_TESTS[0]] = drawer_result
+    assert result["required_tests"] == expected
     expected_skips = {"v1 missing": 2, "demo cache missing": 1}
     if drawer_result == "SKIPPED":
         expected_skips["renderer missing"] = 1
