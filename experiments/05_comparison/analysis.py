@@ -11,25 +11,28 @@ import sys
 import numpy as np
 from scipy.stats import t as student_t
 
-from core import protocols, stage_audit, stage_evidence, stage_wandb
+from core import protocols, stage_audit, stage_evidence, stage_exclusions, stage_wandb
 from core.envs import bench
 from core.rollout import FIRST_FRAME_FIELD, SETTLED_FIELDS, atomic_bytes
 from infra.spend import DEFAULT_CAP, stage_step
 
 
 FAMILY = (("sft-continue", "v1"), ("rft", "v1"), ("recap", "v1"), ("recap", "rft"), ("sft-continue", "rft"))
-DENSE_FAMILY = (("recap-dense", "recap"), ("recap-dense", "recap-time-potential"))
-ANALYSIS_SEEDS = protocols.STAGE_SEEDS[1:]
+ANALYSIS_SEEDS = protocols.ANALYSIS_SEEDS
 BOOTSTRAP_SEED = 2026121004
 BOOTSTRAP_REPLICATES = 10_000
 ALPHA = .05
 
 
-def paired_seed_statistics(differences):
+def paired_seed_statistics(differences, *, test=True):
     n = len(differences)
     estimate, tau = mean(differences), stdev(differences)
     se, df = tau / math.sqrt(n), n - 1
     half_width = float(student_t.ppf(1 - ALPHA / 2, df)) * se
+    stats = dict(estimate=estimate, tau_hat=tau, df=df,
+                 conditional_seed_t_ci95=[estimate - half_width, estimate + half_width])
+    if not test:
+        return stats
     if se:
         t = estimate / se
         p = float(2 * student_t.sf(abs(t), df))
@@ -37,8 +40,7 @@ def paired_seed_statistics(differences):
         # Use the limiting result with zero variance. Mark infinite t explicitly in valid JSON.
         t = "inf" if estimate > 0 else "-inf" if estimate < 0 else 0.
         p = 0. if estimate else 1.
-    return dict(estimate=estimate, tau_hat=tau, df=df, t=t, p=p,
-                conditional_seed_t_ci95=[estimate - half_width, estimate + half_width])
+    return dict(stats, t=t, p=p)
 
 
 def holm(p_values):
@@ -109,9 +111,8 @@ def descriptive_statistics(rows):
                           strict_success_rate=strict / n if strict is not None else None,
                           raw_minus_persistent=drop, a2_flag=flag)
         method = episodes[0].get("method", arm.partition(":")[0])
-        if method in ("recap-time-potential", "recap-time-potential-tuned"):
-            label = protocols.TIME_ONLY_CONTROL_LABEL
-            stats[arm]["label"] = f"{label} (tuned recipe)" if method.endswith("-tuned") else label
+        if method == "recap-time-potential":
+            stats[arm]["label"] = protocols.TIME_ONLY_CONTROL_LABEL
     return stats
 
 
@@ -138,39 +139,46 @@ def contrast_effects(by_task, method, comparator, seeds):
         ], dtype=np.int8) for task, outcomes in sorted(by_task.items())}
 
 
-def contrast(by_task, method, comparator, seeds, replicates):
+def contrast(by_task, method, comparator, seeds, replicates, *, test=True):
     effects = contrast_effects(by_task, method, comparator, seeds)
     per_seed = {}
     for index, seed in enumerate(seeds):
         task_means = {str(task): float(values[index].mean()) for task, values in effects.items()}
         only_method = sum(int(np.count_nonzero(values[index] == 1)) for values in effects.values())
         only_comparator = sum(int(np.count_nonzero(values[index] == -1)) for values in effects.values())
-        per_seed[str(seed)] = dict(d_s=mean(task_means.values()), per_task=task_means,
-                                   only_method=only_method, only_comparator=only_comparator,
-                                   mcnemar_exact_p=bench.mcnemar(only_method, only_comparator))
-    stats = paired_seed_statistics([entry["d_s"] for entry in per_seed.values()])
+        entry = dict(d_s=mean(task_means.values()), per_task=task_means,
+                     only_method=only_method, only_comparator=only_comparator)
+        if test:
+            entry["mcnemar_exact_p"] = bench.mcnemar(only_method, only_comparator)
+        per_seed[str(seed)] = entry
+    stats = paired_seed_statistics([entry["d_s"] for entry in per_seed.values()], test=test)
     return dict(method=method, comparator=comparator, per_seed=per_seed,
                 per_task={str(task): float(values.mean()) for task, values in effects.items()},
                 seeds_and_starts_bootstrap_ci95=bootstrap_ci(list(effects.values()), replicates), **stats)
 
 
-def analyze(rows, expected_starts, *, seeds=ANALYSIS_SEEDS, replicates=BOOTSTRAP_REPLICATES, learning_rates=None):
+def analyze(rows, expected_starts, *, seeds=ANALYSIS_SEEDS, replicates=BOOTSTRAP_REPLICATES, learning_rates=None,
+            failures=()):
     if learning_rates is None:
         learning_rates = dict.fromkeys(protocols.STAGE_METHODS, protocols.STAGE_LRS[0])
-    arms = protocols.stage_final_arm_ids(learning_rates, seeds)
+    excluded = stage_exclusions.excluded_variants(failures)
+    available = (set(learning_rates) - excluded) | {"v1"}
+    arms = protocols.stage_final_arm_ids(learning_rates, seeds, excluded=excluded)
     outcomes, voided, valid_rows = paired_outcomes(rows, expected_starts, arms)
-    comparisons = []
-    for name, family in (("main", FAMILY), ("D", DENSE_FAMILY)):
-        stats = [contrast(outcomes, method, comparator, seeds, replicates) for method, comparator in family]
-        for i, (comparison, adjusted) in enumerate(zip(stats, holm([item["p"] for item in stats]), strict=True), 1):
-            comparison.update(family=name, p_holm=adjusted, equivalence_claimed=False,
-                              verdict=("inconclusive" if adjusted >= ALPHA else
-                                       "win" if comparison["estimate"] > 0 else "loss"))
-            if name == "D":
-                comparison.update(id=f"D{i}", interpretation=("dense vs sparse" if i == 1 else
-                                                               f"dense vs {protocols.TIME_ONLY_CONTROL_LABEL}"))
-        comparisons.extend(stats)
+    comparisons = [contrast(outcomes, method, comparator, seeds, replicates) for method, comparator in FAMILY
+                   if method in available and comparator in available]
+    for comparison, adjusted in zip(comparisons, holm([item["p"] for item in comparisons]), strict=True):
+        comparison.update(family="main", p_holm=adjusted, equivalence_claimed=False,
+                          verdict=("inconclusive" if adjusted >= ALPHA else
+                                   "win" if comparison["estimate"] > 0 else "loss"))
+    comparisons.extend(dict(contrast(outcomes, method, comparator, seeds, replicates, test=False),
+                            family="descriptive")
+                       for method in protocols.RECAP_VARIANTS[1:] if method in available
+                       for comparator in ("v1", "rft"))
+    exclusions = {mode: dict(status="failed gate", failures=[item for item in failures if item["variant"] == mode])
+                  for mode in sorted(excluded)}
     return dict(seeds=list(seeds), alpha=ALPHA, bootstrap_seed=BOOTSTRAP_SEED, bootstrap_replicates=replicates,
+                exclusions=exclusions, failed_gate_trials=list(failures),
                 valid_starts_per_task={str(task): len(starts) for task, starts in outcomes.items()},
                 voided_starts=voided, comparisons=comparisons, descriptive=descriptive_statistics(valid_rows))
 
@@ -184,9 +192,10 @@ def final_logging_payload(args, final, selection, report, arms, rows, expected, 
             or sha256((final / "results.jsonl").read_bytes()).hexdigest() != results_digest):
         raise ValueError("W&B requires the completed Stage 1 final evaluation")
     outcomes, _, _ = paired_outcomes(rows, expected, arms.keys())
+    pairs = [(item["method"], item["comparator"]) for item in report["comparisons"]]
     seed_cis = {(method, comparator): bootstrap_ci(
         list(contrast_effects(outcomes, method, comparator, (seed,)).values()), report["bootstrap_replicates"])
-        for method, comparator in (*FAMILY, *DENSE_FAMILY)}
+        for method, comparator in pairs}
     run, provenance, events = final_payload(args, final, selection, report, arms, seed, seed_cis)
     run_id = sha256(f"{results_digest}:{seed}".encode()).hexdigest()[:32]
     return dict(run, id=run_id, resume="allow"), provenance, events
@@ -215,6 +224,7 @@ def main(argv=None):
         return result
     final = protocols.STAGE_FINAL_OUT
     selection = protocols.read_frozen_stage_selection()
+    failures = stage_exclusions.read()
     lock_data = (final / "lock.json").read_bytes()
     lock = json.loads(lock_data)
     audit_starts = protocols.stage_audit_starts(lock)
@@ -231,11 +241,13 @@ def main(argv=None):
             or run != stage_evidence.final_run_marker(lock, sha256(arms_data).hexdigest(),
                                                        selection["sha256"], run["worker"],
                                                        audit_count=run.get("audit_count"),
-                                                       audit_seed=run.get("audit_seed"))):
+                                                       audit_seed=run.get("audit_seed"),
+                                                       exclusions_sha256=stage_exclusions.digest(failures))):
         raise ValueError("Final lock or admitted arms disagree with the Stage 1 run-id marker")
     admitted = json.loads(arms_data)
     arms = {arm["arm"]: arm for arm in admitted}
-    expected_arms = protocols.stage_final_arm_ids(selection["learning_rates"], ANALYSIS_SEEDS)
+    expected_arms = protocols.stage_final_arm_ids(selection["learning_rates"],
+                                                  excluded=stage_exclusions.excluded_variants(failures))
     if (len(arms) != len(admitted) or arms.keys() != expected_arms or arms["v1"]["sha256"] != protocols.V1_SHA256
             or any(not stage_evidence.is_digest(arm.get("sha256")) for arm in arms.values())):
         raise ValueError("Invalid admitted arm mapping for Stage 1 analysis")
@@ -254,7 +266,7 @@ def main(argv=None):
             raise ValueError(f"Final result disagrees with the admitted checkpoint for {row['arm']}")
         if type(row.get("strict_success")) is not bool or (row["strict_success"] and row.get("persistent_success") is not True):
             raise ValueError(f"Final result has invalid strict-success evidence for {row['arm']}")
-    result = analyze(rows, expected.keys(), learning_rates=selection["learning_rates"])
+    result = analyze(rows, expected.keys(), learning_rates=selection["learning_rates"], failures=failures)
     results_digest = sha256(results_data).hexdigest()
     result.update(protocol=lock["protocol"], lock_sha256=lock["sha256"], run_id=run["run_id"],
                   video_audit=stage_audit.audit_report(final, rows, audit_starts, run["run_id"],

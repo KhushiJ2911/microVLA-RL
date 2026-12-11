@@ -1,0 +1,3 @@
+Fixed S2c3. The diagnostic rejects any existing `--out` entry, including dangling symlinks, before packing inputs or reserving spend. Reports still go directly under `runs/` and are created exclusively, so a destination that appears during the fit cannot be overwritten. [Diagnostic](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/infra/modal_flip_diagnostic.py:180)
+
+Added regression coverage for an existing file, the protected demo manifest symlink, and a dangling symlink. Appended the S2c3 section to the Sol report. Tests were not run locally. [Regression tests](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_modal_flip_diagnostic.py:66) · [Sol report](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/notes/briefs/sol_s2c_report.md:45)

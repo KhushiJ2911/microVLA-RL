@@ -1,0 +1,13 @@
+S2d4 items **1, 2, and 5 are fixed** on static review.
+
+1. Evaluation converts the CLI output path to `Path` before locking it. The regression exercises both ordinary and Stage 1 evaluation with a string `--out` and checks for zero submissions. [Evaluation](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/core/evaluate.py:689) · [Regression](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_stage1_runner.py:758)
+2. The Modal preflight image excludes the live exclusion ledger and its companion files. The sampler fixture uses a temporary ledger, and the image regression checks the mount rules after archival. [Image filter](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/infra/modal_tests.py:33) · [Fixture](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_evaluate.py:148) · [Regression](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_stage1_runner.py:483)
+3. The runner archives the legacy stop only after the validated ledger contains all three sparse flip failures. The missing-`1e-4` regression checks that the original marker stays byte-for-byte intact and blocks the fit before submission. [Archival check](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/scripts/stage1_runner.py:187) · [Regression](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_stage1_runner.py:462)
+
+A7 and the usage guide both require the runner and prohibit hand edits to committed evidence. The evaluation, Modal post-training, and Modal SFT CLIs enforce the runner-marker check for destinations under `runs/stage1`. [PLAN A7](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/experiments/05_comparison/PLAN.md:490) · [Usage](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/docs/usage.md:126) · [Guard](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/core/stage_layout.py:15)
+
+All **56 pinned files** and all three lock hashes matched. With the original launcher arguments, `pilot-a` reuses nine completed fits, adopts the three sparse failures, and has **eight shaped fits** left. I traced `pilot-b` through final admission and found the earlier receipt, recipe, GPU-budget, ledger-recovery, and deployment-rate checks intact. An analysis-seed gate failure excludes the variant across all five final seeds. With sparse RECAP excluded, Holm covers the three planned main contrasts.
+
+**NOTE** — The fresh Modal certificate remains pending. `git diff --check` passed. I ran no Python, torch, tests, or Modal jobs.
+
+PASS

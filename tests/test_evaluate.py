@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core import evaluate, protocols, stage_audit, stage_evidence
+from core import evaluate, protocols, stage_audit, stage_evidence, stage_exclusions
 from infra import modal_app
 from core import rollout
 from infra import spend
@@ -146,6 +146,7 @@ def test_direct_modal_recap_canonicalizes_before_commit_and_resume(tmp_path, mod
 
 
 def stage_fixture(tmp_path, monkeypatch, final_per_task=1, audit_per_task=1):
+    monkeypatch.setattr(protocols, "STAGE_SELECTION", tmp_path / "selection.json")
     base = tmp_path / "v1.pt"
     base.write_bytes(b"v1")
     v1_digest = checkpoint_digest(base)
@@ -205,6 +206,10 @@ def final_stage(tmp_path, monkeypatch, request):
     base, locks = stage_fixture(tmp_path, monkeypatch, *params[:2])
     monkeypatch.setattr(rollout, "_encode_video", lambda *_: b"mp4")
     practice = locks["practice"]
+    out = tmp_path / "runs/stage1/final"
+    monkeypatch.setattr(protocols, "STAGE_FINAL_OUT", out)
+    monkeypatch.setattr(protocols, "REPO_ROOT", tmp_path)
+    monkeypatch.setenv("MICROVLA_STAGE1_STEP", "microvla-s1-test")
     n = len(practice["jobs"])
     common = {key: sha256(key.encode()).hexdigest() for key in stage_evidence.COMMON_DIGESTS}
     choices = dict(zip(protocols.STAGE_METHODS[:3], protocols.STAGE_LRS, strict=True))
@@ -214,14 +219,20 @@ def final_stage(tmp_path, monkeypatch, request):
 
     def arm(mode, seed, steps, lr, selection=None, recipe=None):
         path = tmp_path / f"{mode}-{seed}-{steps}-{lr}" / "latest.pt"
-        path.parent.mkdir()
+        if (mode, seed, steps) == ("sft-continue", 100, 0):
+            path = out.parent / "pilot-sft-continue-zero/latest.pt"
+        elif mode in protocols.RECAP_VARIANTS and steps:
+            path = stage_evidence.exclusion_fit_receipt(mode, seed, lr).with_name("latest.pt")
+            protocols.write_manifest(path.with_name("compute.json"), dict(gpu="L4", gpu_seconds=441.))
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(path.parent.name)
         config = dict(mode=mode, seed=seed, steps=steps, lr=lr)
         gates = dict(passed=True, decisions=64, noise_seed=0, zero_update_bit_identical=True,
                      mean_abs_action_delta_vs_v1=.02 if steps else 0.)
         if mode in protocols.RECAP_VARIANTS:
             config.update(label_lr=.001, label_dropout=.2, value_steps=300, critic_folds=5, critic_lr=.001,
-                          critic_batch_size=256, critic_feature_precision="bf16")
+                          critic_batch_size=256, critic_feature_precision="bf16", batch_size=64, ema=.999,
+                          freeze="vision+prefix", demo_frac=.25, precision="bf16", gpu_seconds_cap=3600)
             if steps:
                 gates.update(label_flip_passed=True, mean_abs_good_bad_action_delta=.01)
         protocols.write_manifest(path.with_name("training.json"), dict(
@@ -260,8 +271,12 @@ def final_stage(tmp_path, monkeypatch, request):
             pilot_scores[spec] = 161 if lr == choice or tied_sft else 155
             if mode in protocols.RECAP_VARIANTS:
                 pilot_scores[spec.replace("recap:", "recap-bad:")] = 140
-    pilot = tmp_path / "pilot.json"
+    pilot = out.parent / "pilot-practice/summary.json"
     write_summary(pilot, evaluate.stage_arms(list(pilot_scores), locks), pilot_scores, pilot_pairs)
+    anchor = "pilot-sft-continue-zero"
+    training = out.parent / anchor / "training.json"
+    protocols.write_manifest(out.parent / ".stage1-runner" / "steps" / anchor / "complete.json",
+                             dict(files={str(training.relative_to(tmp_path)): checkpoint_digest(training)}))
     selection = tmp_path / "stage1/selection.json"
     monkeypatch.setattr(protocols, "STAGE_SELECTION", selection)
     plan = tmp_path / "PLAN.md"
@@ -270,13 +285,14 @@ def final_stage(tmp_path, monkeypatch, request):
     evidence = ["--pilot-summary", str(pilot), "--sampler-summary", str(sampler)]
     freeze = ["freeze-selection", "--locks", str(tmp_path / "locks"), "--wandb", "disabled", *evidence]
     frozen = evaluate.main(freeze)
-    assert frozen["learning_rates"] == choices
+    deployed = dict(choices, **{mode: choices["recap"] for mode in protocols.RECAP_VARIANTS[1:]})
+    assert frozen["learning_rates"] == deployed
 
     specs = [base]
     summaries = []
-    for seed in protocols.STAGE_SEEDS[1:]:
+    for seed in protocols.ANALYSIS_SEEDS:
         scores = {base: 160}
-        for recipe, (mode, lr) in protocols.stage_recipes(choices).items():
+        for recipe, (mode, lr) in protocols.stage_recipes(deployed).items():
             spec = arm(mode, seed, 400, lr, selection=frozen["sha256"], recipe=recipe)
             specs.append(spec)
             scores[spec] = 140 if mode == "sft-continue" else 155
@@ -285,9 +301,12 @@ def final_stage(tmp_path, monkeypatch, request):
         path = tmp_path / f"practice-{seed}.json"
         write_summary(path, evaluate.stage_arms(list(scores), locks), scores, {})
         summaries.append(path)
+        pool = f"pool-{seed}"
+        collection = out.parent / pool / "collection-manifest.json"
+        protocols.write_manifest(collection, dict(sha256=sha256(str(seed).encode()).hexdigest()))
+        protocols.write_manifest(out.parent / ".stage1-runner" / "steps" / pool / "complete.json",
+                                 dict(files={str(collection.relative_to(tmp_path)): checkpoint_digest(collection)}))
 
-    out = tmp_path / "runs/stage1/final"
-    monkeypatch.setattr(protocols, "STAGE_FINAL_OUT", out)
     args = ["--protocol", "stage", "--lock", str(tmp_path / "locks/final.json"), "--policy", *specs,
             "--out", str(out), "--wandb", "disabled", *evidence, "--practice-summary", *map(str, summaries)]
     return SimpleNamespace(args=args, freeze=freeze, frozen=frozen, selection=selection, specs=specs, base=base,
@@ -304,23 +323,130 @@ def test_stage_pilot_requires_the_full_time_potential_lr_sweep(final_stage):
         stage_evidence.pilot_choices(summary, final_stage.locks)
 
 
+def test_a7_selects_dense_over_passing_lrs_when_sparse_is_excluded(final_stage):
+    summary = json.loads(final_stage.pilot.read_bytes())
+    failed = {"recap": set(protocols.STAGE_LRS), "recap-dense": {3e-4}}
+    failures = [dict(seed=100, variant=mode, gate="flip", lr=lr)
+                for mode, rates in failed.items() for lr in rates]
+    for arm in list(summary["checkpoints"]):
+        config = arm.get("training", {}).get("config", {})
+        if config.get("mode") == "recap" or (
+                config.get("mode") == "recap-dense" and config["steps"] == 400 and config["lr"] == 3e-4):
+            summary["checkpoints"].remove(arm)
+            del summary["arms"][arm["spec"]]
+        elif config.get("mode") == "recap-dense" and config["steps"] == 400 and arm["spec"].startswith("recap:"):
+            summary["arms"][arm["spec"]]["successes"] = 157 if config["lr"] == 1e-4 else 156
+    choices, _ = stage_evidence.pilot_choices(summary, final_stage.locks, failures=failures)
+    assert "recap" not in choices
+    assert choices["recap-dense"] == 1e-4
+    assert choices["recap-time-potential"] == 3e-4
+
+
+def test_a7_pilot_tied_labels_drop_only_that_variant(final_stage, monkeypatch, stage_failure_path):
+    selection = final_stage.selection.with_name("candidate.json")
+    monkeypatch.setattr(protocols, "STAGE_SELECTION", selection)
+
+    def tie_selected_labels(summary):
+        good = next(arm["spec"] for arm in summary["checkpoints"] if arm["spec"].startswith("recap:")
+                    and arm["training"]["config"]["mode"] == "recap"
+                    and arm["training"]["config"]["lr"] == 3e-4)
+        summary["arms"][good.replace("recap:", "recap-bad:")].update(summary["arms"][good])
+
+    rewrite_manifest(final_stage.pilot, tie_selected_labels, reseal=True)
+    frozen = evaluate.main(final_stage.freeze)
+    assert "recap" not in frozen["learning_rates"]
+    failure, = stage_exclusions.read(locks=final_stage.locks)
+    assert (failure["variant"], failure["lr"], failure["gate"]) == ("recap", 3e-4, "good>bad")
+    assert failure["values"] == dict(good_successes=161, bad_successes=161, starts=200)
+    assert not stage_failure_path.exists()
+
+
+def test_a7_ledger_reconstructs_selected_failed_label_gate_from_practice(final_stage):
+    pilot = json.loads(final_stage.pilot.read_bytes())
+    own = next(arm["spec"] for arm in pilot["checkpoints"] if arm["spec"].startswith("recap:")
+               and arm["training"]["config"]["mode"] == "recap-dense"
+               and arm["training"]["config"]["lr"] == 3e-5)
+    pilot["arms"][own.replace("recap:", "recap-bad:")].update(pilot["arms"][own])
+    pilot["sha256"] = protocols.manifest_sha256(pilot)
+    data = protocols.manifest_bytes(pilot)
+    final_stage.pilot.write_bytes(data)
+    item = stage_exclusions.event("recap-dense", 3e-5, 100, stage_exclusions.LABEL_GATE,
+                                  dict(good_successes=155, bad_successes=155, starts=200), final_stage.pilot, data)
+    path = stage_exclusions.ledger_path()
+    sealed = stage_exclusions.ledger_bytes([item])
+    path.write_bytes(sealed)
+    path.with_suffix(".sha256").write_text(sha256(sealed).hexdigest() + "\n")
+    with pytest.raises(ValueError, match="exclusion event disagrees with its receipt"):
+        stage_exclusions.read(locks=final_stage.locks)
+
+
+@pytest.mark.parametrize("seed", [100, 0])
+def test_a7_ledger_rejects_alternate_practice_summary_at_deployed_rate(final_stage, tmp_path, seed):
+    gate = stage_exclusions.LABEL_GATE
+    mode = "recap-dense"
+    lr = final_stage.frozen["learning_rates"][mode]
+    canonical = stage_evidence.exclusion_receipt(mode, seed, lr, gate)
+    if seed == 0:
+        protocols.write_manifest(canonical, json.loads(final_stage.summaries[0].read_bytes()))
+    passing = canonical.read_bytes()
+    summary = json.loads(passing)
+    good = next(arm["spec"] for arm in summary["checkpoints"] if arm["spec"].startswith("recap:")
+                and arm["training"]["config"]["mode"] == mode and arm["training"]["config"]["lr"] == lr
+                and arm["training"]["completed_steps"] == 400)
+    summary["arms"][good.replace("recap:", "recap-bad:")].update(summary["arms"][good])
+    summary["sha256"] = protocols.manifest_sha256(summary)
+    alternate = tmp_path / "alternate-practice/summary.json"
+    protocols.write_manifest(alternate, summary)
+    assert (mode, lr) in stage_evidence.practice_failure_values(summary, alternate, final_stage.locks, seed, failures=())
+    wins = summary["arms"][good]["successes"]
+    values = dict(good_successes=wins, bad_successes=wins, starts=summary["planned_starts"])
+    event = stage_exclusions.event(mode, lr, seed, gate, values, alternate, alternate.read_bytes())
+    path = stage_exclusions.ledger_path()
+    sealed = stage_exclusions.ledger_bytes([event])
+    path.write_bytes(sealed)
+    path.with_suffix(".sha256").write_text(sha256(sealed).hexdigest() + "\n")
+    with pytest.raises(ValueError, match="expected canonical"):
+        stage_exclusions.read(locks=final_stage.locks)
+    assert canonical.read_bytes() == passing
+
+
+@pytest.mark.parametrize("common_passes", [True, False])
 @pytest.mark.parametrize("final_stage", [(1, 1, True)], indirect=True)
-def test_stage_final_uses_common_lr_and_admits_up_to_50_with_gated_tuned_recipes(final_stage, modal_workers, tmp_path):
+def test_a7_shaped_practice_applies_gates_at_the_deployment_rate(final_stage, common_passes):
+    summary = json.loads(final_stage.pilot.read_bytes())
+    dense = {arm["training"]["config"]["lr"]: arm["spec"] for arm in summary["checkpoints"]
+             if arm["spec"].startswith("recap:") and arm["training"]["completed_steps"] == 400
+             and arm["training"]["config"]["mode"] == "recap-dense"}
+    own, common = dense[1e-4], dense[3e-4]
+    summary["arms"][own.replace("recap:", "recap-bad:")].update(summary["arms"][own])
+    if not common_passes:
+        summary["arms"][common.replace("recap:", "recap-bad:")].update(summary["arms"][common])
+    flags, failures = {}, {}
+    choices, _ = stage_evidence.pilot_choices(summary, final_stage.locks, gate_flags=flags, label_failures=failures)
+    assert own not in flags
+    assert flags[common] == dict(collapse=True, good_beats_bad=common_passes)
+    if common_passes:
+        assert choices["recap-dense"] == 3e-4 and not failures
+    else:
+        assert "recap-dense" not in choices and set(failures) == {("recap-dense", 3e-4)}
+
+
+@pytest.mark.parametrize("final_stage", [(1, 1, True)], indirect=True)
+def test_stage_final_uses_one_common_lr_checkpoint_per_variant_and_seed(final_stage, modal_workers, tmp_path):
     seed_summary = json.loads(final_stage.summaries[0].read_bytes())
     checkpoints = seed_summary["checkpoints"]
     recipes = {arm["training"]["recipe"]: arm["training"]["config"]["lr"] for arm in checkpoints
                if "training" in arm and not arm["spec"].startswith("recap-bad:")}
-    assert len(checkpoints) == 13
+    assert len(checkpoints) == 9
     assert recipes == {"sft-continue": 3e-5, "rft": 1e-4, "recap": 3e-4,
-                       "recap-dense": 3e-4, "recap-time-potential": 3e-4,
-                       "recap-dense-tuned": 1e-4, "recap-time-potential-tuned": 3e-5}
-    tuned_bad = next(arm["spec"] for arm in checkpoints if arm["spec"].startswith("recap-bad:")
-                     and arm["training"]["recipe"] == "recap-time-potential-tuned")
+                       "recap-dense": 3e-4, "recap-time-potential": 3e-4}
+    time_bad = next(arm["spec"] for arm in checkpoints if arm["spec"].startswith("recap-bad:")
+                    and arm["training"]["recipe"] == "recap-time-potential")
     practice_args = seed_practice_args(final_stage, tmp_path)
     with pytest.raises(ValueError, match="matching RECAP bad-label arms"):
-        evaluate.main([arg for arg in practice_args if arg != tuned_bad])
+        evaluate.main([arg for arg in practice_args if arg != time_bad])
     assert modal_workers.calls == []
-    missing = next(spec for spec in final_stage.specs if "recap-time-potential-0-400-3e-05" in spec)
+    missing = next(spec for spec in final_stage.specs if "/recap-time-potential-0/" in spec)
     with pytest.raises(ValueError, match="all frozen analysis recipes"):
         evaluate.main([arg for arg in final_stage.args if arg != missing])
     assert modal_workers.calls == []
@@ -331,30 +457,30 @@ def test_stage_final_uses_common_lr_and_admits_up_to_50_with_gated_tuned_recipes
     assert modal_workers.calls == []
     spend.stage_failure_path().unlink()
     result = evaluate.main(final_stage.args)
-    assert len(result["checkpoints"]) == 50
-    assert all(len(shard[0]) == 50 for _, shard, _ in modal_workers.calls)
-    assert {arm["arm"] for arm in result["checkpoints"] if "-tuned:" in arm["arm"]} == {
-        f"recap-{variant}-tuned:{seed}" for variant in ("dense", "time-potential") for seed in range(7)}
+    assert len(result["checkpoints"]) == 26
+    assert all(len(shard[0]) == 26 for _, shard, _ in modal_workers.calls)
+    assert {arm["arm"] for arm in result["checkpoints"]} == protocols.stage_final_arm_ids(recipes)
 
 
-def test_stage_final_keeps_36_arms_together_and_voids_whole_start(final_stage, modal_workers):
+def test_stage_final_keeps_26_arms_together_and_voids_whole_start(final_stage, modal_workers):
     out, args = final_stage.out, final_stage.args
-    modal_workers.mismatch = (0, "recap:6")
+    modal_workers.mismatch = (0, "recap:4")
     summary = evaluate.main(args)
     assert len(modal_workers.calls) == 10
-    assert all(len(shard) == 1 and len(shard[0]) == 36 for _, shard, _ in modal_workers.calls)
+    assert all(len(shard) == 1 and len(shard[0]) == 26 for _, shard, _ in modal_workers.calls)
     assert modal_workers.timeouts == [modal_app.STAGE_EVALUATION_TIMEOUT]
-    assert len(modal_workers.mounts) == 36
+    assert len(modal_workers.mounts) == 26
     assert summary["voided_starts"] == 1 and summary["voided_by_reason"] == {"first_frame_sha256": 1}
     assert all(arm["episodes"] == 9 for arm in summary["arms"].values())
+    assert all(pair["mcnemar_exact_p"] is None for pair in summary["paired"].values())
     rows = [json.loads(line) for line in (out / "results.jsonl").read_text().splitlines()]
     first_start = [row for row in rows if row["task_id"] == 0]
-    assert len(first_start) == 36 and all(row["voided"] for row in first_start)
+    assert len(first_start) == 26 and all(row["voided"] for row in first_start)
     assert len({tuple(row["noise_sha256"]) for row in first_start}) == 1
     assert all(row["policy_spec"].endswith("@beta=1.0") for row in rows if row["arm"].startswith("recap:"))
     assert summary["selection_sha256"] == final_stage.frozen["sha256"]
     practice_digests = {str(seed): json.loads(path.read_bytes())["sha256"]
-                        for seed, path in zip(protocols.STAGE_SEEDS[1:], final_stage.summaries, strict=True)}
+                        for seed, path in zip(protocols.ANALYSIS_SEEDS, final_stage.summaries, strict=True)}
     for arm in summary["checkpoints"]:
         if arm["arm"] != "v1":
             assert arm["practice_summary_sha256"] == practice_digests[arm["arm"].split(":")[1]]
@@ -411,21 +537,21 @@ def test_final_audit_records_locked_starts_and_publishes_write_once(final_stage,
         patch.setattr(stage_audit, "atomic_bytes", interrupt_second_clip)
         with pytest.raises(RuntimeError, match="interrupted clip publication"):
             evaluate.main(args)
-    assert modal_workers.apps == ["microvla-rl"] * 20
+    assert modal_workers.apps == ["microvla-s1-test"] * 20
     for (_, (bundle,), config), estimate in zip(modal_workers.calls, modal_workers.reservations, strict=True):
         job = bundle[0][1]
         recorded = (job["task_id"], job["init"][1]) in audit_starts
-        assert len(bundle) == 36 and any(job["_arm"] == "v1" for _, job in bundle)
+        assert len(bundle) == 26 and any(job["_arm"] == "v1" for _, job in bundle)
         assert all(bool(job.get("video")) == recorded for _, job in bundle)
         base = modal_app.rollout_reservation(config, 1, modal_app.STAGE_EVALUATION_TIMEOUT)
-        extra = spend.MARGIN * 36 * modal_app.AUDIT_RECORDING_SECONDS_PER_EPISODE * config.hourly_cost / 3600
+        extra = spend.MARGIN * 26 * modal_app.AUDIT_RECORDING_SECONDS_PER_EPISODE * config.hourly_cost / 3600
         assert estimate == pytest.approx(base + (extra if recorded else 0))
 
     primary = {path: path.read_bytes() for path in [
         out / "results.jsonl", out / "summary.json", out / "commits/results.jsonl"]}
     rows = [json.loads(line) for line in primary[out / "results.jsonl"].splitlines()]
     recorded_rows = [row for row in rows if row.get("video")]
-    assert len(recorded_rows) == 360 and sum(row["arm"] == "v1" for row in recorded_rows) == 10
+    assert len(recorded_rows) == 260 and sum(row["arm"] == "v1" for row in recorded_rows) == 10
     assert sum(not row["success"] for row in recorded_rows) == 5
     assert {(row["task_id"], row["start"]) for row in recorded_rows} == audit_starts
     assert all(row["video_sha256"] == sha256((out / "commits" / row["video"]).read_bytes()).hexdigest()
@@ -448,7 +574,7 @@ def test_final_audit_records_locked_starts_and_publishes_write_once(final_stage,
         atomic_bytes(path, data)
 
     monkeypatch.setattr(stage_audit, "atomic_bytes", track_clip)
-    assert evaluate.main(args)["audit_recording"] == dict(starts=10, episodes=360)
+    assert evaluate.main(args)["audit_recording"] == dict(starts=10, episodes=260)
     assert writes == [index_path.parent / entry["video"] for entry in index["episodes"][1:]]
     writes.clear()
     damaged = index_path.parent / index["episodes"][0]["video"]
@@ -492,13 +618,14 @@ def test_stage_final_stays_incomplete_if_a_reference_clip_fails_verification(
 @pytest.mark.parametrize("final_stage", [(4, 4)], indirect=True)
 def test_stage_analysis_refuses_missing_reference_clip_after_publication(final_stage, modal_workers):
     summary = evaluate.main(final_stage.args)
-    assert summary["audit_recording"] == dict(starts=40, episodes=1440)
+    expected_recordings = 40 * len(final_stage.specs)
+    assert summary["audit_recording"] == dict(starts=40, episodes=expected_recordings)
     out = final_stage.out
     results = out / "results.jsonl"
     report = out / "analysis.json"
     args = ["--results", str(results), "--out", str(report), "--wandb", "disabled"]
     analysis = import_module("experiments.05_comparison.analysis")
-    assert analysis.main(args)["video_audit"]["recorded_episodes"] == 1440
+    assert analysis.main(args)["video_audit"]["recorded_episodes"] == expected_recordings
     rows = [json.loads(line) for line in results.read_bytes().splitlines()]
     reference = next(row for row in rows if row["arm"] == "v1" and row.get("video"))
     (out / "commits" / reference["video"]).unlink()
@@ -630,7 +757,7 @@ def test_stage_final_refuses_damaged_committed_clip_before_resuming(final_stage,
     assert len(modal_workers.calls) == 1
     commits = out / "commits"
     rows = [json.loads(line) for line in (commits / "results.jsonl").read_bytes().splitlines()]
-    assert len(rows) == len(final_stage.specs) == 36
+    assert len(rows) == len(final_stage.specs) == 26
     reference, = (row for row in rows if row["arm"] == "v1")
     source = commits / reference["video"]
     if damage == "missing":
@@ -754,7 +881,7 @@ def test_stage_training_checks_selection_sidecar_before_packing(final_stage, tmp
 
 
 @pytest.mark.parametrize("final_stage", [(1, 1, True)], indirect=True)
-def test_stage_launcher_enforces_primary_and_tuned_lr_before_packing(final_stage, tmp_path, monkeypatch):
+def test_stage_launcher_enforces_frozen_lr_before_packing(final_stage, tmp_path, monkeypatch):
     from infra import modal_posttrain
 
     class ReachedPack(Exception):
@@ -767,12 +894,43 @@ def test_stage_launcher_enforces_primary_and_tuned_lr_before_packing(final_stage
     args = ["--base", final_stage.base, "--mode", "recap-dense", "--out", str(tmp_path / "fit"),
             "--locks", str(tmp_path / "locks"), "--pool", "pool", "--gate-decisions", "practice",
             "--steps", "400", "--batch-size", "64", "--ema", ".999", "--freeze", "vision+prefix"]
-    for extension in (["--lr", "3e-4"], ["--lr", "1e-4", "--tuned-recipe"]):
-        with pytest.raises(ReachedPack):
-            modal_posttrain.main([*args, *extension])
-    for extension in (["--lr", "1e-4"], ["--lr", "3e-4", "--tuned-recipe"]):
-        with pytest.raises(ValueError, match="frozen Stage 1 selection"):
-            modal_posttrain.main([*args, *extension])
+    with pytest.raises(ReachedPack):
+        modal_posttrain.main([*args, "--lr", "3e-4"])
+    with pytest.raises(ValueError, match="frozen Stage 1 selection"):
+        modal_posttrain.main([*args, "--lr", "1e-4"])
+
+
+@pytest.mark.parametrize("mode, seconds, movement, flip, stop", [
+    ("recap", 1, .02, .007, False), ("rft", 1, .02, .007, True), ("recap", 3601, .02, .007, True),
+    ("recap", 1, None, None, True), ("recap", 1, math.inf, .007, True),
+    ("recap", 1, .02, None, False),
+])
+def test_a7_only_recap_flip_failures_within_budget_are_excludable(
+        tmp_path, stage_failure_path, mode, seconds, movement, flip, stop):
+    from infra.modal_posttrain import stage_fit_gate
+
+    gates = dict(passed=False, reason=stage_evidence.FLIP_FAILURE_REASON, label_flip_passed=False,
+                 zero_update_bit_identical=True, mean_abs_good_bad_action_delta=flip,
+                 mean_abs_action_delta_vs_v1=movement)
+    gate = stage_fit_gate(tmp_path, dict(gates=gates, completed_steps=400), None, seconds, 400,
+                          excludable_mode=mode)
+    assert gate["passed"] is False
+    assert stage_failure_path.exists() == stop
+
+
+@pytest.mark.parametrize("seed", [5, 6])
+def test_a7_smoke_training_rejects_reserved_seeds_before_packing(final_stage, tmp_path, monkeypatch, seed):
+    from infra import modal_posttrain
+
+    monkeypatch.setattr(modal_posttrain, "read_tiny", lambda *_: pytest.fail("attempted to pack a reserved seed"))
+    out = tmp_path / "smoke"
+    args = ["--base", final_stage.base, "--mode", "rft", "--out", str(out), "--locks", str(tmp_path / "locks"),
+            "--pool", "pool", "--demo-cache", "demos", "--smoke-gates", "--seed", str(seed),
+            "--steps", "400", "--batch-size", "64", "--ema", ".999", "--freeze", "vision+prefix"]
+    assert str(seed) in final_stage.locks["pools"]["pools"]
+    with pytest.raises(ValueError, match="Training requires a Stage 1 pilot or analysis seed"):
+        modal_posttrain.main(args)
+    assert not out.exists()
 
 
 def test_stage_runner_reuses_committed_fit_before_packing(final_stage, tmp_path, monkeypatch):
@@ -863,8 +1021,8 @@ def test_stage_practice_rejects_an_unpinned_reference_before_submission(final_st
     ("recap-dense", "noise_seed", False, "64 decisions and noise seed 0"),
     ("recap-dense", "mean_abs_good_bad_action_delta", .009, "passed label flip"),
     ("recap-time-potential", "mean_abs_good_bad_action_delta", None, "passed label flip"),
-    ("recap-dense-tuned", "label_flip_passed", False, "passed label flip"),
-    ("recap-time-potential-tuned", "mean_abs_good_bad_action_delta", "0.01", "passed label flip"),
+    ("recap-dense", "label_flip_passed", False, "passed label flip"),
+    ("recap-time-potential", "mean_abs_good_bad_action_delta", "0.01", "passed label flip"),
 ])
 def test_stage_rejects_incomplete_action_gates_before_practice_and_final_spend(
         final_stage, tmp_path, modal_workers, recipe, field, value, reason):
@@ -980,10 +1138,44 @@ def test_stage_pilot_checks_all_arm_lineage_before_submission(final_stage, tmp_p
     assert modal_workers.calls == [] and not out.exists()
 
 
+@pytest.mark.parametrize("all_rates", [False, True])
+def test_a7_direct_pilot_practice_blocks_excluded_trial_before_submission(final_stage, tmp_path, modal_workers, all_rates):
+    summary = json.loads(final_stage.pilot.read_bytes())
+    sparse = [arm for arm in summary["checkpoints"] if arm["spec"].startswith("recap:")
+              and arm["training"]["config"]["mode"] == "recap"]
+    trials = [arm for arm in sparse if arm["training"]["completed_steps"] == 400]
+    blocked = next(arm for arm in sparse if arm["training"]["completed_steps"] == 0) if all_rates else trials[0]
+    kind, checkpoint, beta = evaluate.tiny_spec_parts(blocked["spec"])
+    copy = tmp_path / "alternate-fit/latest.pt"
+    copy.parent.mkdir()
+    copy.write_bytes(checkpoint.read_bytes())
+    copy.with_name("training.json").write_bytes(checkpoint.with_name("training.json").read_bytes())
+    events = []
+    for arm in (trials if all_rates else trials[:1]):
+        failed = arm["training"]
+        failed.update(qualifying=False)
+        failed["gates"].update(passed=False, reason=stage_evidence.FLIP_FAILURE_REASON,
+                               label_flip_passed=False, mean_abs_good_bad_action_delta=.007)
+        lr = failed["config"]["lr"]
+        path = stage_evidence.exclusion_fit_receipt("recap", 100, lr)
+        path.with_name("latest.pt").unlink()
+        path.write_bytes(protocols.manifest_bytes(failed))
+        events.append(stage_evidence.canonical_exclusion_event("recap", 100, lr, stage_exclusions.FLIP_GATE,
+                                                                 final_stage.locks))
+    stage_exclusions.record(events, locks=final_stage.locks)
+    out = tmp_path / "direct-pilot"
+    args = ["--protocol", "stage", "--lock", str(tmp_path / "locks/practice.json"),
+            "--policy", final_stage.base, evaluate.tiny_policy_spec(kind, copy, beta), "--out", str(out),
+            "--wandb", "disabled"]
+    with pytest.raises(ValueError, match="pilot practice arm is excluded by the gate ledger"):
+        evaluate.main(args)
+    assert modal_workers.calls == [] and not out.exists()
+
+
 @pytest.mark.parametrize("failure, reason", [
     ("sft-continue", "collapse gate failed"), ("rft", "collapse gate failed"), ("recap", "collapse gate failed"),
     ("recap-dense", "collapse gate failed"), ("recap-time-potential", "collapse gate failed"),
-    ("labels", "good > bad"), ("voided", "Incomplete Stage 1 practice outcomes"),
+    ("voided", "Incomplete Stage 1 practice outcomes"),
 ])
 def test_stage_seed_practice_persists_failed_gate_and_exits(
         final_stage, tmp_path, modal_workers, failure, reason, monkeypatch, stage_failure_path):
@@ -1009,8 +1201,7 @@ def test_stage_seed_practice_persists_failed_gate_and_exits(
     checks = json.loads(final_stage.summaries[0].read_bytes())["checkpoints"]
     trained = {arm["training"]["config"]["mode"]: arm["spec"] for arm in checks
                if "training" in arm and not arm["spec"].startswith("recap-bad:")}
-    modal_workers.success = lambda job: (job["_arm"] != trained.get(failure)
-                                         and (not job["_arm"].startswith("recap-bad:") or failure == "labels"))
+    modal_workers.success = lambda job: job["_arm"] != trained.get(failure) and not job["_arm"].startswith("recap-bad:")
     if failure == "voided":
         modal_workers.mismatch = (0, trained["rft"])
     with pytest.raises(SystemExit, match=reason) as exit_info:
@@ -1022,6 +1213,38 @@ def test_stage_seed_practice_persists_failed_gate_and_exits(
     assert summary["sha256"] == protocols.manifest_sha256(summary)
     gate = summary["analysis_seed_gate"]
     assert gate["seed"] == 0 and gate["passed"] is False and reason in gate["reason"]
+
+
+def test_a7_analysis_practice_label_failure_excludes_all_seeds(
+        final_stage, tmp_path, modal_workers, stage_failure_path):
+    args = seed_practice_args(final_stage, tmp_path)
+    out = final_stage.out.parent / "practice-0"
+    args[args.index("--out") + 1] = str(out)
+    dense = next(spec for spec in final_stage.specs if "/recap-dense-0/" in spec)
+    bad = dense.replace("recap:", "recap-bad:")
+    modal_workers.success = lambda job: job["_arm"] == bad or not job["_arm"].startswith("recap-bad:")
+    summary = evaluate.main(args)
+    assert summary["analysis_seed_gate"] == dict(seed=0, passed=False, excluded_variants=["recap-dense"])
+    failure, = stage_exclusions.read(locks=final_stage.locks)
+    assert (failure["variant"], failure["seed"], failure["gate"]) == ("recap-dense", 0, "good>bad")
+    assert not stage_failure_path.exists()
+    attempts = len(modal_workers.reservations)
+    assert evaluate.main(args) is None
+    assert len(modal_workers.reservations) == attempts
+    assert json.loads((out / "summary.json").read_bytes()) == summary
+    assert not stage_failure_path.exists()
+    final_args = [str(out / "summary.json") if arg == str(final_stage.summaries[0]) else arg
+                  for arg in final_stage.args]
+    final_args = [arg for arg in final_args if not arg.startswith("recap:") or "/recap-dense-" not in arg]
+    final = evaluate.main(final_args)
+    assert len(final["checkpoints"]) == 21
+    assert not any(arm["arm"].startswith("recap-dense:") for arm in final["checkpoints"])
+    marker = json.loads((final_stage.out / "run-id.json").read_bytes())
+    assert marker["exclusions_sha256"] == stage_exclusions.digest([failure])
+    _, checkpoint, _ = evaluate.tiny_spec_parts(dense)
+    rewrite_manifest(checkpoint.with_name("compute.json"), lambda compute: compute.update(gpu_seconds=3601))
+    with pytest.raises(ValueError, match="GPU time within the registered cap"):
+        stage_exclusions.read(locks=final_stage.locks)
 
 
 def test_stage_final_admits_only_the_plan_practice_budget(final_stage, modal_workers):
@@ -1093,8 +1316,9 @@ def test_stage_final_refuses_to_mix_two_passing_practice_runs_for_one_seed(final
     ("pool_lock_sha256", "a" * 64, "locked Flow-SDE pool"), ("pool_sampler", "euler", "locked Flow-SDE pool"),
     ("progress_sha256", "a" * 64, "locked Flow-SDE pool"),
     ("pool_sha256", "a" * 64, "share the same recorded pool"),
-    ("seed", 100, "excludes the pilot"), ("beta", 0., "Invalid Stage 1 deployment"),
-    ("collapse", 139, "collapse gate failed"), ("bad_label", 155, "good > bad"),
+    ("seed", 100, "excludes the pilot"), ("seed", 5, "every analysis seed"), ("seed", 6, "every analysis seed"),
+    ("beta", 0., "Invalid Stage 1 deployment"),
+    ("collapse", 139, "collapse gate failed"), ("bad_label", 155, "analysis practice exclusions disagree"),
     ("missing_practice", None, "Missing checkpoint-bound"), ("summary_digest", None, "match its digest"),
     ("receipt_digest", None, "Missing checkpoint-bound"),
     ("practice_starts_per_task", 10, "20 locked starts per task"),

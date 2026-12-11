@@ -1,0 +1,5 @@
+All three prior MUST-FIX items are resolved. The launcher rejects `..` components and checks the exact report destination for an existing entry, including a dangling symlink, before packing or reserving spend. If an entry appears during the fit, `O_CREAT | O_EXCL` makes the final write fail without altering it. I found no remaining path in the reviewed code that alters an existing file outside the spend ledger, receipts, and shared demo-pack cache. [Output checks](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/infra/modal_flip_diagnostic.py:180) · [Exclusive write](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/infra/modal_flip_diagnostic.py:235)
+
+I exercised the guard in isolation against the practice lock, a Stage 1 output path, an existing report, and the reported `..` path. All four were rejected before packing or reservation. I reviewed the symlink regression cases statically. The full test module was not run because the system Python lacks PyTorch. [Regression tests](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_modal_flip_diagnostic.py:47)
+
+PASS

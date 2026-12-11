@@ -34,7 +34,9 @@ def write_report(out: str, spend_cap: float):
         with modal.enable_output(), app.run(), stage_step():
             assert_no_failure()
             result, seconds = compute.remote()
-        receipt(seconds * RATE_PER_SECOND)
+        cost = seconds * RATE_PER_SECOND
+        receipt(cost)
+    result = dict(result, modal_compute=dict(worker_seconds=seconds, estimated_usd=cost))
     validate_power_report(result, out)
     with atomic_write(Path(out), "w") as file:
         json.dump(result, file, indent=2, allow_nan=False)

@@ -1,0 +1,3 @@
+Fixed Astra’s MUST-FIX 1. Before packing or reserving spend, `--out` must resolve to a `.json` file directly under the repository’s `runs/` directory and clear the protected-path checks. The default remains `runs/flip-diagnostic.json`, anchored to the repository root. [Output guard](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/infra/modal_flip_diagnostic.py:180)
+
+Added regression coverage for the practice lock and a `runs/stage1/` path, checking that both exit before packing or spend reservation. Appended the S2c2 report section. Tests were left unrun as requested. [Regression test](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_modal_flip_diagnostic.py:47) · [Report](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/notes/briefs/sol_s2c_report.md:39)

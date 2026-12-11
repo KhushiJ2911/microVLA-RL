@@ -32,7 +32,9 @@ def image_for_tests():
              .add_local_python_source("core.stage_test_evidence"))
     image = image.add_local_dir(
         REPO_ROOT, REMOTE_ROOT,
+        # The runner's exclusion events cite live receipts under runs/, which is omitted here.
         ignore=[".git", ".agents", ".aws", ".codex", ".env", ".env.*", ".venv", "runs", "wandb",
+                "experiments/05_comparison/stage1/exclusions.*",
                 "**/__pycache__", "**/.pytest_cache"],
     )
     env = {}

@@ -1,0 +1,3 @@
+S2c4 is fixed. The launcher rejects `..` components in `--out` before resolving the parent, then checks `lexists()` on the exact destination passed to the exclusive write. Both checks happen before packing or spend reservation. [Launcher](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/infra/modal_flip_diagnostic.py:177)
+
+The regression test now covers `runs/no-such-directory/../phi-diagnostic.json` and asserts that neither `prepare_pilot()` nor `reserve()` is called. I appended the S2c4 report section. Tests were left unrun as requested. [Regression test](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_modal_flip_diagnostic.py:66) · [Report](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/notes/briefs/sol_s2c_report.md:51)

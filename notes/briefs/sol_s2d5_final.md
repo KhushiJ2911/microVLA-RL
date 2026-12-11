@@ -1,0 +1,5 @@
+Implemented S2d5. Evaluation converts `--out` to `Path` before locking. The Modal test image excludes the live ledger and its companion files. On resume, the runner validates and registers all three saved sparse failures before archiving the stop. Regression coverage includes a retry at `1e-4` immediately after archival and image construction from the archived state.
+
+PLAN A7 and the usage guide now require the runner for Stage 1 trials and prohibit hand edits to committed evidence. The three standalone CLIs reject destinations under `runs/stage1` without `MICROVLA_STAGE1_STEP`. [S2d5 report with file and line references](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/notes/briefs/sol_s2d_report.md:70)
+
+`git diff --check` passed. The lock files and all files pinned by the nine completed fit receipts matched their saved hashes. **The resumed `pilot-a` Modal test run remains unverified.** The installed launcher requires local Python, and the sandbox could not resolve Modal’s API host. No Python, Torch, or tests ran locally.

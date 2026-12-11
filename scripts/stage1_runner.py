@@ -12,7 +12,7 @@ import subprocess
 import sys
 from uuid import uuid4
 
-from core import protocols
+from core import protocols, stage_evidence, stage_exclusions, stage_layout
 from core.common import atomic_write
 from core.stage_preflight import validate_power_report, validate_progress_report
 from core.stage_test_evidence import certified, source_tree_hash
@@ -22,12 +22,13 @@ from methods import progress
 
 
 PHASES = ("pilot-a", "pilot-b", "freeze", "seeds", "final")
-RUN = Path("runs/stage1")
+RUN = stage_layout.run_directory().relative_to(protocols.REPO_ROOT)
 LOCKS = Path("experiments/05_comparison/stage1/locks")
 LOCK_FILES = tuple(LOCKS / name for name in ("practice.json", "final.json", "pools.json", "locks.sha256"))
 SELECTION = LOCKS.parent / "selection.json"
+EXCLUSIONS = LOCKS.parent / "exclusions.json"
 RATES = dict(zip(protocols.STAGE_LRS, ("3e-5", "1e-4", "3e-4"), strict=True))
-PILOT_SUMMARY = RUN / "pilot-practice/summary.json"
+PILOT_SUMMARY = RUN / stage_layout.practice_name(stage_layout.PILOT) / "summary.json"
 SAMPLER_SUMMARY = RUN / "pool-sampler-parity/summary.json"
 PILOT_EVIDENCE = ["--pilot-summary", PILOT_SUMMARY, "--sampler-summary", SAMPLER_SUMMARY]
 
@@ -110,7 +111,7 @@ class Runner:
         self.spend = ["--spend-cap", os.environ["CAP"]]
         self.eval = ["--protocol", "stage", "--wandb", "online", *self.spend]
         self.fit_slots = asyncio.Semaphore(args.max_parallel)
-        self.seed_slots = asyncio.Semaphore(min(7, args.max_parallel))
+        self.seed_slots = asyncio.Semaphore(min(len(protocols.ANALYSIS_SEEDS), args.max_parallel))
 
     def check_active(self):
         self.ensure_running()
@@ -161,8 +162,39 @@ class Runner:
                              "Complete pilot-a to certify the current source.")
         self.check_committed_files("tests", [log, report])
 
+    def archive_pilot_flip_stop(self):
+        if self.args.phase != "pilot-a" or not self.failure.is_file():
+            return
+        failure = json.loads(self.failure.read_bytes())
+        for mode in protocols.RECAP_VARIANTS:
+            for lr, rate in RATES.items():
+                name = stage_layout.fit_name(mode, stage_layout.PILOT, lr)
+                if (failure.get("phase"), failure.get("step"), failure.get("status")) != ("pilot-a", name, 1):
+                    continue
+                if self.receipt(name).is_file():
+                    return
+                receipt = RUN / name / "training.json"
+                reason = stage_evidence.FLIP_FAILURE_REASON
+                if failure.get("error") not in {f"{reason}. See {path}." for path in (receipt, receipt.resolve())}:
+                    return
+                if self.reuse_failed_fit(stage_exclusions.PILOT, mode, rate, 400, receipt):
+                    # The legacy pilot had already submitted the sparse sweep when the first failure stopped it.
+                    for sparse_lr, sparse_rate in RATES.items():
+                        sparse_name = stage_layout.fit_name("recap", stage_layout.PILOT, sparse_lr)
+                        if sparse_name != name and not self.receipt(sparse_name).is_file():
+                            self.reuse_failed_fit(stage_layout.PILOT, "recap", sparse_rate, 400,
+                                                  RUN / sparse_name / "training.json")
+                    failures = stage_exclusions.read(EXCLUSIONS)
+                    if stage_exclusions.failed_rates(failures, "recap") != set(protocols.STAGE_LRS):
+                        return
+                    archived = self.state / "prior-failures" / f"{self.token}.json"
+                    archived.parent.mkdir(parents=True, exist_ok=True)
+                    self.failure.rename(archived)
+                    print(f"Archived the pre-A7 flip-gate stop at {archived}.", flush=True)
+                return
+
     async def step(self, name, command, files=(), *, env=None, adopt=None, repair=None, progress_artifact=None,
-                   validate=None):
+                   validate=None, gate_exclusion=None):
         self.check_active()
         log = self.logs / f"{name}.log"
         receipt = self.receipt(name)
@@ -186,8 +218,6 @@ class Runner:
 
         if receipt.is_file():
             previous = json.loads(receipt.read_bytes())
-            if name == "power" and previous["command"][:4] == ["modal", "run", "-m", "infra.modal_power"]:
-                previous["command"][:4] = command[:3]
             refresh_preflight = name in ("tests", "demo-progress") and not adopt()
             if not refresh_preflight and previous != await asyncio.to_thread(evidence):
                 raise ValueError(f"Completed step {name} has changed inputs or evidence. See {receipt}.")
@@ -224,6 +254,8 @@ class Runner:
                 await asyncio.sleep(.1)
             if status:
                 raise StepFailed(name, status if status > 0 else 128 - status)
+            if gate_exclusion is not None and gate_exclusion():
+                return
             if adopt is not None and not adopt():
                 raise StepFailed(name, 1)
             if progress_artifact is not None and not current_progress(progress_artifact):
@@ -279,23 +311,53 @@ class Runner:
                           files=[out / file for file in ("manifest.json", "collection.json", "collection-manifest.json",
                                                         "results.jsonl")])
 
-    async def fit(self, seed, mode, rate, steps, name, *, tuned=False):
-        from core.stage_evidence import require_demo_cache_admission
+    def reuse_failed_fit(self, seed, mode, rate, steps, receipt):
+        from methods.sft import output_lock
 
+        lr = float(rate)
+        if (steps != 400 or mode not in protocols.RECAP_VARIANTS
+                or receipt.resolve() != stage_evidence.exclusion_fit_receipt(mode, seed, lr)
+                or not receipt.is_file() or receipt.with_name("latest.pt").exists()):
+            return False
+        with output_lock(receipt.parent):
+            locks = protocols.read_stage_locks(LOCKS)
+            event = stage_evidence.canonical_exclusion_event(mode, seed, lr, stage_exclusions.FLIP_GATE,
+                                                            locks, adopting=True)
+            if event is None:
+                return False
+            stage_exclusions.record([event], EXCLUSIONS, locks=locks)
+        print(f"{receipt.parent.name} failed gate ({event['values']['mean_abs_good_bad_action_delta']}); "
+              f"recorded in {EXCLUSIONS}.", flush=True)
+        return True
+
+    async def fit(self, seed, mode, rate, steps, name):
         out = RUN / name
         receipt = out / "training.json"
+
+        def gate_exclusion():
+            return not self.receipt(name).is_file() and self.reuse_failed_fit(seed, mode, rate, steps, receipt)
+
         async with self.fit_slots:
+            self.check_active()
+            trial = (mode, seed, float(rate)) if steps == 400 else None
+            if stage_exclusions.registered_output(out, trial=trial, path=EXCLUSIONS):
+                return
+            if gate_exclusion():
+                return
             await self.module(name, "infra.modal_posttrain", "--mode", mode, "--seed", seed, "--base", self.v1,
                               "--gpu", "L4", "--pool", RUN / f"pool-{seed}", "--locks", LOCKS,
                               "--gate-decisions", RUN / "gate-decisions", "--demo-cache", os.environ["DEMOS"],
                               "--steps", steps, "--batch-size", 64, "--lr", rate, "--freeze", "vision+prefix",
-                              "--ema", ".999", "--out", out, *self.spend, *(["--tuned-recipe"] if tuned else []),
+                              "--ema", ".999", "--out", out, *self.spend,
                               progress_artifact=receipt,
                               files=[out / file for file in ("latest.pt", "training.json", "train.log", "compute.json")],
-                              validate=lambda: require_demo_cache_admission(json.loads(receipt.read_bytes())))
+                              gate_exclusion=gate_exclusion,
+                              validate=lambda: stage_evidence.require_demo_cache_admission(json.loads(receipt.read_bytes())))
 
     async def practice(self, name, arms, *args):
         out = RUN / name
+        if stage_exclusions.registered_output(out, path=EXCLUSIONS):
+            return
         await self.module(name, "core.evaluate", *self.eval, "--lock", LOCKS / "practice.json", *args,
                           "--policy", *arms, "--out", out,
                           files=[out / file for file in ("summary.json", "results.jsonl", "arms.json",
@@ -305,12 +367,14 @@ class Runner:
         options = [arg for flag in ("recap_run", "fresh_600", "fresh_75")
                    if (value := getattr(self.args, flag)) is not None
                    for arg in ("--" + flag.replace("_", "-"), value)]
+        adopt_locks = (lambda: bool(protocols.read_stage_locks(LOCKS))) if (
+            not self.receipt("stage-lock").exists() and any(path.exists() for path in LOCK_FILES)) else None
         await self.module("stage-lock", "core.protocols", "stage-lock", "--stage", 1, "--out", LOCKS,
-                          *options, files=LOCK_FILES)
+                          *options, files=LOCK_FILES, adopt=adopt_locks)
         await self.module("verify", "core.protocols", "verify", "--stage", 1, "--locks", LOCKS,
                           *options, files=LOCK_FILES)
-        power = RUN / "power-cost.json"
-        await self.module("power", "infra.modal_power", "--out", power, *self.spend,
+        power = RUN / "power-cost-a7.json"
+        await self.module("power-a7", "infra.modal_power", "--out", power, *self.spend,
                           files=[power], adopt=lambda: completed_report(power, "power"))
         test_log, test_report = self.logs / "tests.log", self.logs / "tests.json"
         await self.module("tests", "infra.modal_tests", *self.spend, "--stage1-report", test_report,
@@ -327,27 +391,37 @@ class Runner:
                           [*LOCK_FILES, power, test_log, test_report, demos])
         await self.practice("pool-sampler-parity", [self.v1], "--compare-sde")
         if self.args.max_parallel == 1:
-            await self.pool(100)
+            await self.pool(stage_exclusions.PILOT)
             await self.pool()
         else:
-            await self.parallel(self.pool(100), self.pool())
+            await self.parallel(self.pool(stage_exclusions.PILOT), self.pool())
         await self.review("pool-review", "Review the ten highest-Φ failure clips listed in "
                           "runs/stage1/pool-100/collection-manifest.json.",
                           [RUN / "pool-100/collection-manifest.json"])
-        trials = [("zero", "1e-4", 0), *((lr, lr, 400) for lr in RATES.values())]
-        await self.parallel(*(self.fit(100, mode, rate, steps, f"pilot-{mode}-{label}")
-                              for mode in protocols.STAGE_METHODS for label, rate, steps in trials))
+        # Failed pilot fits are checked against the committed input digests from this export.
+        await self.fit(stage_exclusions.PILOT, "sft-continue", "1e-4", 0, "pilot-sft-continue-zero")
+        trials = [("1e-4", 0), *((rate, 400) for rate in RATES.values())]
+        await self.parallel(*(self.fit(stage_exclusions.PILOT, mode, rate, steps,
+                                      stage_layout.fit_name(mode, stage_layout.PILOT, float(rate), steps=steps))
+                              for mode in protocols.STAGE_METHODS for rate, steps in trials
+                              if (mode, steps) != ("sft-continue", 0)))
 
     async def pilot_b(self):
         arms = [self.v1]
+        failures = stage_exclusions.read(EXCLUSIONS)
         for mode in protocols.STAGE_METHODS:
-            arms.append(policy(mode, RUN / f"pilot-{mode}-zero"))
-            for rate in RATES.values():
-                spec = policy(mode, RUN / f"pilot-{mode}-{rate}")
+            failed = stage_exclusions.failed_rates(failures, mode)
+            if failed == set(protocols.STAGE_LRS):
+                continue
+            arms.append(policy(mode, RUN / stage_layout.fit_name(mode, stage_layout.PILOT, None, steps=0)))
+            for lr in RATES:
+                if lr in failed:
+                    continue
+                spec = policy(mode, RUN / stage_layout.fit_name(mode, stage_layout.PILOT, lr))
                 arms.append(spec)
                 if mode in protocols.RECAP_VARIANTS:
                     arms.append(spec.replace("recap:", "recap-bad:", 1))
-        await self.practice("pilot-practice", arms)
+        await self.practice(stage_layout.practice_name(stage_layout.PILOT), arms)
 
     async def freeze(self):
         await self.module("freeze-selection", "core.evaluate", "freeze-selection", "--locks", LOCKS,
@@ -355,37 +429,45 @@ class Runner:
 
     def recipes(self):
         self.check_committed_files("freeze-selection", [SELECTION, SELECTION.with_suffix(".sha256")])
-        return protocols.stage_recipes(json.loads(SELECTION.read_bytes())["learning_rates"])
+        selection = json.loads(SELECTION.read_bytes())
+        stage_evidence.check_frozen_pilot_exclusions(selection, stage_exclusions.read(EXCLUSIONS))
+        return protocols.stage_recipes(selection["learning_rates"])
 
     async def seed(self, seed, recipes):
         async with self.seed_slots:
             await self.pool(seed)
-            primary, tuned = [], []
-            for recipe, (mode, rate) in recipes.items():
-                is_tuned = recipe != mode
-                fits = tuned if is_tuned else primary
-                fits.append((seed, mode, RATES[rate], 400, f"{recipe}-{seed}"))
-            await self.parallel(*(self.fit(*fit) for fit in primary))
-            await self.parallel(*(self.fit(*fit, tuned=True) for fit in tuned))
-            trained = [policy(mode, RUN / f"{recipe}-{seed}") for recipe, (mode, _) in recipes.items()]
+            await self.parallel(*(self.fit(seed, mode, RATES[rate], 400, stage_layout.fit_name(recipe, seed, rate))
+                                  for recipe, (mode, rate) in recipes.items()))
+            failures = stage_exclusions.read(EXCLUSIONS)
+            trained = [policy(mode, RUN / stage_layout.fit_name(recipe, seed, rate))
+                       for recipe, (mode, rate) in recipes.items()
+                       if rate not in stage_exclusions.failed_rates(failures, mode, seed)]
             bad = [spec.replace("recap:", "recap-bad:", 1) for spec in trained if spec.startswith("recap:")]
-            await self.practice(f"practice-{seed}", [self.v1, *trained, *bad], "--practice-starts-per-task", 10)
+            await self.practice(stage_layout.practice_name(seed), [self.v1, *trained, *bad],
+                                "--practice-starts-per-task", 10)
 
     async def seeds(self):
         recipes = self.recipes()
-        await self.parallel(*(self.seed(seed, recipes) for seed in protocols.STAGE_SEEDS[1:]))
+        await self.parallel(*(self.seed(seed, recipes) for seed in protocols.ANALYSIS_SEEDS))
 
     async def final(self):
-        (self.state / "final.done").unlink(missing_ok=True)
         out = RUN / "final"
+        if stage_exclusions.registered_output(out, path=EXCLUSIONS):
+            return
+        (self.state / "final.done").unlink(missing_ok=True)
         audit = out / "audit-videos/selection.json"
         marker = out / "run-id.json"
+        failures = stage_exclusions.read(EXCLUSIONS)
         if marker.is_file() and not current_progress(marker):
             raise ValueError("Stage 1 final run-id marker has a different or missing progress implementation")
+        if marker.is_file() and json.loads(marker.read_bytes()).get("exclusions_sha256") != stage_exclusions.digest(failures):
+            raise ValueError("Stage 1 final run-id marker disagrees with the exclusion ledger")
         recipes = self.recipes()
-        arms = [self.v1, *(policy(mode, RUN / f"{recipe}-{seed}") for seed in protocols.STAGE_SEEDS[1:]
-                           for recipe, (mode, _) in recipes.items())]
-        summaries = [RUN / f"practice-{seed}/summary.json" for seed in protocols.STAGE_SEEDS[1:]]
+        excluded = stage_exclusions.excluded_variants(failures)
+        arms = [self.v1, *(policy(mode, RUN / stage_layout.fit_name(recipe, seed, rate))
+                           for seed in protocols.ANALYSIS_SEEDS
+                           for recipe, (mode, rate) in recipes.items() if mode not in excluded)]
+        summaries = [RUN / stage_layout.practice_name(seed) / "summary.json" for seed in protocols.ANALYSIS_SEEDS]
         await self.module("final", "core.evaluate", *self.eval, "--lock", LOCKS / "final.json",
                           *PILOT_EVIDENCE, "--practice-summary", *summaries, "--policy", *arms, "--out", out,
                           files=[out / file for file in ("summary.json", "results.jsonl", "arms.json", "run-id.json",
@@ -448,8 +530,9 @@ def main():
         except BlockingIOError:
             parser.error("another Stage 1 phase is running")
         try:
+            runner.archive_pilot_flip_stop()
             assert_no_failure()
-        except SpendRefused as exc:
+        except (OSError, ValueError, SpendRefused) as exc:
             parser.error(str(exc))
         for earlier in PHASES[:PHASES.index(args.phase)]:
             if not (runner.state / f"{earlier}.done").is_file():

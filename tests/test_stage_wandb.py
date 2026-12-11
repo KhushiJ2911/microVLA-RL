@@ -479,7 +479,7 @@ def test_completed_final_analysis_resumes_only_unpublished_seeds(
     assert analysis.main([*args, "--wandb", "online"]) == disabled_result
     assert analysis.main([*args, "--wandb", "online"]) == disabled_result
     assert report.read_bytes() == before
-    attempts = [0, 1, 2, 3, 3, 4, 5, 6]
+    attempts = [0, 1, 2, 3, 3, 4]
     assert [options["group"] for options, _ in tracker.runs] == [f"stage1/seed{s}" for s in attempts]
     for (options, _), seed in zip(tracker.runs, attempts, strict=True):
         expected_id = analysis.sha256(f"{results_digest}:{seed}".encode()).hexdigest()[:32]
@@ -489,10 +489,10 @@ def test_completed_final_analysis_resumes_only_unpublished_seeds(
         event, = history
         assert {"final/arm/v1/raw_success_rate", "final/arm/recap/strict_success_rate",
                 "final/arm/recap/persistent_success_rate", "final/arm/recap/gripper_flip_rate",
-                "final/paired/main", "final/paired/D"} <= event.keys()
+                "final/paired/main", "final/paired/descriptive"} <= event.keys()
         assert len(event["final/paired/main"]["data"]) == 5
-        assert len(event["final/paired/D"]["data"]) == 2
-        assert event["final/paired/D"]["data"][1][1] == "RECAP + time-only progress (control)"
+        assert len(event["final/paired/descriptive"]["data"]) == 4
+        assert event["final/paired/descriptive"]["data"][2][0] == "RECAP + time-only progress (control)"
     videos = [value["path"] for _, history in tracker.runs for key, value in history[0].items()
               if key.startswith("final/audit/")]
     index = final / stage_audit.SELECTION_PATH
@@ -524,7 +524,7 @@ def test_standalone_analysis_requires_every_seed_receipt(final_stage, modal_work
     assert report.is_file() and f"Wrote {report}" not in capsys.readouterr().out
     assert wb.missing_analysis_publications(final, results_digest) == [3]
     assert [(events[0]["seed"], options["mode"]) for options, events in tracker.runs] == [
-        (0, "online"), (1, "online"), (2, "online"), (4, "offline"), (5, "offline"), (6, "offline")]
+        (0, "online"), (1, "online"), (2, "online"), (4, "offline")]
 
 
 def test_pool_phi_curves_keep_outcomes_replicas_and_ranked_clips(tmp_path, tracker):

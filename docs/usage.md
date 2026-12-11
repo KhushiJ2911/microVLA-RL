@@ -123,6 +123,8 @@ Use the preregistered v1 checkpoint, the 96 px demo cache and the approved cumul
 
 ### Parallel runner
 
+Stage 1 is run only through `scripts/stage1_runner.py` (`scripts/stage1_run.sh`); standalone launchers (`infra.modal_posttrain`, `infra.modal_sft`, `core.evaluate` CLIs) are not used for Stage 1 trials, and committed evidence files are never edited by hand.
+
 Export `CAP`, `PY`, `V1` and `DEMOS`, then invoke each phase separately from the repository root. The demo audit downloads the pinned HDF5 files in Modal by default. To use local copies, set and export `RAW_SPATIAL_DEMOS` with the directory containing all ten original HDF5 files.
 
 ```bash
@@ -134,18 +136,22 @@ bash scripts/stage1_run.sh seeds
 bash scripts/stage1_run.sh final
 ```
 
-- `pilot-a` creates and verifies the locks, computes power and cost, runs the Modal tests with v1 assets, and audits demo progress. At the first pause, record the lock hashes, publish the power and cost tables, and review the test log and demo traces. After sampler parity passes, the runner collects `pool-100` and `gate-decisions` together. At the second pause, review the ten highest-Φ failure clips. Type `reviewed` after each review. The phase then runs the 20 pilot fits and stops. The three historical lock-source flags go on this invocation when needed.
-- `pilot-b` evaluates the 30 pilot practice arms. Review the pilot evidence before running `freeze`, which writes the frozen selection.
-- `seeds` collects each seed's pool, fits its five primary arms concurrently, fits any required tuned arms, and evaluates the seed's practice arms. Review the seven practice results before starting `final`.
-- `final` runs the single locked final evaluation and then the analysis under `runs/stage1/final`.
+- `pilot-a` verifies the locks, writes the A7 Modal CPU power and cost report to `runs/stage1/power-cost-a7.json`, certifies the source with the Modal tests and reviews demo progress. At the first pause, record the lock hashes, publish the A7 tables, and review the test log and demo traces. After sampler parity, the runner collects `pool-100` and `gate-decisions` as needed. At the second pause, review the ten highest-Φ failure clips. Type `reviewed` at each pending review. On the A7 resume, the only new training jobs are the eight dense and time-only pilot fits, including both zero-step exports. Use the three historical lock-source flags on this invocation when needed.
+- `pilot-b` evaluates passed pilot trials and the zero-step checkpoints for variants with at least one passed trial. With sparse RECAP excluded, there are up to 23 arms on 200 starts. `freeze` applies collapse and good > bad checks at the selected rates and writes the frozen deployment rates. Ties go to the lower passing lr.
+- `seeds` collects the pools, fits one recipe per eligible method, and evaluates the practice arms on 100 starts for each seed. Review the five practice summaries for seeds 0–4 before starting `final`. The original locks retain pools for seeds 5–6.
+- `final` evaluates v1 and the surviving methods across all five seeds on the locked 400 starts, then runs analysis under `runs/stage1/final`. The main Holm family contains the original contrasts whose arms are admitted. Surviving shaped RECAP variants get descriptive estimates and intervals against v1 and RFT.
 
-The runner defaults to at most 20 active fits across all seeds and seven active seed workflows. `--max-parallel N` sets the fit limit and caps active seed workflows at the smaller of `N` and seven. With `N=1`, the two pilot collections also run sequentially. The approved cumulative spend cap still applies. Submissions can wait for active reservations to clear when those reservations temporarily occupy the available cap. Modal handles GPU queueing.
+The runner defaults to at most 20 active fits and five active seed workflows. `--max-parallel N` sets the fit limit and caps active seed workflows at the smaller of `N` and five. With `N=1`, the two pilot collections run sequentially. The approved cumulative spend cap still applies. Submissions can wait for active reservations to release capacity. Modal handles GPU queueing.
 
 Each step logs to `runs/stage1/logs/<step>.log`. Rerun the same phase with the same inputs to reuse validated receipts and resume incomplete work in its original directories. The runner records which steps and reviews completed under `runs/stage1/.stage1-runner`. At a review pause, EOF returns control without creating a failure record.
 
-Stage 1 commands and the runner use `runs/stage1/failure.json` to record the first failure. Failed gates write the marker before saving their summary and telemetry. Work already submitted to Modal can finish and save its outputs and receipts. Each paid submission checks the marker again after Modal app setup, and subsequent W&B publication stays local. The runner waits for active steps to exit, then returns a nonzero status. Once the failed commands exit and the cause is resolved, archive the failure record outside that path before resuming. Keep the existing outputs and receipts for the retry.
+The runner records RECAP flip and good > bad failures in `experiments/05_comparison/stage1/exclusions.json` with a SHA-256 sidecar. Three pilot flip failures or a selected pilot rate that fails good > bad drop the variant before the seed workflows. A flip or good > bad failure on any analysis seed drops the variant from final evaluation across all seeds. On the A7 resume, the runner validates and registers all three original sparse RECAP failures before archiving the old stop marker.
 
-### Sequential commands
+Other failures still write `runs/stage1/failure.json`, including collapse failures and parity failures. In-flight Modal work can finish and preserve its outputs. The runner drains active steps and returns nonzero. After resolving the cause, archive the marker outside that path and keep the outputs and receipts for the retry.
+
+### Sequential commands used before A7
+
+These commands document the original Stage 1 procedure. Use the parallel runner above for A7 exclusions and five-seed admission.
 
 ```bash
 set -euo pipefail  # any failed gate or prerequisite stops the whole sequence before more spend

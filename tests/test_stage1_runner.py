@@ -76,12 +76,12 @@ if module == "core.protocols":
             write(Path(value("--out")) / filename)
 elif module == "infra.modal_power":
     assert args[:2] == ["-m", "infra.modal_power"]
-    rows = [dict(sd_pp=sd, shared_fraction=shared, family=family, alpha=alpha,
-                 null_rejection=alpha, power_at_4pp=.3, mde_80_pp=7.)
-            for sd in (2, 3, 4, 5) for shared in (0., .5, 1.)
-            for family, alpha in (("main", .010), ("D", .025))]
-    write(Path(value("--out")), dict(seeds=7, df=6, starts=400, power=rows,
-                                     cost=[dict(tuned_recipes=n) for n in range(3)]))
+    rows = [dict(sd_pp=sd, shared_fraction=shared, family="main", alpha=.05 / 3,
+                 null_rejection=.05 / 3, power_at_4pp=.3, mde_80_pp=7.)
+            for sd in (2, 3, 4, 5) for shared in (0., .5, 1.)]
+    write(Path(value("--out")), dict(seeds=5, df=4, starts=400, power=rows,
+                                     cost=[dict(recap_variants_in_final=n, final_arms=11 + 5*n,
+                                                pilot_practice_arms=23) for n in range(3)]))
 elif module == "infra.modal_tests":
     from core.stage_test_evidence import REQUIRED_TESTS, source_tree_hash
 
@@ -143,7 +143,7 @@ elif module == "experiments.05_comparison.analysis":
     write(Path(value("--out")))
     results = Path(value("--results"))
     digest = hashlib.sha256(results.read_bytes()).hexdigest()
-    for seed in protocols.STAGE_SEEDS[1:]:
+    for seed in protocols.ANALYSIS_SEEDS:
         receipt = analysis_publication(results.parent, digest, seed)
         if publication_complete(receipt):
             continue
@@ -210,7 +210,7 @@ def test_stage1_runner_phase_order_and_resume(runner, tmp_path):
     assert paused.returncode == 2 and "Review pending" in paused.stderr
     partial = events(tmp_path)
     assert {e["step"] for e in partial if e["action"] == "done"} == {
-        "stage-lock", "verify", "power", "tests", "demo-progress", "pool-sampler-parity", "pool-100", "gate-decisions"}
+        "stage-lock", "verify", "power-a7", "tests", "demo-progress", "pool-sampler-parity", "pool-100", "gate-decisions"}
     succeeded(runner("pilot-a", reviews="reviewed\n"))
     for phase in ("pilot-b", "freeze", "seeds", "final"):
         succeeded(runner(phase))
@@ -227,7 +227,7 @@ def test_stage1_runner_phase_order_and_resume(runner, tmp_path):
     def before(first, second):
         assert ends[first] < starts[second]
 
-    prerequisites = ["stage-lock", "verify", "power", "tests", "demo-progress", "pool-sampler-parity"]
+    prerequisites = ["stage-lock", "verify", "power-a7", "tests", "demo-progress", "pool-sampler-parity"]
     for first, second in zip(prerequisites, prerequisites[1:]):
         before(first, second)
     assert starts["pool-100"] < ends["gate-decisions"] and starts["gate-decisions"] < ends["pool-100"]
@@ -238,17 +238,13 @@ def test_stage1_runner_phase_order_and_resume(runner, tmp_path):
         before(fit, "pilot-practice")
     before("pilot-practice", "freeze-selection")
     fits = set(pilot)
-    for seed in range(7):
+    for seed in range(5):
         primary = {f"{mode}-{seed}" for mode in METHODS}
-        tuned = {f"recap-dense-tuned-{seed}", f"recap-time-potential-tuned-{seed}"}
-        fits.update(primary | tuned)
+        fits.update(primary)
         before("freeze-selection", f"pool-{seed}")
         for fit in primary:
             before(f"pool-{seed}", fit)
-            for recipe in tuned:
-                before(fit, recipe)
-        for recipe in tuned:
-            before(recipe, f"practice-{seed}")
+            before(fit, f"practice-{seed}")
         before(f"practice-{seed}", "final")
     before("final", "analysis")
     assert starts["pool-0"] < ends["pool-1"] and starts["pool-1"] < ends["pool-0"]
@@ -261,14 +257,13 @@ def test_stage1_runner_phase_order_and_resume(runner, tmp_path):
     assert next(e for e in ordered if e["action"] == "assets") == dict(
         action="assets", step="tests", v1="v1.pt", demos="demos")
     assert "--demos" not in argv("demo-progress")
-    for name, count in (("pilot-practice", 30), ("practice-0", 13), ("final", 50)):
+    for name, count in (("pilot-practice", 30), ("practice-0", 9), ("final", 26)):
         args = argv(name)
         assert len(args[args.index("--policy") + 1:args.index("--out")]) == count
-    for name, rate in (("recap-dense-0", "1e-4"), ("recap-time-potential-0", "1e-4"),
-                       ("recap-dense-tuned-0", "3e-4"), ("recap-time-potential-tuned-0", "3e-5")):
+    for name, rate in (("recap-dense-0", "3e-4"), ("recap-time-potential-0", "3e-5")):
         args = argv(name)
         assert args[args.index("--lr") + 1] == rate
-        assert ("--tuned-recipe" in args) == ("-tuned-" in name)
+        assert "--tuned-recipe" not in args
     assert all((tmp_path / f"runs/stage1/logs/{step}.log").is_file() for step in starts)
 
     final = tmp_path / "runs/stage1/final"
@@ -369,6 +364,435 @@ def test_stage1_runner_rejects_committed_fit_without_cache_admission(runner, tmp
     assert events(tmp_path) == before
 
 
+@pytest.fixture
+def a7_failed_fits(tmp_path, monkeypatch, stage_failure_path):
+    from types import SimpleNamespace
+
+    from scripts import stage1_runner as runner_module
+
+    protocols = runner_module.protocols
+    evidence = runner_module.stage_evidence
+    ledger = runner_module.stage_exclusions
+    run = tmp_path / "runs"
+    exclusions = tmp_path / "experiments/05_comparison/stage1/exclusions.json"
+    monkeypatch.setattr(runner_module, "RUN", run)
+    monkeypatch.setattr(runner_module, "EXCLUSIONS", exclusions)
+    monkeypatch.setattr(protocols, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(protocols, "STAGE_FINAL_OUT", run / "final")
+    for key, value in (("PY", "unused"), ("V1", "v1.pt"), ("CAP", "1"), ("DEMOS", "demos")):
+        monkeypatch.setenv(key, value)
+    locks = dict(practice={"sha256": "a" * 64},
+                 pools={"pools": {seed: {"sha256": "b" * 64} for seed in ("100", "0")}})
+    monkeypatch.setattr(protocols, "read_stage_locks", lambda _: locks)
+    runner = runner_module.Runner(SimpleNamespace(phase="pilot-a", max_parallel=3))
+
+    async def unexpected_submission(*args, **kwargs):
+        pytest.fail(f"resubmitted existing failed fit {args}")
+
+    monkeypatch.setattr(runner, "module", unexpected_submission)
+    inputs = []
+    for (lr, tag), delta in zip(runner_module.RATES.items(), (.0070, .0079, .0053), strict=True):
+        name = f"pilot-recap-{tag}"
+        path = run / name / "training.json"
+        gates = dict(passed=False, reason=evidence.FLIP_FAILURE_REASON, label_flip_passed=False,
+                     mean_abs_good_bad_action_delta=delta, mean_abs_action_delta_vs_v1=.02,
+                     zero_update_bit_identical=True, decisions=64, noise_seed=0)
+        config = dict(mode="recap", lr=lr, seed=100, steps=400, label_lr=.001, label_dropout=.2,
+                      batch_size=64, ema=.999, freeze="vision+prefix", demo_frac=.25,
+                      precision="bf16", gpu_seconds_cap=3600,
+                      **protocols.STAGE_RECAP_CRITIC)
+        runner_module.write_json(path, dict(
+            gates=gates, config=config, completed_steps=400, qualifying=False, recipe="recap",
+            progress_sha256=evidence.version_sha256(), demo_cache_admission="content",
+            base_sha256=protocols.V1_SHA256, pool_sampler="flow-sde",
+            practice_lock_sha256="a" * 64, pool_lock_sha256="b" * 64, pool_sha256="c" * 64,
+            **dict.fromkeys(evidence.COMMON_DIGESTS, "d" * 64)))
+        runner_module.write_json(path.with_name("compute.json"), dict(gpu="L4", gpu_seconds=441.))
+        inputs.append((tag, name, path, path.read_bytes()))
+
+    anchor = "pilot-sft-continue-zero"
+    training = json.loads(inputs[0][3])
+    training.update(config=dict(mode="sft-continue", seed=100, steps=0, lr=1e-4),
+                    recipe="sft-continue", completed_steps=0,
+                    gates=dict(passed=True, zero_update_bit_identical=True, decisions=64, noise_seed=0,
+                               mean_abs_action_delta_vs_v1=0.))
+    training_path = run / anchor / "training.json"
+    runner_module.write_json(training_path, training)
+    key = str(training_path.relative_to(tmp_path))
+    runner_module.write_json(runner.receipt(anchor), dict(files={key: runner_module.file_hash(training_path)}))
+    return runner, runner_module, ledger, exclusions, inputs
+
+
+def test_a7_runner_adopts_existing_pilot_flip_failures(a7_failed_fits, monkeypatch, stage_failure_path):
+    import asyncio
+
+    runner, runner_module, ledger, exclusions, inputs = a7_failed_fits
+    evidence = runner_module.stage_evidence
+    _, step, initial, _ = inputs[0]
+    runner_module.write_json(stage_failure_path, dict(
+        phase="pilot-a", step=step, status=1, error=f"{evidence.FLIP_FAILURE_REASON}. See {initial}."))
+    runner.archive_pilot_flip_stop()
+    assert not stage_failure_path.exists()
+    assert len(list((runner.state / "prior-failures").glob("*.json"))) == 1
+    events = ledger.read(exclusions)
+    assert ledger.failed_rates(events, "recap") == set(runner_module.RATES)
+
+    async def resume():
+        await runner.parallel(*(runner.fit(100, "recap", tag, 400, name) for tag, name, _, _ in inputs))
+
+    asyncio.run(resume())
+    asyncio.run(resume())
+    assert not stage_failure_path.exists()
+    assert all(path.read_bytes() == data for _, _, path, data in inputs)
+    assert ledger.read(exclusions) == events
+    assert ledger.excluded_variants(events) == {"recap"}
+    assert [item["values"]["mean_abs_good_bad_action_delta"] for item in events] == [.0070, .0079, .0053]
+    assert exclusions.with_suffix(".sha256").read_text().strip() == sha256(exclusions.read_bytes()).hexdigest()
+
+    async def practice(name, arms):
+        assert name == "pilot-practice"
+        assert len(arms) == 23
+        assert not any(Path(spec).parent.name in {step for _, step, _, _ in inputs} for spec in arms)
+        assert not any("/pilot-recap-zero/" in spec for spec in arms)
+
+    monkeypatch.setattr(runner, "practice", practice)
+    asyncio.run(runner.pilot_b())
+
+
+def test_a7_runner_keeps_legacy_stop_when_second_sparse_receipt_is_missing(a7_failed_fits, stage_failure_path):
+    import asyncio
+
+    runner, module, ledger, exclusions, inputs = a7_failed_fits
+    _, step, initial, _ = inputs[0]
+    rate, missing_step, missing_receipt, _ = inputs[1]
+    missing_receipt.unlink()
+    module.write_json(stage_failure_path, dict(
+        phase="pilot-a", step=step, status=1, error=f"{module.stage_evidence.FLIP_FAILURE_REASON}. See {initial}."))
+    original_stop = stage_failure_path.read_bytes()
+
+    runner.archive_pilot_flip_stop()
+    with pytest.raises(module.SpendRefused, match="Stage 1 submission blocked"):
+        asyncio.run(runner.fit(ledger.PILOT, "recap", rate, 400, missing_step))
+
+    assert stage_failure_path.read_bytes() == original_stop
+    assert not (runner.state / "prior-failures").exists()
+    assert ledger.failed_rates(ledger.read(exclusions), "recap") == {3e-5, 3e-4}
+
+
+def test_modal_test_image_omits_live_exclusions_after_pilot_archival(
+        a7_failed_fits, monkeypatch, stage_failure_path, tmp_path):
+    from unittest.mock import Mock
+
+    from infra import modal_tests
+
+    runner, module, ledger, exclusions, inputs = a7_failed_fits
+    _, name, path, _ = inputs[0]
+    reason = module.stage_evidence.FLIP_FAILURE_REASON
+    module.write_json(stage_failure_path, dict(phase="pilot-a", step=name, status=1,
+                                               error=f"{reason}. See {path}."))
+    runner.archive_pilot_flip_stop()
+    assert not stage_failure_path.exists()
+    assert ledger.excluded_variants(ledger.read(exclusions)) == {"recap"}
+
+    (tmp_path / "pyproject.toml").write_bytes((ROOT / "pyproject.toml").read_bytes())
+    monkeypatch.setattr(modal_tests, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(modal_tests, "microvla_root", lambda: tmp_path)
+    monkeypatch.delenv("MICROVLA_V1", raising=False)
+    monkeypatch.delenv("MICROVLA_DEMO_CACHE", raising=False)
+    image = Mock()
+    image.add_local_python_source.return_value = image
+    image.add_local_dir.return_value = image
+    monkeypatch.setattr(modal_tests, "image_for", lambda *args, **kwargs: image)
+
+    modal_tests.image_for_tests()
+    source, target = image.add_local_dir.call_args.args
+    assert (source, target) == (tmp_path, modal_tests.REMOTE_ROOT)
+    ignored = modal_tests.modal.FilePatternMatcher(*image.add_local_dir.call_args.kwargs["ignore"])
+    for suffix in (".json", ".sha256", ".lock", ".pending"):
+        assert ignored(exclusions.with_suffix(suffix).relative_to(source))
+    assert ignored(path.relative_to(source))
+    assert not ignored(exclusions.relative_to(source).parent / "locks/practice.json")
+
+
+@pytest.mark.parametrize("changes", [
+    dict(variant="recap-dense"), dict(seed=0), dict(seed=5), dict(gate="bogus"), dict(lr=1e-4), dict(lr=.05),
+    dict(values={"mean_abs_good_bad_action_delta": .005}),
+])
+def test_a7_ledger_rejects_resealed_flip_event_that_disagrees_with_receipt(a7_failed_fits, changes):
+    runner, _, ledger, exclusions, inputs = a7_failed_fits
+    tag, _, path, _ = inputs[0]
+    assert runner.reuse_failed_fit(100, "recap", tag, 400, path)
+    original, = ledger.read(exclusions)
+    reseal_exclusions(ledger, exclusions, dict(original, **changes))
+    with pytest.raises(ValueError, match="Invalid Stage 1 exclusion event|disagrees with its receipt"):
+        ledger.read(exclusions)
+
+
+def reseal_exclusions(ledger, exclusions, event):
+    data = ledger.ledger_bytes([event])
+    exclusions.write_bytes(data)
+    exclusions.with_suffix(".sha256").write_text(sha256(data).hexdigest() + "\n")
+
+
+def test_a7_ledger_rejects_alternate_flip_receipt_even_with_matching_hash(a7_failed_fits):
+    runner, module, ledger, exclusions, inputs = a7_failed_fits
+    tag, _, path, data = inputs[0]
+    assert runner.reuse_failed_fit(100, "recap", tag, 400, path)
+    original, = ledger.read(exclusions)
+    alternate = path.parent.with_name("failed-0") / "training.json"
+    alternate.parent.mkdir()
+    alternate.write_bytes(data)
+    path.with_name("latest.pt").write_bytes(b"passing checkpoint")
+    reseal_exclusions(ledger, exclusions, dict(original, receipt=str(alternate.relative_to(module.protocols.REPO_ROOT))))
+
+    with pytest.raises(ValueError, match="expected canonical"):
+        ledger.read(exclusions)
+
+
+def test_a7_ledger_checks_committed_flip_inputs_even_with_matching_hash(a7_failed_fits):
+    runner, module, ledger, exclusions, inputs = a7_failed_fits
+    tag, _, path, data = inputs[0]
+    assert runner.reuse_failed_fit(100, "recap", tag, 400, path)
+    original, = ledger.read(exclusions)
+    module.write_json(path, dict(json.loads(data), demo_pack_sha256="e" * 64))
+    reseal_exclusions(ledger, exclusions, dict(original, receipt_sha256=module.file_hash(path)))
+
+    with pytest.raises(ValueError, match="disagrees with its validated pool, demo or gate inputs"):
+        ledger.read(exclusions)
+
+
+@pytest.mark.parametrize("field", ["pool_sha256", "demo_pack_sha256", "gate_decisions_sha256", "gate_recording_sha256"])
+def test_a7_pilot_failed_fit_must_share_validated_inputs(a7_failed_fits, field):
+    runner, module, _, exclusions, inputs = a7_failed_fits
+    tag, _, path, data = inputs[0]
+    module.write_json(path, dict(json.loads(data), **{field: "e" * 64}))
+    with pytest.raises(ValueError, match="disagrees with its validated pool, demo or gate inputs"):
+        runner.reuse_failed_fit(100, "recap", tag, 400, path)
+    assert not exclusions.exists()
+
+
+@pytest.mark.parametrize("field, value", [
+    ("ema", .99), ("batch_size", 32), ("freeze", "vision"), ("demo_frac", .5),
+    ("precision", "fp32"), ("gpu_seconds_cap", 3601),
+])
+def test_a7_runner_rejects_failed_fit_with_off_protocol_recipe(a7_failed_fits, field, value):
+    runner, module, _, exclusions, inputs = a7_failed_fits
+    tag, _, path, data = inputs[0]
+    training = json.loads(data)
+    training["config"][field] = value
+    module.write_json(path, training)
+
+    with pytest.raises(ValueError, match=f"registered recipe field {field}"):
+        runner.reuse_failed_fit(100, "recap", tag, 400, path)
+    assert not exclusions.exists()
+
+
+@pytest.mark.parametrize("changes", [
+    dict(gpu_seconds=3601), dict(gpu_seconds=-1), dict(gpu_seconds=True), dict(gpu_seconds=None), dict(gpu="T4"),
+])
+def test_a7_runner_rejects_invalid_or_over_cap_gpu_time(a7_failed_fits, changes):
+    runner, module, _, exclusions, inputs = a7_failed_fits
+    tag, _, path, _ = inputs[0]
+    module.write_json(path.with_name("compute.json"), dict({"gpu": "L4", "gpu_seconds": 441.}, **changes))
+    with pytest.raises(ValueError, match="GPU time within the registered cap"):
+        runner.reuse_failed_fit(100, "recap", tag, 400, path)
+    assert not exclusions.exists()
+
+
+def test_a7_runner_rejects_flip_receipt_without_finite_movement(a7_failed_fits):
+    runner, module, _, exclusions, inputs = a7_failed_fits
+    tag, _, path, data = inputs[0]
+    training = json.loads(data)
+    training["gates"].update(mean_abs_action_delta_vs_v1=None, mean_abs_good_bad_action_delta=None)
+    module.write_json(path, training)
+    with pytest.raises(ValueError, match="lacks a RECAP flip-gate failure"):
+        runner.reuse_failed_fit(100, "recap", tag, 400, path)
+    assert not exclusions.exists()
+
+
+def test_a7_analysis_failed_fit_must_share_its_committed_pool(a7_failed_fits, monkeypatch):
+    runner, module, ledger, exclusions, inputs = a7_failed_fits
+    tag, _, _, data = inputs[0]
+    training = json.loads(data)
+    training["config"]["seed"] = 0
+    selection = dict(sha256="a" * 64, learning_rates={"recap": float(tag)},
+                     **{field: training[field] for field in module.stage_evidence.COMMON_DIGESTS})
+    monkeypatch.setattr(module.protocols, "read_stage_selection", lambda _: selection)
+    training["selection_sha256"] = selection["sha256"]
+    collection = module.RUN / "pool-0/collection-manifest.json"
+    module.write_json(collection, dict(sha256="e" * 64))
+    key = str(collection.relative_to(module.protocols.REPO_ROOT))
+    module.write_json(runner.receipt("pool-0"), dict(files={key: module.file_hash(collection)}))
+    path = module.RUN / "recap-0/training.json"
+    module.write_json(path, training)
+    module.write_json(path.with_name("compute.json"), dict(gpu="L4", gpu_seconds=3600))
+    with pytest.raises(ValueError, match="disagrees with its validated pool, demo or gate inputs"):
+        runner.reuse_failed_fit(0, "recap", tag, 400, path)
+    assert not exclusions.exists()
+    training["pool_sha256"] = "e" * 64
+    module.write_json(path, training)
+    assert runner.reuse_failed_fit(0, "recap", tag, 400, path)
+    assert ledger.excluded_variants(ledger.read(exclusions)) == {"recap"}
+
+
+@pytest.mark.parametrize("interrupted_file, sidecar_persisted", [
+    (".json", False), (".sha256", False), (".json", True),
+])
+def test_a7_ledger_recovers_interrupted_append(a7_failed_fits, monkeypatch, interrupted_file, sidecar_persisted):
+    runner, _, ledger, exclusions, inputs = a7_failed_fits
+    first, second = inputs[:2]
+    assert runner.reuse_failed_fit(100, "recap", first[0], 400, first[2])
+    old, = ledger.read(exclusions)
+    write = ledger.atomic_bytes
+
+    def interrupted(path, data):
+        if path == exclusions.with_suffix(interrupted_file):
+            raise OSError("interrupted exclusion write")
+        write(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ledger, "atomic_bytes", interrupted)
+        with pytest.raises(OSError, match="interrupted exclusion write"):
+            runner.reuse_failed_fit(100, "recap", second[0], 400, second[2])
+    pending = exclusions.with_suffix(".pending")
+    assert pending.is_file()
+    if sidecar_persisted:
+        assert exclusions.read_bytes() == ledger.ledger_bytes([old])
+        new_digest = ledger.digest(json.loads(pending.read_bytes())["failures"])
+        exclusions.with_suffix(".sha256").write_text(new_digest + "\n")
+    recovered = ledger.read(exclusions)
+    assert recovered[0] == old and len(recovered) == 2
+    assert recovered[1]["lr"] == float(second[0])
+    assert not pending.exists()
+    assert exclusions.with_suffix(".sha256").read_text().strip() == ledger.digest(recovered)
+    assert runner.reuse_failed_fit(100, "recap", second[0], 400, second[2])
+
+
+def test_a7_runner_does_not_resubmit_registered_failed_fit_with_missing_receipt(a7_failed_fits):
+    import asyncio
+
+    runner, _, _, _, inputs = a7_failed_fits
+    tag, name, path, _ = inputs[0]
+    assert runner.reuse_failed_fit(100, "recap", tag, 400, path)
+    path.unlink()
+    with pytest.raises(ValueError, match="Missing Stage 1 exclusion receipt"):
+        asyncio.run(runner.fit(100, "recap", tag, 400, name))
+
+
+@pytest.mark.parametrize("retry", [
+    "same-trial", "same-trial-new-output", "second-rate-new-output",
+    "zero-step", "output-alias", "receipt-copy", "parent-output",
+])
+def test_a7_direct_pilot_training_blocks_registered_failure_before_reservation(
+        a7_failed_fits, monkeypatch, stage_failure_path, tmp_path, retry):
+    from unittest.mock import Mock
+
+    from infra import modal_posttrain
+
+    runner, module, ledger, exclusions, inputs = a7_failed_fits
+    _, stopped_step, stopped_path, _ = inputs[0]
+    tag, _, path, data = inputs[1 if retry == "second-rate-new-output" else 0]
+    monkeypatch.setattr(ledger, "ledger_path", lambda: exclusions)
+    monkeypatch.delenv("MICROVLA_STAGE1_STATE", raising=False)
+    reason = module.stage_evidence.FLIP_FAILURE_REASON
+    module.write_json(stage_failure_path, dict(phase="pilot-a", step=stopped_step, status=1,
+                                               error=f"{reason}. See {stopped_path}."))
+    runner.archive_pilot_flip_stop()
+    assert not stage_failure_path.exists()
+    pack = Mock(side_effect=AssertionError("attempted to pack a registered failed fit"))
+    reserve = Mock(side_effect=AssertionError("attempted to reserve a registered failed fit"))
+    monkeypatch.setattr(modal_posttrain, "read_tiny", pack)
+    monkeypatch.setattr(modal_posttrain, "reserve", reserve)
+
+    out, steps = path.parent, "0"
+    fresh_output = retry in ("same-trial-new-output", "second-rate-new-output")
+    if retry == "same-trial":
+        steps = "400"
+    elif fresh_output:
+        out, steps = tmp_path / "retry", "400"
+    elif retry == "output-alias":
+        out = tmp_path / "alias"
+        out.symlink_to(path.parent, target_is_directory=True)
+    elif retry == "receipt-copy":
+        out = tmp_path / "copy"
+        out.mkdir()
+        (out / "training.json").write_bytes(data)
+    elif retry == "parent-output":
+        out = path.parent.parent
+    args = ["--base", "tiny:v1.pt", "--out", str(out), "--locks", str(module.LOCKS),
+            "--pool", "pool", "--gate-decisions", "practice", "--demo-cache", "demos", "--mode", "recap",
+            "--seed", "100", "--steps", steps, "--batch-size", "64", "--freeze", "vision+prefix",
+            "--ema", ".999", "--lr", tag, "--wandb", "disabled"]
+    assert modal_posttrain.main(args) is None
+    pack.assert_not_called()
+    reserve.assert_not_called()
+    if fresh_output:
+        assert not out.exists()
+    assert path.read_bytes() == data
+    assert not stage_failure_path.exists()
+
+    async def resume():
+        await runner.parallel(*(runner.fit(100, "recap", rate, 400, step) for rate, step, _, _ in inputs))
+        return 0
+
+    v1, demos = tmp_path / "v1.pt", tmp_path / "demos"
+    v1.touch()
+    demos.mkdir()
+    monkeypatch.setenv("V1", str(v1))
+    monkeypatch.setenv("DEMOS", str(demos))
+    monkeypatch.delenv("RAW_SPATIAL_DEMOS", raising=False)
+    monkeypatch.setattr(module.sys, "argv", ["stage1_runner", "pilot-a"])
+    monkeypatch.setattr(module, "Runner", lambda _: runner)
+    monkeypatch.setattr(runner, "run", resume)
+    assert module.main() == 0
+    assert ledger.excluded_variants(ledger.read(exclusions)) == {"recap"}
+    assert not stage_failure_path.exists()
+
+
+def test_a7_registered_fit_directory_blocks_runner_and_standalone_evaluation(
+        a7_failed_fits, monkeypatch, stage_failure_path):
+    import asyncio
+    from unittest.mock import Mock
+
+    from core import evaluate
+    from infra import modal_app, spend
+
+    runner, module, ledger, exclusions, inputs = a7_failed_fits
+    tag, name, path, data = inputs[0]
+    assert runner.reuse_failed_fit(100, "recap", tag, 400, path)
+    monkeypatch.setattr(ledger, "ledger_path", lambda: exclusions)
+    submit = Mock(side_effect=AssertionError("attempted evaluation into a registered fit directory"))
+    reserve = Mock(side_effect=AssertionError("attempted to reserve against a registered fit directory"))
+    monkeypatch.setattr(modal_app, "collect_evaluation_modal", submit)
+    monkeypatch.setattr(spend, "reserve", reserve)
+    asyncio.run(runner.practice(name, [runner.v1]))
+    args = ["--backend", "modal", "--out", str(path.parent), "--policy", runner.v1, "--wandb", "disabled"]
+    assert evaluate.main(args) is None
+    assert evaluate.main([*args, "--protocol", "stage", "--lock", str(module.LOCKS / "practice.json")]) is None
+    submit.assert_not_called()
+    reserve.assert_not_called()
+    assert path.read_bytes() == data
+    assert not stage_failure_path.exists()
+
+
+def test_standalone_launchers_refuse_stage1_destinations(tmp_path, monkeypatch, stage_failure_path):
+    from core import evaluate, protocols
+    from infra import modal_posttrain, modal_sft
+
+    monkeypatch.setattr(protocols, "REPO_ROOT", tmp_path)
+    monkeypatch.delenv("MICROVLA_STAGE1_STEP", raising=False)
+    out = tmp_path / "runs/stage1/new-trial"
+    for launch, args in (
+        (evaluate.main, ["--policy", "tiny:v1.pt"]),
+        (modal_posttrain.main, ["--mode", "rft", "--base", "tiny:v1.pt"]),
+        (modal_sft.cli, ["--demos-per-task", "1"]),
+    ):
+        with pytest.raises(ValueError, match="Stage 1 trial destinations require scripts/stage1_run.sh"):
+            launch([*args, "--out", str(out)])
+    assert not out.exists()
+    assert not stage_failure_path.exists()
+
+
 def test_stage1_runner_drains_active_steps_and_blocks_rerun_after_failure(runner, tmp_path):
     succeeded(runner("pilot-a", reviews="reviewed\nreviewed\n"))
     succeeded(runner("pilot-b"))
@@ -401,7 +825,7 @@ def test_stage1_runner_requires_current_preflight_passes(runner, tmp_path, prefl
     result = runner("pilot-a", reviews="reviewed\nreviewed\n", preflight=preflight)
     assert result.returncode == 1, result.stdout + result.stderr
     active = {e["step"] for e in events(tmp_path) if e["action"] == "start"}
-    assert active == {"stage-lock", "verify", "power", "tests"}
+    assert active == {"stage-lock", "verify", "power-a7", "tests"}
     failure = json.loads((tmp_path / "runs/stage1/failure.json").read_bytes())
     assert failure["step"] == "tests"
 
@@ -430,8 +854,8 @@ def test_stage1_final_stays_incomplete_on_publication_failure(runner, tmp_path):
 
     failed_publication()
     digest = sha256((final / "results.jsonl").read_bytes()).hexdigest()
-    publications = [analysis_publication(final, digest, seed) for seed in range(7)]
-    assert [publication_complete(path) for path in publications] == [True, True, True, False, True, True, True]
+    publications = [analysis_publication(final, digest, seed) for seed in range(5)]
+    assert [publication_complete(path) for path in publications] == [True, True, True, False, True]
     marker.unlink()
     succeeded(runner("final"))
     assert phase_done.is_file() and step_done.is_file()

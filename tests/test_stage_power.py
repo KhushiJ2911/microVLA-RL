@@ -11,19 +11,19 @@ from scipy.stats import nct, t
 power = import_module("experiments.05_comparison.power")
 
 
-def test_a5_power_uses_df_six_400_starts_and_separate_holm_thresholds():
+def test_a7_power_uses_df_four_400_starts_and_three_holm_tests():
     result = power.report()
-    assert (result["seeds"], result["df"], result["starts"]) == (7, 6, 400)
+    assert (result["seeds"], result["df"], result["starts"]) == (5, 4, 400)
     assert {row["sd_pp"] for row in result["power"]} == {2, 3, 4, 5}
     assert {row["shared_fraction"] for row in result["power"]} == {0., .5, 1.}
-    assert {(row["family"], row["alpha"]) for row in result["power"]} == {("main", .010), ("D", .025)}
+    assert {(row["family"], row["alpha"]) for row in result["power"]} == {("main", .05 / 3)}
     for row in result["power"]:
         sd, alpha, shared = row["sd_pp"], row["alpha"], row["shared_fraction"]
         assert power.detection_power(row["mde_80_pp"], sd, alpha, shared) == pytest.approx(.8)
         if not shared:
-            cutoff = t.isf(alpha / 2, 6)
-            assert row["power_at_4pp"] == pytest.approx(nct.sf(cutoff, 6, 4 * 7**.5 / sd)
-                                                       + nct.cdf(-cutoff, 6, 4 * 7**.5 / sd))
+            cutoff = t.isf(alpha / 2, 4)
+            assert row["power_at_4pp"] == pytest.approx(nct.sf(cutoff, 4, 4 * 5**.5 / sd)
+                                                       + nct.cdf(-cutoff, 4, 4 * 5**.5 / sd))
             assert row["null_rejection"] == pytest.approx(alpha)
         else:
             assert row["null_rejection"] > alpha
@@ -32,7 +32,7 @@ def test_a5_power_uses_df_six_400_starts_and_separate_holm_thresholds():
 @pytest.mark.parametrize("sd", [2, 3, 4, 5])
 @pytest.mark.parametrize("shared", [0., .5, 1.])
 @pytest.mark.parametrize("alpha", power.ALPHAS.values())
-def test_a5_power_is_finite_and_monotone_across_effects(sd, shared, alpha):
+def test_a7_power_is_finite_and_monotone_across_effects(sd, shared, alpha):
     effects = sorted({i / 4 for i in range(401)} | {19.87})
     curve = [power.detection_power(effect, sd, alpha, shared) for effect in effects]
     assert all(isfinite(value) and 0. <= value <= 1. for value in curve)
@@ -40,18 +40,20 @@ def test_a5_power_is_finite_and_monotone_across_effects(sd, shared, alpha):
     assert curve[-1] == pytest.approx(1.)
 
 
-def test_a5_cost_counts_pilot_sweeps_practice_and_final_for_all_recipes():
-    primary, one_tuned, both_tuned = [power.stage_cost(n) for n in range(3)]
-    assert [cost["final_arms"] for cost in (primary, one_tuned, both_tuned)] == [36, 43, 50]
-    assert [cost["items"]["analysis_practice"]["count"] for cost in (primary, one_tuned, both_tuned)] == [6300, 7700, 9100]
-    assert primary["items"]["pilot_practice"]["count"] == 6000
+def test_a7_cost_counts_pilot_sweeps_practice_and_final_for_surviving_variants():
+    primary, one_variant, both_variants = [power.stage_cost(n) for n in range(3)]
+    assert [cost["final_arms"] for cost in (primary, one_variant, both_variants)] == [11, 16, 21]
+    assert primary["items"]["analysis_practice"]["count"] == 3500
+    assert primary["items"]["pilot_practice"]["count"] == 4600
     assert primary["items"]["pilot_lr_fits"]["count"] == 15
     assert primary["items"]["sampler_parity"]["count"] == 400
-    assert both_tuned["items"]["final_test"]["usd"] == pytest.approx(50 * 400 * .00056)
-    assert primary["items"]["analysis_pools"]["usd"] == pytest.approx(7 * 1600 * .00069)
-    assert primary["items"]["analysis_fits"]["usd"] == pytest.approx(7 * 5 * .13)
+    assert both_variants["items"]["final_test"]["usd"] == pytest.approx(21 * 400 * .00056)
+    assert primary["items"]["analysis_pools"]["usd"] == pytest.approx(5 * 1600 * .00069)
+    assert primary["items"]["analysis_fits"]["usd"] == pytest.approx(5 * 4 * .13)
     assert primary["total_usd"] == pytest.approx(1.3 * (primary["subtotal_usd"]
                                                        + primary["video_allowance_before_overhead_usd"]) + .50)
+    assert primary["total_usd_if_excluded_before_seed_fits"] < primary["total_usd"]
+    assert both_variants["total_usd_if_excluded_before_seed_fits"] == both_variants["total_usd"]
 
 
 @pytest.mark.parametrize("admitted", [True, False])
@@ -93,5 +95,6 @@ def test_modal_power_reserves_before_starting_app(tmp_path, monkeypatch, admitte
         return
     modal_power.main(args)
     assert sequence == ["reserve", "app", "remote"]
-    assert json.loads(out.read_text()) == remote_report
+    assert json.loads(out.read_text()) == dict(
+        remote_report, modal_compute=dict(worker_seconds=2., estimated_usd=2 * modal_power.RATE_PER_SECOND))
     assert charges == [2 * modal_power.RATE_PER_SECOND]

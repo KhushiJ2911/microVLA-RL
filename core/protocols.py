@@ -20,14 +20,16 @@ RECAP_TEST_PER_TASK = 60  # 600 starts x 4 arms fits the ~$5 budget with v1 kept
 RECAP_TEST_SEED = 2026120406
 V1_SHA256 = "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0"
 STAGE_SEEDS = (100, *range(7))
+ANALYSIS_SEEDS = (0, 1, 2, 3, 4)
 STAGE_RNG = dict(practice=2026121001, final=2026121002, pools=2026121003)
 PRACTICE_PER_TASK, FINAL_PER_TASK, POOL_PER_TASK, ROUND_ONE_PER_TASK = 20, 40, 40, 20
 STAGE_AUDIT_PER_TASK = 4
 RECAP_VARIANTS = ("recap", "recap-dense", "recap-time-potential")
 TIME_ONLY_CONTROL_LABEL = "RECAP + time-only progress (control)"
 STAGE_METHODS = ("sft-continue", "rft", *RECAP_VARIANTS)
-STAGE_MAX_ARMS = 50
 STAGE_LRS = (3e-5, 1e-4, 3e-4)
+STAGE_MAX_FINAL_ARMS = 1 + len(ANALYSIS_SEEDS) * len(STAGE_METHODS)
+STAGE_MAX_PRACTICE_ARMS = 1 + len(STAGE_METHODS) + len(STAGE_LRS) * (len(STAGE_METHODS) + len(RECAP_VARIANTS))
 STAGE_RECAP_LABEL_LR, STAGE_RECAP_LABEL_DROPOUT = 1e-3, .2
 STAGE_RECAP_CRITIC = dict(value_steps=300, critic_folds=5, critic_lr=1e-3,
                           critic_batch_size=256, critic_feature_precision="bf16")
@@ -333,19 +335,13 @@ def stage_practice_jobs(practice, starts_per_task):
 
 
 def stage_recipes(learning_rates):
-    """Map primary and required tuned arm IDs to their method and learning rate."""
-    recipes = {}
-    for mode in STAGE_METHODS:
-        selected = learning_rates[mode]
-        primary = learning_rates["recap"] if mode in RECAP_VARIANTS else selected
-        recipes[mode] = mode, primary
-        if selected != primary:
-            recipes[f"{mode}-tuned"] = mode, selected
-    return recipes
+    """Map eligible Stage 1 methods to their frozen deployment rates."""
+    return {mode: (mode, learning_rates[mode]) for mode in STAGE_METHODS if mode in learning_rates}
 
 
-def stage_final_arm_ids(learning_rates, seeds=STAGE_SEEDS[1:]):
-    return {"v1", *(f"{recipe}:{seed}" for recipe in stage_recipes(learning_rates) for seed in seeds)}
+def stage_final_arm_ids(learning_rates, seeds=ANALYSIS_SEEDS, *, excluded=()):
+    return {"v1", *(f"{mode}:{seed}" for mode in stage_recipes(learning_rates) if mode not in excluded
+                    for seed in seeds)}
 
 
 def read_frozen_stage_selection():
@@ -357,7 +353,8 @@ def read_frozen_stage_selection():
     if (selection.get("sha256") != manifest_sha256(selection) or selection.get("stage") != 1
             or selection.get("pilot_seed") != STAGE_SEEDS[0]
             or not isinstance(selection.get("lock_file_sha256"), dict)
-            or set(choices) != set(STAGE_METHODS) or any(lr not in STAGE_LRS for lr in choices.values())):
+            or not {"sft-continue", "rft"} <= choices.keys() <= set(STAGE_METHODS)
+            or any(lr not in STAGE_LRS for lr in choices.values())):
         raise ValueError("Invalid frozen Stage 1 learning-rate selection")
     return selection
 

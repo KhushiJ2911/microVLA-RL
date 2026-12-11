@@ -1,0 +1,1 @@
+# S2d6 — fix MUST-FIX 1 of notes/briefs/astra_s2d5_review.md exactly as described, with its regression (second receipt absent → stop remains, no fit submitted). Scope only that. Do NOT run any Python/torch/tests locally. Append an S2d6 section to notes/briefs/sol_s2d_report.md with file:line.

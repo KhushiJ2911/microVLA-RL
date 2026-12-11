@@ -62,27 +62,37 @@ def test_holm_ties_and_constant_effects_in_both_directions():
     assert result["comparisons"][4]["t"] == "-inf"
 
 
-def test_a5_holm_families_and_tuned_descriptives(monkeypatch):
+@pytest.mark.parametrize("sparse_excluded", [False, True])
+def test_a7_analysis_seeds_holm_filter_and_shaped_descriptives(monkeypatch, sparse_excluded):
     from core import protocols
 
     learning_rates = dict.fromkeys(protocols.STAGE_METHODS, 3e-5)
-    learning_rates["recap-dense"] = 3e-4
-    arms = protocols.stage_final_arm_ids(learning_rates)
+    failures = [dict(variant="recap", seed=100, lr=lr, gate="flip") for lr in protocols.STAGE_LRS
+                if sparse_excluded]
+    arms = protocols.stage_final_arm_ids(learning_rates, excluded={"recap"} if sparse_excluded else ())
+    assert {int(arm.split(":")[1]) for arm in arms - {"v1"}} == set(protocols.ANALYSIS_SEEDS) == set(range(5))
     rows = [dict(task_id=0, start=10, arm=arm, success=True, persistent_success=True,
-                 strict_success=not arm.startswith("recap-dense-tuned:"), voided=False,
+                 strict_success=True, voided=False,
                  settled_pose_sha256="pose", settled_obs_sha256="obs", first_frame_sha256="image") for arm in arms]
-    monkeypatch.setattr(analysis, "contrast", lambda _, method, comparator, *_args:
-                        dict(method=method, comparator=comparator, estimate=.1, p=.01))
-    result = analysis.analyze(rows, {(0, 10)}, learning_rates=learning_rates, replicates=32)
-    assert result["seeds"] == list(range(7))
-    comparisons = result["comparisons"]
-    assert [(item["family"], item["p_holm"]) for item in comparisons] == [("main", .05)] * 5 + [("D", .02)] * 2
-    assert [(item["id"], item["method"], item["comparator"]) for item in comparisons[5:]] == [
-        ("D1", "recap-dense", "recap"), ("D2", "recap-dense", "recap-time-potential")]
-    assert comparisons[6]["interpretation"] == "dense vs RECAP + time-only progress (control)"
+    original = analysis.paired_seed_statistics
+
+    def paired(differences, *, test):
+        stats = original(differences, test=test)
+        return dict(stats, p=.01) if test else stats
+
+    monkeypatch.setattr(analysis, "paired_seed_statistics", paired)
+    result = analysis.analyze(rows, {(0, 10)}, learning_rates=learning_rates, replicates=32, failures=failures)
+    assert result["seeds"] == list(protocols.ANALYSIS_SEEDS)
+    main = [item for item in result["comparisons"] if item["family"] == "main"]
+    expected_pairs = [pair for pair in analysis.FAMILY if not sparse_excluded or "recap" not in pair]
+    assert [(item["method"], item["comparator"]) for item in main] == expected_pairs
+    assert all(item["df"] == 4 and item["p_holm"] == pytest.approx(.01 * len(expected_pairs)) for item in main)
+    shaped = [item for item in result["comparisons"] if item["family"] == "descriptive"]
+    assert [(item["method"], item["comparator"]) for item in shaped] == [
+        (mode, comparator) for mode in protocols.RECAP_VARIANTS[1:] for comparator in ("v1", "rft")]
+    assert all(item["df"] == 4 and "p" not in item and "p_holm" not in item for item in shaped)
     assert result["descriptive"]["recap-time-potential:0"]["label"] == "RECAP + time-only progress (control)"
-    assert result["descriptive"]["recap-dense-tuned:0"]["strict_success_rate"] == 0.
-    assert result["descriptive"]["recap-dense:0"]["strict_success_rate"] == 1.
+    assert ("recap" in result["exclusions"]) == sparse_excluded
 
 
 def test_a2_descriptives_weight_actions_and_flips_and_use_strict_threshold():

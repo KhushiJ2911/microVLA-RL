@@ -1,0 +1,5 @@
+The guard runs before `prepare_pilot()` and `reserve()`. The regression test checks that both the practice-lock path and a `runs/stage1` path exit before either call. Local pytest collection stopped because PyTorch was unavailable. [Output guard](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/infra/modal_flip_diagnostic.py:180) · [Regression test](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_modal_flip_diagnostic.py:47)
+
+1. A symlinked input can still be overwritten. If the supplied demo cache’s `manifest.json` is a symlink to `runs/demo-manifest.json`, passing that manifest as `--out` satisfies both checks. Packing reads the manifest through the symlink, then `atomic_write()` replaces its target with the report. Check the resolved targets of protected input files before packing and add this case to the regression test. [Protected-path check](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/infra/modal_flip_diagnostic.py:184) · [Manifest read](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/infra/modal_posttrain.py:117) · [Report write](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/infra/modal_flip_diagnostic.py:227)
+
+MUST-FIX

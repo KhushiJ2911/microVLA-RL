@@ -466,3 +466,57 @@ Workspace compute so far (`modal billing summary`, 2026-12-10, all sessions this
   down off-centre/tilted. No exploitation pattern (no pinning or pushing without carrying). Watch item for the trained
   dense arm: "hold without release"; under PBRS γ=1 with terminal Φ = 0 it earns no extra return, and A2 persistence,
   strict-success and behaviour stats measure it.
+- Review 1 re-done after the 96 px cache change (pilot-a): code changed, so the Modal tests re-ran: 396 passed /
+  1 skipped (v3), after one Modal preemption restart ($0.12). Locks, power/cost tables and demo Φ (hash 72be5687)
+  unchanged from review 1. Ledger $38.10. Pilot fits resumed.
+- Pilot-a fits failure 5 ($0, nothing submitted): 20 concurrent fits each keep a local rollout pack (RFT 0.8 GB,
+  RECAP ≈1.6 GB) in /tmp for the whole remote run; laptop disk (18 GB free) filled. The spend guard blocked every
+  other submission. Relaunched with the documented `--max-parallel 6` (≤ ~10 GB local); wall time only, no
+  change to any fit. Disk budget for `seeds` (7 local pools + packs) to be checked before that phase.
+- The `--max-parallel 6` relaunch froze the laptop: kernel OOM (6 local fit processes ≈ 2 GB RAM each, 13 GB of
+  15 GB) killed the desktop. Ledger unchanged ($38.10). Relaunched with `--max-parallel 3`. Before `seeds`: check
+  local RAM and disk per fit.
+
+## 2026-12-11 01:30 IST — User decisions for the overnight run (before any pilot outcome was seen)
+- Stage 1 cumulative cap raised from $72.56 to **$85** (ledger $38.10; realistic remaining Stage 1 cost ≈ $40 with
+  the measured ×1.3 billing factor, up to $49 with 2 tuned recipes). Applies from pilot-b onward.
+- Pilot review stop: user authorises Claude to pass the review pauses overnight **only if every pre-registered gate
+  passes**, applying PLAN rules exactly; any failed gate, error or surprise stops the run for the user.
+- Correction recorded: I first called ×1.3 a "safety margin"; per PLAN §4 it is the measured phase-1 billing
+  factor, so the ×1.3 totals are the realistic estimate.
+- All-stage estimate given to user: remaining ≈ $121–150 (7 seeds everywhere), cumulative ≈ $160–190; Stages 2–4
+  ±30%, each to be costed in detail and approved separately.
+
+## 2026-12-11 — Pilot-a stopped at the RECAP flip gate (A1: "the stage stops")
+- SFT-continue and RFT: all 8 pilot fits passed their gates (movement vs v1 0.018–0.024; zero-step bit-identical).
+- RECAP sparse: flip gate (mean |a(good) − a(bad)|, deployed EMA, 64 decisions) FAILED at every lr:
+  3e-5 0.0070, 1e-4 0.0079, 3e-4 0.0053 (need ≥ 0.01). Good–null 0.009–0.010. Movement vs v1 0.018–0.022.
+  Critic OK: OOF AUC 0.887 (baseline 0.762).
+- Dense and time-potential arms were not started. No practice success has been seen for any arm.
+- Hypothesis (not verified): EMA 0.999 over 400 steps keeps only ~1 − 0.999^400 ≈ 33% of the trained change in the
+  deployed weights, shrinking every delta; this would also explain why movement barely changes with lr.
+- Operator note: the overnight wait loop self-matched its own pgrep pattern and never fired; the runner had already
+  stopped, so nothing was lost. Ledger $38.81.
+- 10:50 IST user decision (before any practice/final outcome): **Stage 1 uses 5 analysis seeds (0–4)** instead of 7
+  (spec minimum). To be written as amendment A7 together with the flip-gate fix; power recomputed on Modal (df = 4).
+  Pre-declared: the Stage 1 report is S = 5; if seeds 5–6 are added later they are a labelled extension, all seeds shown.
+
+## 2026-12-11 ~12:30 IST — S2c flip diagnostic (Astra PASS after 3 fix rounds; tests 12/12 on Modal; ≈ $0.2)
+One retrain of pilot-recap-1e-4 (same config/pool/demos/gate decisions). Step-400 EMA .999 reproduces the pilot
+within ~0.3% (0.00789 vs 0.00789; 0.01019 vs 0.01017; 0.02026 vs 0.02027; GPU nondeterminism, not bit-identical).
+| step | raw G−B | EMA.999 G−B | raw G−NULL | raw move vs v1 | label L2(G−B) |
+| 100 | .0088 | .0083 | .0047 | .049 | .112 |
+| 200 | .0070 | .0075 | .0058 | .052 | .152 |
+| 300 | .0062 | .0082 | .0072 | .051 | .171 |
+| 400 | .0066 | .0079 | .0117 | .057 | .191 |
+- **EMA hypothesis rejected:** raw weights and EMA .99/.995 give the same GOOD−BAD (~0.007–0.008).
+- GOOD−BAD does not grow with steps, although the label embeddings move apart (L2 .11 → .19) and GOOD−NULL grows
+  (.005 → .012). The network learns labelled-vs-unlabelled (demos are always GOOD) but barely separates GOOD from BAD
+  rollout actions. Plausible reason (hypothesis): good and bad pool actions come from the same v1 at similar states,
+  so the advantage label carries little action-level information at this budget. More steps or a different EMA would
+  not pass the gate. Ledger $39.02.
+- Astra independent RECAP bug hunt (notes/briefs/astra_recap_bughunt_review.md): NO BUG FOUND (labels, delivery,
+  gradients, gate sampling, replay alignment 256/256). Label-noise note: ≥243 failed terminal-bootstrap decisions get
+  GOOD because the shared affine decoder allows V < 0 (≈0.5% of labels). Astra ran a small local CPU probe — against
+  the no-local-compute rule; briefs now forbid it explicitly.
+- User decision (before any practice/final outcome): **drop gate-failing RECAP arms** and continue Stage 1 (A7, S2d).

@@ -1,0 +1,5 @@
+Implemented A7 for analysis seeds 0–4. The locks and existing successful pilot receipts are intact. On `pilot-a` resume, the runner will adopt the three sparse RECAP failure receipts into the hashed exclusion record. Only the eight dense and time-only pilot fits need new training runs.
+
+A RECAP variant that fails on an analysis seed is excluded from the final test across all five seeds. With sparse RECAP excluded, the main Holm family has three tests. Surviving shaped variants use their own passing pilot rates and receive descriptive estimates and confidence intervals. If sparse RECAP survives in a future run, a shaped variant uses the common rate only if it passed the flip gate at that rate. [PLAN.md](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/experiments/05_comparison/PLAN.md:488)
+
+`git diff --check` passed. The regression tests and Modal power and cost recompute are pending. The available Modal launcher requires local Python, so this session incurred **$0 in Modal charges**. [Implementation and resume report](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/notes/briefs/sol_s2d_report.md)
