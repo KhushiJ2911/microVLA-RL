@@ -17,6 +17,9 @@ S1_DEMOS_PER_TASK = 5
 
 
 def recording_index(episodes, receipt, lock):
+    shaped = lock["protocol"] == "stage1-pool-v1" or receipt.get("producer") == s.PPO_DENSE
+    if shaped and receipt.get("progress_sha256") != s.PROGRESS_SHA256:
+        raise ValueError("Recording lacks the pinned PPO-dense progress digest")
     groups = Counter((ep.task, ep.reset) for ep in episodes)
     if (len(episodes) != s.EPISODES or set(groups.values()) != {4}
             or Counter(task for task, _ in groups) != dict.fromkeys(p.TASKS, 20)):
@@ -34,6 +37,7 @@ def recording_index(episodes, receipt, lock):
         manifest_sha256=lock["sha256"], recording_sha256=receipt["sha256"], sampler=receipt["sampler"],
         behavior_sha256=episodes[0].behavior, episodes=len(episodes), decisions=sum(ep.decisions for ep in episodes),
         **({"producer": receipt["producer"]} if "producer" in receipt else {}),
+        **({"progress_sha256": receipt["progress_sha256"]} if shaped else {}),
         shards={name: receipt["shard_sha256"][name] for name in names},
         resets={Path(ep.shard).name: ep.reset for ep in episodes}, shard_order=names,
         pairing_sha256=p.manifest_sha256(dict(pairing=receipt["pairing"])) if "pairing" in receipt else None,
@@ -45,7 +49,7 @@ def round1_index(directory, lock):
     directory = input_path(directory)
     for name in ("manifest.json", "collection.json", "results.jsonl", "collection-manifest.json", "shards", "videos"):
         input_path(directory / name)
-    # Validate the full Stage 1 pool, then expose only the locked half to either learner.
+    # Validate the full Stage 1 pool, then expose only the locked half to the Flow-SDE learners.
     authorized = set(lock["round_one_group_ids"])
     starts = {(job["task_id"], job["reset_seed"]) for job in lock["jobs"] if job["group_id"] in authorized}
     for line in (directory / "results.jsonl").read_bytes().splitlines():
@@ -99,10 +103,15 @@ def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers, pro
         raise ValueError("Stage 2 collection checkpoint differs from locked behavior")
     if producer not in ("v1", *s.METHODS) or sampler != ("flow-sde" if producer in s.FLOW_METHODS else "euler"):
         raise ValueError("Stage 2 collection producer and sampler disagree")
+    if producer == s.PPO_DENSE:
+        from methods.progress import version_sha256
+
+        if version_sha256() != s.PROGRESS_SHA256:
+            raise ValueError("PPO-dense requires the pinned progress source before collection")
     spec = tiny_policy_spec("stage2-euler" if producer in s.EULER_METHODS else "tiny", checkpoint)
     grouped = locked["protocol"] in ("stage2-round1-euler-v1", "stage2-round2-v1")
     exact = ExactGroups(out) if grouped else None
-    jobs = p.stage_collection_jobs(locked, sampler)
+    jobs = p.stage_collection_jobs(locked, sampler, producer=producer)
     config = RolloutConfig()
     receipt_path = out / "collection-manifest.json"
     with Results(out, completion_path=receipt_path) as results:
@@ -117,7 +126,7 @@ def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers, pro
             exact.recover(results, complete=True)
         episodes, receipt = stage_recording(out, locked, collecting=not results.completed,
                                            worker_signature=_worker_signature(config), behavior_sha256=behavior,
-                                           expected_sampler=sampler)
+                                           expected_sampler=sampler, expected_producer=producer)
         if grouped:
             p.write_manifest(out / "index.json", recording_index(episodes, receipt, locked))
             retained = {name: sum(path.stat().st_size for path in (out / name).rglob("*") if path.is_file())

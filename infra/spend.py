@@ -1,7 +1,7 @@
 """Fail-closed Modal spend admission for all submitters on this machine."""
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import fcntl
 import json
@@ -22,6 +22,10 @@ MARGIN = 1.4
 RECEIPT_MARGIN = Decimal("1")
 RECEIPT_TTL = 2 * 60 * 60
 RESERVATION_GRACE = 10 * 60
+PROJECT_START = date(2026, 12, 8)  # Modal interprets ISO dates as midnight UTC.
+PROJECT_CAP = Decimal("210")  # A9 ceiling. Smaller caller limits still apply.
+APP_PREFIX = "microvla-"
+BILLING_SCOPE = f"{APP_PREFIX}@{PROJECT_START}"
 _stage_step = ContextVar("stage_step", default=None)
 
 
@@ -134,64 +138,65 @@ def field_name(name):
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
 
-def is_compute(name):
-    name = field_name(name)
-    if set(name.split("_")) & {"credit", "credits", "discount", "allowance", "storage", "volume", "volumes",
-                               "disk", "filesystem", "network", "egress", "ingress"}:
-        return False
-    return bool(re.fullmatch(
-        r"(?:ephemeral_apps?|deployed_apps?|sandbox(?:es)?|cpu|gpu|memory|compute|"
-        r"(?:nvidia_)?(?:t4|l4|l40s|a10g?|a100|h100|h200|b200|b300|rtx_pro_6000))(?:_.*)?", name))
-
-
-def billing_breakdown(data):
-    if isinstance(data, list) and len(data) == 1:
-        data = data[0]
-    if not isinstance(data, dict):
-        raise ValueError("Expected a workspace billing summary")
-    data = {field_name(key): value for key, value in data.items()}
-    for wrapper in ("summary", "billing_summary", "data"):
-        if wrapper in data and isinstance(data[wrapper], dict):
-            return billing_breakdown(data[wrapper])
-    breakdown = data.get("metered_cost_breakdown", data)
-    if not isinstance(breakdown, dict):
-        raise ValueError("Expected a metered cost breakdown")
-    return breakdown.items()
-
-
-def parse_billing(payload, *, as_json=True):
-    if as_json:
-        rows = billing_breakdown(json.loads(payload, parse_float=Decimal))
-    else:
-        # Rich may render ANSI styles and table borders around the label and the amount.
-        plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", payload)
-        rows = (line.strip().strip("│┃|").rsplit(":", 1)
-                for line in re.split(r"\n|\s+/\s+", plain) if ":" in line)
-    amounts = [dollars(value) for name, value in rows if is_compute(name)]
-    if not amounts:
-        raise ValueError("No compute charges in Modal billing summary")
-    return sum(amounts, Decimal(0))
+def parse_billing(payload, start, end):
+    """Sum this project's apps across all complete hours in one report page."""
+    rows = json.loads(payload, parse_float=Decimal)
+    if not isinstance(rows, list):
+        raise ValueError("Expected a list of Modal billing rows")
+    total = Decimal(0)
+    for row in rows:
+        app = {field_name(key): value for key, value in row.items()}
+        description = app["description"]
+        if not isinstance(description, str):
+            raise ValueError("Invalid billing description")
+        if not description.startswith(APP_PREFIX):
+            continue
+        # A report can also contain other billable objects such as volumes.
+        if not re.fullmatch(r"[a-z]+-.+", app["object_id"]):
+            raise ValueError("Invalid billing object ID")
+        if not app["object_id"].startswith("ap-"):
+            continue
+        # Modal emits ISO timestamps without a suffix for UTC.
+        hour = datetime.fromisoformat(app["interval_start"])
+        if hour.tzinfo is not None:
+            hour = hour.astimezone(timezone.utc).replace(tzinfo=None)
+        if hour.minute or hour.second or hour.microsecond:
+            raise ValueError("Expected UTC hourly billing buckets")
+        if not start <= hour.date() < end:
+            raise ValueError("Billing row outside requested page")
+        total += dollars(app["cost"])
+    return total
 
 
 def modal_output(*args):
     return subprocess.run(["modal", *args], check=True, capture_output=True, text=True, timeout=25).stdout
 
 
+def utc_today():
+    return datetime.now(timezone.utc).date()
+
+
 def metered_cost():
-    """Read the workspace's metered compute spend before credits."""
+    """Read project spend from the fixed start or refuse the entire submission."""
+    today = utc_today()
+    start = PROJECT_START
+    total = Decimal(0)
     try:
-        try:
-            payload = modal_output("billing", "summary", "--json")
-        except subprocess.CalledProcessError as exc:
-            error = (exc.stderr or "").lower()
-            if "--json" not in error or not any(
-                message in error for message in ("no such option", "unknown option", "unrecognized argument")
-            ):
-                raise
-            return parse_billing(modal_output("billing", "summary"), as_json=False)
-        return parse_billing(payload)
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError, InvalidOperation) as exc:
-        raise SpendRefused("Cannot verify cumulative Modal compute billing. Submission refused.") from exc
+        if today < start:
+            raise ValueError("Clock precedes project start")
+        while start <= today:
+            end = start + timedelta(days=7)
+            args = ["billing", "report", "--json", "--resolution", "h", "--start", start.isoformat()]
+            # UTC end is exclusive. Default to now on the last page to include
+            # today's complete hours without requesting future usage.
+            if end <= today:
+                args.extend(["--end", end.isoformat()])
+            total += parse_billing(modal_output(*args), start, min(end, today + timedelta(days=1)))
+            start = end
+        return total
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError,
+            InvalidOperation, OverflowError) as exc:
+        raise SpendRefused("Cannot verify cumulative Modal project billing. Submission refused.") from exc
 
 
 def active_apps():
@@ -320,14 +325,20 @@ def close_group(state, now):
 
 def check(cap, estimate=0, *, reservation_id=None, app_name=None):
     """Read real billing and atomically admit an optional new reservation."""
-    cap, estimate = dollars(cap), dollars(estimate)
+    cap, estimate = min(dollars(cap), PROJECT_CAP), dollars(estimate)
     with ledger() as state:
         actual = metered_cost()
-        # Start a new baseline for compute. The old metered total included storage and egress.
-        previous = dollars(state["compute"]) if "compute" in state else actual
+        # Never carry workspace spend or workspace billing credits into the
+        # project baseline. Retain reservations, measurements and audit history.
+        if state.get("billing_scope") != BILLING_SCOPE:
+            restore_running_credit(state)
+            if "inflight" in state:
+                state["inflight"]["billed"] = "0"
+            state.update(billing_scope=BILLING_SCOPE, compute=str(actual))
+        previous = dollars(state["compute"])
         if actual < previous:
             # Modal revises provisional usage downwards at times. Keep the higher figure (conservative).
-            print(f"spend: Modal compute ${actual:.4f} < ledger ${previous:.4f}; keeping the ledger value", file=sys.stderr)
+            print(f"spend: project billing ${actual:.4f} < ledger ${previous:.4f}; keeping the ledger value", file=sys.stderr)
             actual = previous
         delta = actual - previous
         pending = state["pending"]
@@ -378,7 +389,7 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
         if (os.environ.get("MICROVLA_STAGE1_STEP") or os.environ.get("MICROVLA_STAGE2_STEP")) and running and without_running <= cap:
             raise SpendBusy("Waiting for active Modal reservations to clear")
         raise SpendRefused(f"Modal projected spend ${projected:.4f} exceeds cap ${cap:.2f} "
-                           f"(compute ${actual:.4f}, next submission ${estimate:.4f})")
+                           f"(project billing ${actual:.4f}, next submission ${estimate:.4f})")
     return projected
 
 
@@ -395,7 +406,7 @@ def reserve(cap, estimate, *, app_name=None):
             projected = check(cap, estimate, reservation_id=key, app_name=app_name)
             if os.environ.get("MICROVLA_STAGE2_STEP"):
                 print(f"spend: {app_name}: reserve ${dollars(estimate):.4f}, "
-                      f"projected cumulative compute ${projected:.4f} of ${dollars(cap):.2f}", flush=True)
+                      f"projected project spend ${projected:.4f} of ${min(dollars(cap), PROJECT_CAP):.2f}", flush=True)
             break
         except SpendBusy as exc:
             print(f"spend: {exc}", file=sys.stderr, flush=True)

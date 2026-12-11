@@ -17,7 +17,7 @@ def validate(report):
     rows = report["power"]
     expected = {(n, q, tau, shared) for n in (400, 800, 1600) for q in (.10, .20, .30)
                 for tau in (0, 1, 2, 3.8, 5) for shared in (0., .5, 1.)}
-    if ((report["seeds"], report["df"], report["alpha"]) != (5, 4, .01)
+    if ((report["seeds"], report["df"], report["alpha"]) != (5, 4, .05 / 6)
             or report["final_starts"] != FINAL_PER_TASK * len(p.TASKS) or report["final_arms"] != len(FINAL_ARMS)
             or report["final_mde"] != [row for row in rows if row["n"] == report["final_starts"] and row["q"] == .20
                                        and row["shared_fraction"] == 0. and row["tau_pp"] in (1, 2)]

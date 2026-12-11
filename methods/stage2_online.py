@@ -168,12 +168,14 @@ def train_round(inputs, assets, output, started, limit, metrics, *, record_event
     metrics.update(replay.metrics, decisions=int(replay.ends[-1]))
     if config["method"] == "grpo" and (metrics["mixed_groups"] < 50 or metrics["mixed_tasks"] < 6):
         raise gates.GateError("GRPO requires 50 mixed groups across six tasks")
-    if config["method"] == "ppo":
+    if config["method"] in s.PPO_METHODS:
         episodes = [Episode(str(path), replay.tasks[i], recording["resets"][path.name],
                             inputs["behavior_sha256"], replay.successes[i], int(end - start), 0, 220)
                     for i, (path, start, end) in enumerate(zip(replay.shards, replay.starts, replay.ends, strict=True))]
         frozen_v1 = TinyVLA.load(v1_path, "cuda")
-        replay.decision_advantage, critic = ppo.advantages(frozen_v1, replay, episodes, config["seed"])
+        replay.decision_advantage, critic = ppo.advantages(
+            frozen_v1, replay, episodes, config["seed"], reward_mode=config["reward_mode"],
+            progress_sha256=recording["progress_sha256"] if config["method"] == s.PPO_DENSE else None)
         del frozen_v1
         values = replay.decision_advantage
         metrics["critic"] = critic

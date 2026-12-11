@@ -161,7 +161,8 @@ class Runner:
         cmd = [self.py, "-m", module]
         if module == "infra.modal_tests":
             cmd += ["--spend-cap", os.environ["CAP"], "--stage2-report", str(out / source_receipt), "--",
-                    "-q", "tests/test_stage2.py", "tests/test_dsrl.py", "tests/test_expo.py"]
+                    "-q", "tests/test_stage2.py", "tests/test_dsrl.py", "tests/test_expo.py",
+                    "tests/test_ppo_dense_rewards.py", "tests/test_project_billing.py", "tests/test_spend.py"]
         else:
             cmd += ["--request", str(request_path), "--max-containers", str(self.args.max_containers)]
         out.mkdir(parents=True, exist_ok=True)
@@ -451,7 +452,7 @@ class Runner:
                      for name in ("round-0", "round-1", "collection", "round-2")
                      for file in ("operation.json", "collection-manifest.json" if name == "collection" else "training.json"))
         files.append(resource_path)
-        await self.review("smoke", "Review all five first fits, round-2 replay, practice collapse, deployment metrics, "
+        await self.review("smoke", f"Review all {len(trials)} first fits, round-2 replay, practice collapse, deployment metrics, "
                           f"and aggregate local RSS and minimum free disk in {resource_path}. At smoke collection "
                           f"sizes the remaining collections require about "
                           f"{resources['projected_remaining_collection_bytes'] / 2**30:.1f} GiB, before other outputs.",
@@ -459,7 +460,7 @@ class Runner:
 
     async def pilot(self):
         if not (STATE / "smoke.reviewed.json").is_file():
-            raise PhaseOrderError("The five Stage 2 smoke trials need review before pilot batching")
+            raise PhaseOrderError("All Stage 2 smoke trials need review before pilot batching")
         trials = [(method, lr) for method in s.METHODS for lr in s.METHOD_RATES[method][1:]]
         await self.workflows(s.PILOT, trials, earlier=[(method, s.METHOD_RATES[method][0]) for method in s.METHODS])
         await self.evaluation("practice-pilot", [self.v1, *(self.online_arm(method, s.PILOT, lr)
@@ -470,6 +471,7 @@ class Runner:
 
         smoke, pilot = (self.summary(name) for name in ("practice-smoke", "practice-pilot"))
         zero, sampler = (self.summary(name) for name in ("zero-parity", "sampler-parity"))
+        gates.complete_practice(zero, 200)
         sampler_gate = gates_sampler(sampler)
         if not sampler_gate["passed"] or sampler["gates"].get("sampler") != sampler_gate:
             raise ValueError("Stage 2 sampler parity gate disagrees with the paired practice results")
@@ -511,6 +513,7 @@ class Runner:
                                    checkpoint_sha256=arm["sha256"], gpu_seconds=arm["gpu_seconds"]))
         rates = gates.select_learning_rates(trials)
         return p.seal_manifest(stage=2, pilot_seed=s.PILOT, learning_rates=rates, trials=trials,
+                               independent_winners=gates.independent_winners(trials), ppo_rate_source="ppo",
                                lock_file_sha256=s.lock_digests(self.locks()), source_sha256=self.source,
                                zero_parity=zero["gates"], zero_parity_sha256=zero["sha256"],
                                sampler_sha256=sampler["sha256"], sampler_parity=sampler["gates"],
@@ -526,7 +529,7 @@ class Runner:
     def selection(self):
         selection = s.read_pin(SELECTION)
         if selection != self.pilot_selection():
-            raise ValueError("Stage 2 frozen selection no longer matches the fifteen pilot trials")
+            raise ValueError("Stage 2 frozen selection no longer matches the full pilot grid")
         return selection
 
     def anchor(self, seed, method):
@@ -607,6 +610,7 @@ class Runner:
         practices = {seed: self.summary(f"practice-{seed}") for seed in s.SEEDS}
         gates.final_admission(arms, practices)
         admission = p.seal_manifest(stage=2, arms=arms, selection_sha256=selection["sha256"],
+                                    ppo_rate=gates.ppo_rate_evidence(selection),
                                     source_sha256=self.source, practice={str(seed): summary["sha256"]
                                                                         for seed, summary in practices.items()},
                                     lock_sha256=self.locks()["final"]["sha256"])

@@ -21,7 +21,7 @@ MODULES = (
     "core.common", "core.envs", "core.policies", "core.protocols", "core.replay",
     "core.rollout", "core.stage2_evidence", "core.stage2_layout", "core.stage2_protocol", "core.stage2_euler_data",
     "core.stage_evidence", "core.stage_exclusions", "core.stage_layout", "core.update_audit", "core.value",
-    "methods.awr", "methods.grpo", "methods.ppo", "methods.progress", "methods.recap", "methods.recap_policy",
+    "methods.awr", "methods.grpo", "methods.ppo", "methods.ppo_dense", "methods.progress", "methods.recap", "methods.recap_policy",
     "methods.rft", "methods.sft", "methods.stage2_online", "methods.dsrl", "methods.expo",
     "methods.stage2_euler_policy", "methods.stage2_euler_train",
 )

@@ -1,9 +1,12 @@
 """Out-of-fold linear values and decision-level GAE for Stage 2 PPO."""
 from hashlib import sha256
+import time
 
 import numpy as np
 import torch
 
+from core import protocols
+from methods import ppo_dense
 from methods.recap import grouped_folds
 
 
@@ -14,13 +17,15 @@ def array_hash(values):
     return digest.hexdigest()
 
 
-def terminal_gae(rewards, dones, values):
+def terminal_gae(rewards, dones, values, *, reward_mode="sparse"):
     rewards, dones, values = map(np.asarray, (rewards, dones, values))
     if (rewards.ndim != 1 or rewards.shape != dones.shape or rewards.shape != values.shape or not len(dones)
             or dones.dtype != np.bool_ or not dones[-1] or dones[:-1].any()
-            or np.any(rewards[:-1] != 0) or rewards[-1] not in (0, 1)
-            or not np.isfinite(values).all()):
-        raise ValueError("GAE requires one complete episode with sparse terminal binary reward")
+            or not np.isfinite(rewards).all() or not np.isfinite(values).all()
+            or reward_mode not in ("sparse", "dense")
+            or reward_mode == "sparse" and (np.any(rewards[:-1] != 0) or rewards[-1] not in (0, 1))
+            or reward_mode == "dense" and (np.any(np.abs(rewards[:-1]) > .7) or not -.7 <= rewards[-1] <= 1)):
+        raise ValueError("GAE requires one complete episode with valid decision rewards")
     result = np.empty(len(values), dtype=np.float64)
     advantage = next_value = 0.
     for i in range(len(values) - 1, -1, -1):
@@ -31,13 +36,18 @@ def terminal_gae(rewards, dones, values):
     return result
 
 
-def cross_fit(features, targets, folds, *, ridge=.001):
+def cross_fit(features, targets, folds, *, ridge=.001, reward_mode="sparse"):
     features = np.asarray(features, dtype=np.float32)
     targets, folds = np.asarray(targets), np.asarray(folds)
     if (features.ndim != 2 or not features.shape[1] or len(features) != len(targets)
             or targets.shape != folds.shape or targets.ndim != 1 or set(folds) != set(range(5))
-            or not np.isfinite(features).all() or not np.isin(targets, (0, 1)).all()):
+            or not np.isfinite(features).all() or not np.isfinite(targets).all()
+            or reward_mode not in ("sparse", "dense")
+            or reward_mode == "sparse" and not np.isin(targets, (0, 1)).all()
+            or reward_mode == "dense" and np.any((targets < -.7) | (targets > 1))):
         raise ValueError("Invalid PPO critic inputs or incomplete five-fold coverage")
+    dense = reward_mode == "dense"
+    score, reference = ("mse", "mean_baseline_mse") if dense else ("brier", "prevalence_brier")
     predicted = np.full(len(targets), np.nan, dtype=np.float64)
     baseline = predicted.copy()
     evidence = []
@@ -60,23 +70,25 @@ def cross_fit(features, targets, folds, *, ridge=.001):
         values = test @ head + prevalence
         if not np.isfinite(head).all() or not np.isfinite(values).all():
             raise ValueError(f"Nonfinite PPO critic head or prediction in fold {fold}")
-        predicted[held] = np.clip(values, 0., 1.)
+        predicted[held] = np.clip(values, -.7 if dense else 0., 1.)
         baseline[held] = prevalence
         evidence.append(dict(fold=fold, train=int((~held).sum()), held_out=int(held.sum()),
-                             prevalence=float(prevalence), variable_features=int(variable.sum()),
+                             variable_features=int(variable.sum()),
                              head_sha256=array_hash(np.r_[prevalence, head]),
-                             brier=float(np.mean((predicted[held] - targets[held]) ** 2)),
-                             prevalence_brier=float(np.mean((prevalence - targets[held]) ** 2))))
+                             **{"train_mean" if dense else "prevalence": float(prevalence),
+                                score: float(np.mean((predicted[held] - targets[held]) ** 2)),
+                                reference: float(np.mean((prevalence - targets[held]) ** 2))}))
     if not np.isfinite(predicted).all():
         raise ValueError("Incomplete PPO held-out predictions")
     return predicted, dict(dimensions=features.shape[1], features=len(features), predictions=len(predicted),
                            feature_passes=1, solves=len(evidence), folds=evidence,
                            feature_sha256=array_hash(features), prediction_sha256=array_hash(predicted),
-                           brier=float(np.mean((predicted - targets) ** 2)),
-                           prevalence_brier=float(np.mean((baseline - targets) ** 2)))
+                           reward_mode=reward_mode, target_sha256=array_hash(targets),
+                           **{score: float(np.mean((predicted - targets) ** 2)),
+                              reference: float(np.mean((baseline - targets) ** 2))})
 
 
-def advantages(policy, replay, episodes, seed):
+def advantages(policy, replay, episodes, seed, *, reward_mode="sparse", progress_sha256=None):
     # Frozen v1 features are the same in round 2 because vision and prefix never update.
     from train import autocast
 
@@ -91,17 +103,36 @@ def advantages(policy, replay, episodes, seed):
                          for key in ("images", "state", "tokens")}
                 features.append(policy.features(batch).cpu().numpy())
     features = np.concatenate(features)
-    targets = np.repeat(replay.successes, episode_counts)
-    values, evidence = cross_fit(features, targets, np.repeat(assignment, episode_counts))
-    raw = []
-    for path, start, end in zip(replay.shards, replay.starts, replay.ends, strict=True):
+    started = time.perf_counter()
+    rewards, dones, targets, traces = [], [], [], []
+    for path, ep in zip(replay.shards, episodes, strict=True):
         with np.load(path, allow_pickle=False) as shard:
-            raw.append(terminal_gae(shard["reward"], shard["done"], values[start:end]))
-    raw = np.concatenate(raw)
+            dones.append(shard["done"])
+            if reward_mode == "dense":
+                row = dict(policy_calls=ep.decisions, success=ep.success, progress_sha256=progress_sha256)
+                reward, target, phi = ppo_dense.labels(row, shard)
+                traces.append(phi)
+            else:
+                reward, target = shard["reward"], np.full(ep.decisions, ep.success)
+            rewards.append(reward)
+            targets.append(target)
+    shaping = {}
+    if traces:
+        shaping.update(phi_sha256=array_hash(np.concatenate(traces)),
+                       increments=ppo_dense.diagnostics(episodes, traces),
+                       shaping_seconds=time.perf_counter() - started)
+    values, evidence = cross_fit(features, np.concatenate(targets), np.repeat(assignment, episode_counts),
+                                 reward_mode=reward_mode)
+    raw = np.concatenate([terminal_gae(r, done, values[start:end], reward_mode=reward_mode)
+                          for r, done, start, end in zip(rewards, dones, replay.starts, replay.ends, strict=True)])
     sd = float(raw.std())
     if not np.isfinite(sd) or sd <= 0:
         raise ValueError("PPO requires nonzero finite decision advantage dispersion")
-    evidence.update(raw_advantage_sd=sd, raw_advantage_mean=float(raw.mean()),
-                    episode_folds=[dict(task=ep.task, reset=ep.reset, fold=int(fold))
-                                   for ep, fold in zip(episodes, assignment, strict=True)])
-    return ((raw - raw.mean()) / (sd + 1e-6)).astype(np.float32), evidence
+    advantage = ((raw - raw.mean()) / (sd + 1e-6)).astype(np.float32)
+    folds = [dict(task=ep.task, reset=ep.reset, fold=int(fold), decisions=ep.decisions)
+             for ep, fold in zip(episodes, assignment, strict=True)]
+    evidence.update(raw_advantage_sd=sd, raw_advantage_mean=float(raw.mean()), episode_folds=folds,
+                    fold_sha256=protocols.manifest_sha256(dict(episodes=folds)),
+                    reward_sha256=array_hash(np.concatenate(rewards)), progress_sha256=progress_sha256,
+                    advantage_sha256=array_hash(advantage), raw_advantage_sha256=array_hash(raw), **shaping)
+    return advantage, evidence

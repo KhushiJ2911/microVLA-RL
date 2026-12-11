@@ -51,6 +51,12 @@ def behavior_identity(config, behavior_sha, actor_sha, recording, parent):
         producer = config["method"] if round_number == 2 else "v1"
         if recording.get("sampler") != "euler" or recording.get("producer") != producer:
             raise GateError("Euler learner requires the locked Euler recording and its true producer")
+    elif config["method"] in s.PPO_METHODS:
+        producer = config["method"] if round_number == 2 else None  # original Stage 1 pool
+        if (config != s.fit_config(config["method"], config["seed"], config["lr"], round_number)
+                or recording.get("sampler") != "flow-sde" or recording.get("producer") != producer
+                or config["method"] == s.PPO_DENSE and recording.get("progress_sha256") != s.PROGRESS_SHA256):
+            raise GateError("PPO recording, reward mode or producer disagrees with the protocol")
 
 
 def euler_replay_gate(evidence, inputs):
@@ -96,6 +102,36 @@ def movement(values, *, zero=False):
             raise GateError("Stage 2 zero-step weights, actions or commands differ", movement=values)
     elif delta <= 0 or raw < 0:
         raise GateError("Stage 2 deployed EMA has zero movement", movement=values)
+
+
+def ppo_reward_gate(config, metrics, recording):
+    """Check reward lineage and held-out scoring inside the charged PPO worker."""
+    dense = config["method"] == s.PPO_DENSE
+    critic = metrics.get("critic", {})
+    scores = ("mse", "mean_baseline_mse") if dense else ("brier", "prevalence_brier")
+    folds = critic.get("episode_folds", [])
+    if (critic.get("reward_mode") != config["reward_mode"]
+            or critic.get("progress_sha256") != config["progress_sha256"]
+            or critic.get("fold_sha256") != p.manifest_sha256(dict(episodes=folds))
+            or any(not stage_evidence.is_digest(critic.get(key)) for key in
+                   ("reward_sha256", "target_sha256", "raw_advantage_sha256", "advantage_sha256"))
+            or any(not measured(row.get(key)) or not 0 <= row[key] <= (2.89 if dense else 1.)
+                   for row in (critic, *critic.get("folds", [])) for key in scores)
+            or [item["reset"] for item in folds] != [recording["resets"][name] for name in recording["shard_order"]]
+            or any(not integer(item.get("decisions"), minimum=1) for item in folds)
+            or any(row["held_out"] != sum(item["decisions"] for item in folds if item["fold"] == row["fold"])
+                   for row in critic.get("folds", []))):
+        raise GateError("PPO reward, scores or fold lineage disagree")
+    if dense:
+        seconds = critic.get("shaping_seconds")
+        increments = critic.get("increments", [])
+        if (metrics.get("worker_sources", {}).get("methods.progress") != s.PROGRESS_SHA256
+                or not stage_evidence.is_digest(critic.get("phi_sha256"))
+                or not measured(seconds) or not measured(metrics.get("gpu_seconds"))
+                or not 0 < seconds <= metrics["gpu_seconds"]
+                or sum(row["count"] for row in increments) != metrics["decisions"]
+                or sum(row["terminal_count"] for row in increments) != s.EPISODES):
+            raise GateError("Missing pinned or charged PPO-dense shaping evidence")
 
 
 def admitted_round(receipt, expected, *, parent=None):
@@ -145,7 +181,8 @@ def admitted_round(receipt, expected, *, parent=None):
     if config["method"] in ("grpo", "dsrl") and (metrics["mixed_groups"] < 50 or metrics["mixed_tasks"] < 6):
         raise GateError("Grouped advantages require at least 50 mixed groups across six tasks", mixed_groups=metrics["mixed_groups"],
                         mixed_tasks=metrics["mixed_tasks"])
-    if config["method"] == "ppo":
+    if config["method"] in s.PPO_METHODS:
+        ppo_reward_gate(config, metrics, expected["recording"])
         critic = metrics["critic"]
         assignment = defaultdict(set)
         for item in critic["episode_folds"]:
@@ -164,7 +201,6 @@ def admitted_round(receipt, expected, *, parent=None):
                        or not stage_evidence.is_digest(f["head_sha256"]) for f in critic["folds"])
                 or not integer(critic["dimensions"], minimum=1)
                 or any(not stage_evidence.is_digest(critic[key]) for key in ("feature_sha256", "prediction_sha256"))
-                or any(not measured(critic[key]) or not 0 <= critic[key] <= 1 for key in ("brier", "prevalence_brier"))
                 or not measured(critic["raw_advantage_sd"]) or critic["raw_advantage_sd"] <= 0):
             raise GateError("PPO critic has incomplete or invalid held-out evidence", critic=critic)
     if not config["round"]:
@@ -289,14 +325,31 @@ def repeated_baseline(waves, summaries, expected=200):
     return dict(starts=expected, successes=totals, discordant_starts=table["only_a"] + table["only_b"], table=table)
 
 
-def select_learning_rates(trials):
+def independent_winners(trials):
     expected = {(method, lr) for method, rates in s.METHOD_RATES.items() for lr in rates}
     if (len(trials) != len(expected) or {(row["method"], row["lr"]) for row in trials} != expected
             or any(row["starts"] != 200 or row.get("passed") is not True
                    or not integer(row["successes"]) or row["successes"] > 200 for row in trials)):
-        raise GateError("Stage 2 selection requires all 15 qualifying locked pilot trials")
+        raise GateError(f"Stage 2 selection requires all {len(expected)} qualifying locked pilot trials")
     return {method: min((row for row in trials if row["method"] == method),
                         key=lambda row: (-row["successes"], row["lr"]))["lr"] for method in s.METHODS}
+
+
+def select_learning_rates(trials):
+    rates = independent_winners(trials)
+    rates[s.PPO_DENSE] = rates["ppo"]  # A9 reward ablation at sparse PPO's rate
+    return rates
+
+
+def ppo_rate_evidence(selection):
+    """Keep the estimand and any different dense pilot choice visible in the final report."""
+    winners = selection["independent_winners"]
+    rate = winners["ppo"]
+    if (selection["ppo_rate_source"] != "ppo" or rate not in s.RATES or winners[s.PPO_DENSE] not in s.RATES
+            or any(selection["learning_rates"][name] != rate for name in s.PPO_METHODS)):
+        raise GateError("Both PPO arms require sparse PPO's selected rate")
+    return dict(rate_source="ppo", common_lr=rate, dense_pilot_lr=winners[s.PPO_DENSE],
+                dense_preferred_another_rate=winners[s.PPO_DENSE] != rate)
 
 
 def dense_practice(summary, arm):
@@ -309,7 +362,7 @@ def dense_practice(summary, arm):
 def final_admission(arms, practices):
     by_arm = {arm["arm"]: arm for arm in arms}
     if len(by_arm) != len(arms) or set(by_arm) != set(s.FINAL_ARMS) or by_arm["v1"]["sha256"] != p.V1_SHA256:
-        raise GateError("Stage 2 final requires v1 and all 40 seeded arms, including all Stage 1 anchors")
+        raise GateError(f"Stage 2 final requires v1 and all {len(s.FINAL_ARMS) - 1} seeded arms, including all Stage 1 anchors")
     if set(practices or {}) != set(s.SEEDS):
         raise GateError("Stage 2 final requires every analysis practice receipt")
     for seed, summary in practices.items():
