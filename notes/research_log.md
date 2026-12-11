@@ -540,3 +540,33 @@ The runner also checks the Stage 1 snapshot before paid work and schedules a gua
 of actual zero-step exports before training. The fixture suite exercises real policy calls and update transactions.
 No project code or Modal work ran during this edit. Independent review and Modal verification remain pending.
 The registered design in `experiments/05_comparison/PLAN.md` is unchanged.
+
+## 2026-12-12 — A9, S3g registration and billing correction
+
+Before Stage 2 outcomes, the user requested the S3e PPO-dense design in the S3g retry.
+Add PPO-dense with the same pilot sweep, budgets and gates as PPO. Publish both independent winners
+and use sparse PPO's winner for both analysis arms to isolate shaping at a common rate. Add only
+PPO-dense − PPO to the confirmatory Holm family. PLAN §6 specifies six tests, five analysis seeds
+and one final of 46 arms on 800 shared starts. No time-only control.
+
+The previous draft incorrectly counted earlier work from November. Per the user's S3g addendum
+and notes/INTEGRITY.md, the $210 cumulative cap starts at 2026-12-08 00:00 UTC and covers only
+`microvla-` apps in hourly per-app billing, with pending costs retained. Workspace totals cannot
+measure this project. No execution or outcome inspection in this coding pass.
+
+Static review also found that the spend-wave test doubles returned a digest without creating the
+file hashed by the current mount path. Corrected the fixtures to supply that file. The Stage 2 usage
+guide had stale pilot and final counts, now aligned with PLAN §6. Modal verification remains pending.
+
+## 2026-12-12 — S3i merge corrections
+
+The dense branch passed extra pytest arguments to a launcher that S3h had restricted to a sealed request.
+The merged runner uses the sealed request for all suites, including PPO-dense and project billing.
+Certification now accounts for the parameter cases and class-qualified billing tests. The dense recording
+and admission fixtures also omitted the worker source digest required by S3h. Both now supply it and
+exercise rejection of a mismatched digest. Conflicting Stage 1 and Stage 2 test report options now
+record the CLI failure after the Stage 1 destination check.
+
+Kept the A9 design in PLAN §6 and the project scope in notes/INTEGRITY.md. Smoke retains the cross-worker
+replay before training and now reports the time spent writing fit journals within the existing allowance.
+Static inspection only. Actual cross-worker parity, timing and memory remain unverified.

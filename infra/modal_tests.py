@@ -74,7 +74,10 @@ def run_pytest(pytest_args, root=REMOTE_ROOT):
             skips = dict(Counter(node.get("message", "unspecified")
                                  for node in suite.iter("skipped") if node.get("type") != "pytest.xfail"))
             for case in suite.iter("testcase"):
-                nodeid = f"{case.get('file')}::{case.get('name')}"
+                path = case.get("file", "")
+                # JUnit stores unittest class names separately from method names.
+                _, _, cls = case.get("classname", "").partition(Path(path).stem + ".")
+                nodeid = "::".join(part for part in (path, cls, case.get("name")) if part)
                 outcome = next((status for tag, status in (("error", "ERROR"), ("failure", "FAILED"),
                                                            ("skipped", "SKIPPED"))
                                 if case.find(tag) is not None), "PASSED")
@@ -108,9 +111,10 @@ def cli(argv=None):
 
     if args.stage1_report is not None:
         check_destination(args.stage1_report)
+        if args.stage2_report is not None:
+            with stage_step("tests"):
+                parser.error("Select only one stage report")
     if args.stage2_report is not None:
-        if args.stage1_report is not None:
-            parser.error("Select only one stage report")
         check_destination(args.stage2_report, stage2=True)
     with stage_step("tests" if args.stage1_report is not None or args.stage2_report is not None else None):
         if args.stage2_report is not None:

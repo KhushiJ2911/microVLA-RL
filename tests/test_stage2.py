@@ -96,7 +96,7 @@ def test_round_two_behavior_is_the_seed_and_config_specific_ema():
     config = s.fit_config("ppo", 0, 1e-6, 2)
     behavior = "a" * 64
     parent = dict(checkpoint_sha256=behavior, inputs={"config": dict(config, round=1)})
-    recording = dict(behavior_sha256=behavior)
+    recording = dict(behavior_sha256=behavior, sampler="flow-sde", producer="ppo")
     gates.behavior_identity(config, behavior, behavior, recording, parent)
     for actor, record, previous in ((p.V1_SHA256, recording, parent),
                                      (behavior, dict(behavior_sha256=p.V1_SHA256), parent),
@@ -133,6 +133,57 @@ def test_replay_ratio_low_time_and_audit_admission():
 
     with pytest.raises(ValueError, match="replay gate failed"):
         check_replay(Audit())
+
+
+def test_dense_admission_checks_scoring_siblings_and_charged_shaping():
+    sha = "a" * 64
+    config = s.fit_config(s.PPO_DENSE, 0, 1e-6, 1)
+    assignments = [dict(task=t, reset=20 * t + r, fold=r % 5, decisions=1)
+                   for t in p.TASKS for r in range(20) for _ in range(4)]
+    resets = {str(i): item["reset"] for i, item in enumerate(assignments)}
+    recording = dict(behavior_sha256=p.V1_SHA256, sampler="flow-sde", progress_sha256=s.PROGRESS_SHA256,
+                     episodes=800, decisions=800, shard_order=list(resets), resets=resets)
+    demos = dict(demo_pack_sha256=sha, demo_episode_ids=[0], demo_cache_admission="content")
+    expected = dict(config=config, recording=recording, demos=demos, gate_pack_sha256=sha, source_sha256=sha,
+                    gate_keys_sha256=sha, behavior_sha256=p.V1_SHA256, actor_sha256=p.V1_SHA256)
+    folds = [dict(fold=i, held_out=160, train=640, head_sha256=sha, mse=1.2, mean_baseline_mse=1.1)
+             for i in range(5)]
+    critic = dict(reward_mode="dense", progress_sha256=s.PROGRESS_SHA256, shaping_seconds=1.,
+                  episode_folds=assignments, fold_sha256=p.manifest_sha256(dict(episodes=assignments)),
+                  increments=[dict(task=t, decision=0, count=80, terminal_count=80,
+                                   mean_increment=-.2, mean_terminal_increment=-.2) for t in p.TASKS],
+                  folds=folds, predictions=800, features=800, feature_passes=1, solves=5, dimensions=3,
+                  mse=1.2, mean_baseline_mse=1.1, raw_advantage_sd=.4, prediction_sha256=sha,
+                  feature_sha256=sha, phi_sha256=sha, reward_sha256=sha, target_sha256=sha,
+                  raw_advantage_sha256=sha, advantage_sha256=sha)
+    metrics = budget(**demos, replay=fixture_replay(), decisions=800, unique_decisions=800, effective_passes=12.,
+                     cumulative_gpu_seconds=1799., audit_decision_indices_sha256=sha, critic=critic,
+                     initialization=dict(method=s.PPO_DENSE, reference_weights_sha256=sha,
+                                         initialized_weights_sha256=sha, actions_bit_identical=True, gate_keys_sha256=sha),
+                     movement=dict(decisions=64, raw_mean_abs_action_delta_vs_v1=.1, ema_mean_abs_action_delta_vs_v1=.01),
+                     worker_source_sha256=sha, worker_sources={"methods.progress": s.PROGRESS_SHA256},
+                     updates=[dict(step=i + 1, accepted=True, kl=.001) for i in range(200)])
+
+    def admit(**updates):
+        gates.admitted_round(dict(inputs=expected, metrics=metrics | updates, status="admitted",
+                                  checkpoint_sha256=sha), expected)
+
+    admit()
+    with pytest.raises(gates.GateError, match="approved worker source"):
+        admit(worker_source_sha256="b" * 64)
+    for change in (dict(reward_mode="sparse", brier=.5), dict(progress_sha256=sha), dict(mse=3.),
+                   dict(shaping_seconds=0.), dict(shaping_seconds=1800.), dict(phi_sha256=None),
+                   dict(feature_passes=2), dict(solves=4), dict(predictions=799), dict(raw_advantage_sd=0.)):
+        with pytest.raises(gates.GateError):
+            admit(critic=critic | change)
+    with pytest.raises(gates.GateError):
+        admit(worker_sources={"methods.progress": sha})
+    with pytest.raises(gates.GateError, match="200 accepted"):
+        admit(accepted_steps=199)
+    # Preserve fold sizes and recompute the digest so only the split siblings betray leakage.
+    assignments[0]["fold"], assignments[4]["fold"] = 1, 0
+    with pytest.raises(gates.GateError, match="held-out"):
+        admit(critic=dict(critic, fold_sha256=p.manifest_sha256(dict(episodes=assignments))))
 
 
 def test_kl_rollback_discards_candidate_and_fit_never_publishes(tmp_path, monkeypatch):
@@ -222,9 +273,9 @@ def test_broken_group_is_rejected():
     episodes = [Episode(f"{task}-{group}-{replica}.npz", task, 1000 + task * 20 + group, p.V1_SHA256,
                         bool(replica % 2), 2, 10, 220)
                 for task in p.TASKS for group in range(20) for replica in range(4)]
-    receipt = dict(sampler="flow-sde", sha256="a" * 64,
+    receipt = dict(sampler="flow-sde", sha256="a" * 64, progress_sha256=s.PROGRESS_SHA256,
                    shard_sha256={ep.shard: "b" * 64 for ep in episodes})
-    lock = dict(sha256="c" * 64, jobs=[dict(task_id=ep.task, reset_seed=ep.reset, replica_id=i % 4)
+    lock = dict(protocol="stage1-pool-v1", sha256="c" * 64, jobs=[dict(task_id=ep.task, reset_seed=ep.reset, replica_id=i % 4)
                                        for i, ep in enumerate(episodes)])
     assert recording_index(episodes, receipt, lock)["episodes"] == 800
     with pytest.raises(ValueError, match="four-replica"):
@@ -299,18 +350,18 @@ def final_fixture():
     return arms, practice
 
 
-def test_all_41_arms_and_stage1_anchor_admission():
+def test_all_46_arms_and_stage1_anchor_admission():
     arms, practices = final_fixture()
     gates.final_admission(arms, practices)
     jobs = [dict(task_id=0, init=["random", 42], noise_seed=43)]
     bundle, = bundles_for(jobs, arms, {(0, 42)}, final=True)
-    assert len(bundle) == 41 and all(":100" not in arm["arm"] for arm in arms)
+    assert len(bundle) == 46 and all(":100" not in arm["arm"] for arm in arms)
     assert all(job["_strict_success"] and job["video"] and job["sde"] is None for _, job in bundle)
     assert {job["noise_seed"] for _, job in bundle} == {43}
     with pytest.raises(gates.GateError, match="every analysis practice receipt"):
         gates.final_admission(arms, {})
-    for label in ("rft:0", "sft:0", "recap-dense:0"):
-        with pytest.raises(gates.GateError, match="40 seeded arms"):
+    for label in ("rft:0", "sft:0", "recap-dense:0", "ppo-dense:0"):
+        with pytest.raises(gates.GateError, match="45 seeded arms"):
             gates.final_admission([arm for arm in arms if arm["arm"] != label], practices)
     for method in s.ANCHORS:
         anchor = next(arm for arm in arms if arm["arm"] == f"{method}:0")
@@ -320,7 +371,7 @@ def test_all_41_arms_and_stage1_anchor_admission():
         anchor["stage1"] = lineage
 
 
-def test_final_pairing_checks_noise_and_hashes_across_all_41_arms():
+def test_final_pairing_checks_noise_and_hashes_across_all_46_arms():
     from core.evaluate import stage_void_reasons
 
     rows = [dict(arm=arm, shard_id="one container", host_cpu={"model_name": "example"},
@@ -347,20 +398,27 @@ def test_final_analysis_holm_family_with_one_voided_start():
     report = analysis.analyze(rows, expected, replicates=24)
     comparisons = report["comparisons"]
     assert report["voided_starts"] == 1 and report["valid_starts_per_task"]["0"] == 79
-    assert len(rows) == report["planned_rows"] == 32800 and sum(row["arm"] == "v1" for row in rows) == 800
-    assert len(comparisons) == 22
-    assert [(row["method"], row["comparator"]) for row in comparisons[:5]] == list(analysis.FAMILY)
-    assert [(row["method"], row["comparator"]) for row in comparisons[5:]] == list(analysis.DESCRIPTIVE)
+    assert len(rows) == report["planned_rows"] == 36800 and sum(row["arm"] == "v1" for row in rows) == 800
+    assert len(comparisons) == 24
+    assert [(row["method"], row["comparator"]) for row in comparisons[:6]] == list(analysis.FAMILY)
+    assert analysis.FAMILY[-1] == ("ppo-dense", "ppo")
+    assert [(row["method"], row["comparator"]) for row in comparisons[6:]] == list(analysis.DESCRIPTIVE)
+    for seed in s.SEEDS:
+        paired = comparisons[5]["per_seed"][str(seed)]
+        dense, sparse = [s.FINAL_ARMS.index(f"{method}:{seed}") for method in s.PPO_METHODS[::-1]]
+        assert paired["only_method"] == sum((dense + task) % 4 < 2 <= (sparse + task) % 4
+                                            for task, reset in expected if (task, reset) != (0, 41))
+        assert sum(paired[k] for k in ("both_succeed", "only_method", "only_comparator", "both_fail")) == 799
     assert all(row["family"] == "descriptive" and "p_holm" not in row and len(row["bootstrap_ci95_pp"]) == 2
-               for row in comparisons[5:])
+               for row in comparisons[6:])
     assert all(row["method_label"] == s.DENSE_LABEL for row in comparisons if row["method"] == s.DENSE)
     ft = next(row for row in comparisons if (row["method"], row["comparator"]) == ("expo-ft", "expo"))
     assert ft["per_seed"]["0"]["only_method"] == 0 and ft["per_seed"]["0"]["only_comparator"] == 200
     assert ft["per_seed"]["0"]["both_succeed"] == 200 and ft["per_seed"]["0"]["both_fail"] == 399
-    ranked = sorted(comparisons[:5], key=lambda row: row["p"])
+    ranked = sorted(comparisons[:6], key=lambda row: row["p"])
     previous = 0
     for rank, row in enumerate(ranked):
-        previous = min(1., max(previous, (5 - rank) * row["p"]))
+        previous = min(1., max(previous, (6 - rank) * row["p"]))
         assert row["p_holm"] == previous and row["df"] == 4 and len(row["per_seed"]) == 5
     with pytest.raises(ValueError, match="Incomplete"):
         analysis.analyze(rows[:-1], expected, replicates=5)
@@ -416,6 +474,11 @@ def test_runner_smoke_trials_are_counted_before_other_rates(tmp_path, monkeypatc
             assert earlier == [(method, s.METHOD_RATES[method][0]) for method in s.METHODS]
 
     async def review(name, *args):
+        files = args[-1]
+        assert tmp_path / "cross-worker-replay/replay.json" in files
+        assert f"all {len(s.METHODS)} first fits" in args[0]
+        assert {path.parent.parent.name for path in files if path.parts[-2:] == ("round-2", "training.json")} == {
+            s.fit_name(method, 100, s.METHOD_RATES[method][0]) for method in s.METHODS}
         calls.append(("review", name))
         (tmp_path / "smoke.reviewed.json").touch()
 
@@ -434,9 +497,10 @@ def test_runner_smoke_trials_are_counted_before_other_rates(tmp_path, monkeypatc
         await obj.pilot()
 
     asyncio.run(phases())
-    assert set(calls[:5]) == {(method, 100, s.METHOD_RATES[method][0]) for method in s.METHODS}
-    assert calls[5] == ("review", "smoke")
-    assert set(calls[6:]) == {(method, 100, lr) for method in s.METHODS for lr in s.METHOD_RATES[method][1:]}
+    assert len(calls) == 19
+    assert set(calls[:6]) == {(method, 100, s.METHOD_RATES[method][0]) for method in s.METHODS}
+    assert calls[6] == ("review", "smoke")
+    assert set(calls[7:]) == {(method, 100, lr) for method in s.METHODS for lr in s.METHOD_RATES[method][1:]}
 
 
 def test_runner_failure_seals_seed_config_and_source(tmp_path, monkeypatch, stage_failure_path):
@@ -519,7 +583,9 @@ def test_stage1_argument_errors_still_record_failure(tmp_path, monkeypatch):
                                 lambda: p.main(["stage-lock", "--stage", "2", "--out", "unused"]),
                                 lambda: modal_power.main(["--out", "unused"]),
                                 lambda: modal_progress.main(["--spend-cap", "bad"]),
-                                lambda: modal_tests.cli(["--stage1-report", "unused", "--spend-cap", "bad"]))):
+                                lambda: modal_tests.cli(["--stage1-report", "unused", "--spend-cap", "bad"]),
+                                lambda: modal_tests.cli(["--stage1-report", "unused", "--stage2-report", "other",
+                                                         "--spend-cap", "1"]))):
         marker = tmp_path / f"failure-{i}.json"
         monkeypatch.setattr(spend, "DEFAULT_STAGE_FAILURE", marker)
         with pytest.raises(SystemExit) as failure:
@@ -607,6 +673,7 @@ def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch):
     key = ("fit", "fixture")
     metrics, data = modal_stage2.fit_worker({"source_sha256": "approved"}, 120, {}, key)
     assert data == b"checkpoint" and metrics["worker_source_sha256"] == "approved"
+    assert metrics["journal_commits"] == 3 and 0 < metrics["journal_seconds"] <= metrics["gpu_seconds"]
     with pytest.raises(RuntimeError, match="reservation stays charged"):
         modal_stage2.fit_worker({}, 120, {}, key)
     assert calls == [1] and [record["complete"] for record in commits] == [False, False, True]
@@ -661,7 +728,7 @@ def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, m
     monkeypatch.setattr(fit, "approved_worker_sources", lambda _: {})
     monkeypatch.setattr(fit, "training_image_for", lambda *_: None)
     inputs = dict(config=s.fit_config("ppo", s.PILOT, s.RATES[0], 1), behavior_sha256=p.V1_SHA256,
-                  actor_sha256=p.V1_SHA256, recording={"behavior_sha256": p.V1_SHA256})
+                  actor_sha256=p.V1_SHA256, recording={"behavior_sha256": p.V1_SHA256, "sampler": "flow-sde"})
     with pytest.raises(RuntimeError, match="unreconciled"):
         fit.fit(tmp_path, inputs, {}, parent=None, spend_cap=1, source_files={})
     with pytest.raises(gates.GateError, match="full allowance stays charged"):
@@ -942,7 +1009,9 @@ def test_zero_step_checks_the_real_method_initializer(tmp_path, monkeypatch, met
                 return actor
             return SimpleNamespace(model=reference, checkpoint_sha256=p.V1_SHA256)
 
-    def features(*args):
+    def features(*args, reward_mode, progress_sha256):
+        assert reward_mode == ("dense" if method == s.PPO_DENSE else "sparse")
+        assert progress_sha256 == (s.PROGRESS_SHA256 if method == s.PPO_DENSE else None)
         calls.append("ppo")
         return np.ones(2), {}
 
@@ -971,12 +1040,13 @@ def test_zero_step_checks_the_real_method_initializer(tmp_path, monkeypatch, met
     monkeypatch.setattr(s, "digest", lambda *_: "a" * 64)
     inputs = dict(config=s.fit_config(method, s.PILOT, s.RATES[0], 0), actor_sha256="a" * 64,
                   gate_pack_sha256="a" * 64, gate_keys_sha256="a" * 64, behavior_sha256=p.V1_SHA256,
-                  recording=dict(shards={}, shard_order=[], decisions=2, resets={"one.npz": 42}),
+                  recording=dict(shards={}, shard_order=[], decisions=2, resets={"one.npz": 42},
+                                 progress_sha256=s.PROGRESS_SHA256),
                   demos=dict(demos_per_task=5, pack_seed=0, demo_episode_ids=[1],
                              demo_pack_sha256="a" * 64, demo_cache_admission="content"))
     with pytest.raises(gates.GateError, match="initialization changed the actor"):
         online.train_round(inputs, tmp_path, tmp_path / "latest.pt", 0., 120, {})
-    assert calls == (["ppo"] if method == "ppo" else []) + ["demo", "optimizer"]
+    assert calls == (["ppo"] if method in s.PPO_METHODS else []) + ["demo", "optimizer"]
     assert not (tmp_path / "latest.pt").exists()
 
 
@@ -1015,6 +1085,12 @@ def test_fixture_attempts_adopt_only_success_bound_to_request(tmp_path):
                   source_tree_sha256="fixture", pytest_args=invocation["pytest_args"],
                   executed_tests=invocation["required_tests"])
     assert "tests/test_expo.py::test_real_zero_step_production_reload_and_task_keys[expo-ft]" in values["executed_tests"]
+    assert "tests/test_expo.py::test_production_digest_and_46_arm_sequential_loader" in values["executed_tests"]
+    assert "tests/test_expo.py::test_ppo_dense_ema_euler_with_strict_scoring_only[True]" in values["executed_tests"]
+    assert "tests/test_ppo_dense_rewards.py::test_pbrs_telescopes_from_each_decision[44-False]" in values["executed_tests"]
+    assert "tests/test_spend.py::test_billing_unavailable_refuses[timeout]" in values["executed_tests"]
+    assert ("tests/test_project_billing.py::ProjectBillingTests::test_only_project_apps_across_hours"
+            in values["executed_tests"])
     for method in s.EULER_METHODS:
         assert f"tests/test_expo.py::test_run_updates_accept_journal_and_reject[{method}]" in values["executed_tests"]
     for i, change in enumerate((dict(executed_tests=[]), dict(executed_tests=values["executed_tests"][:-1]),
@@ -1040,6 +1116,7 @@ def test_fixture_worker_evidence_uses_executed_junit_cases(tmp_path, monkeypatch
     monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
     monkeypatch.setattr(modal_tests, "source_tree_hash", lambda root: "fixture")
     first, second = invocation["required_tests"][:2]
+    billing = "tests/test_project_billing.py::ProjectBillingTests::test_start_and_approved_ceiling"
 
     def run(command, *, env, **kwargs):
         assert "PYTEST_ADDOPTS" not in env
@@ -1048,12 +1125,14 @@ def test_fixture_worker_evidence_uses_executed_junit_cases(tmp_path, monkeypatch
         path, name = first.split("::")
         other_path, other_name = second.split("::")
         report.write_text(f'<testsuite><testcase file="{path}" name="{name}"/>'
+                          '<testcase file="tests/test_project_billing.py" classname="tests.test_project_billing.ProjectBillingTests" '
+                          'name="test_start_and_approved_ceiling"/>'
                           f'<testcase file="{other_path}" name="{other_name}"><skipped/></testcase></testsuite>')
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(modal_tests.subprocess, "run", run)
     result, _, skips = modal_tests.run_pytest(invocation["pytest_args"], root=tmp_path)
-    assert result["executed_tests"] == [first] and sum(skips.values()) == 1
+    assert result["executed_tests"] == sorted([first, billing]) and sum(skips.values()) == 1
 
 
 def test_changed_predecessor_creates_stage2_failure_record(tmp_path, monkeypatch, stage_failure_path):
@@ -1116,8 +1195,9 @@ def test_wandb_endpoints_freeze_table_and_interrupted_replay(tmp_path, monkeypat
     freeze = tmp_path / "freeze"
     freeze.mkdir()
     stage2_jobs.execute("freeze", freeze, {"selection": p.seal_manifest(
-        trials=trials, repeated_v1={}, learning_rates={method: s.METHOD_RATES[method][0] for method in s.METHODS})}, 1, 1)
-    assert len(published[0]["lr_trials"]["data"]) == 15
+        trials=trials, repeated_v1={}, independent_winners={}, ppo_rate_source="ppo",
+        learning_rates={method: s.METHOD_RATES[method][0] for method in s.METHODS})}, 1, 1)
+    assert len(published[0]["lr_trials"]["data"]) == 18
     out = tmp_path / "fits/grpo-100-1e-06/round-1"
     config = s.fit_config("grpo", 100, s.RATES[0], 1)
     p.write_manifest(out / "started.json", p.seal_manifest(inputs=dict(config=config)))
@@ -1266,10 +1346,21 @@ def test_dense_uses_pinned_recipe_and_records_nonqualifying_gates(tmp_path, monk
 def test_combined_pilot_grids_ties_and_euler_parent_lineage():
     trials = [dict(method=method, lr=lr, starts=200, successes=145, passed=True)
               for method, rates in s.METHOD_RATES.items() for lr in reversed(rates)]
-    assert len(trials) == 15
+    assert len(trials) == 18
     assert gates.select_learning_rates(trials) == {method: min(rates) for method, rates in s.METHOD_RATES.items()}
-    with pytest.raises(gates.GateError, match="15 qualifying"):
+    with pytest.raises(gates.GateError, match="18 qualifying"):
         gates.select_learning_rates(trials[:-1] + [dict(trials[-1], passed=False)])
+    for row in trials:
+        if (row["method"], row["lr"]) in (("ppo", 1e-6), ("ppo-dense", 3e-6)):
+            row["successes"] += 1
+    winners, rates = gates.independent_winners(trials), gates.select_learning_rates(trials)
+    assert winners["ppo-dense"] == 3e-6
+    assert winners["ppo"] == rates["ppo"] == rates["ppo-dense"] == 1e-6
+    selection = dict(learning_rates=rates, independent_winners=winners, ppo_rate_source="ppo")
+    assert gates.ppo_rate_evidence(selection) == dict(rate_source="ppo", common_lr=1e-6, dense_pilot_lr=3e-6,
+                                                     dense_preferred_another_rate=True)
+    with pytest.raises(gates.GateError, match="sparse PPO"):
+        gates.ppo_rate_evidence(dict(selection, learning_rates=winners))
     config = s.fit_config("dsrl", 0, 1e-5, 1)
     recording = dict(behavior_sha256=p.V1_SHA256, producer="v1", sampler="euler")
     gates.behavior_identity(config, p.V1_SHA256, p.V1_SHA256, recording, None)
@@ -1335,14 +1426,32 @@ def test_fractional_component_journal_through_round_admission():
 
 def test_800_start_power_and_cost_register_shared_collection_only_once():
     power = import_module("experiments.05_comparison.stage2_power")
+    assert power.ONLINE == len(s.METHODS) == 6
+    assert power.FINAL_ARMS == len(s.FINAL_ARMS) == 46
     low, high = power.costs(800)
     assert [item["l4_seconds_per_round"] for item in (low, high)] == [910, 1800]
     for item in (low, high):
-        assert item["final_episodes"] == 32800
+        assert item["final_episodes"] == 36800
+        assert item["per_added_method"]["round1_collection_usd"] == 0
+        assert item["added_methods_by_name_usd"]["ppo_dense"] == item["per_added_method_usd"]
         assert item["shared_euler_round1_usd"] == pytest.approx(6 * 800 * .00069 * 1.3)
-        assert item["round2_collection_usd"] == pytest.approx(40 * 800 * .00069 * 1.3)
+        assert item["round2_collection_usd"] == pytest.approx(48 * 800 * .00069 * 1.3)
+        assert item["online_fits_usd"] == pytest.approx(96 * item["l4_seconds_per_round"] * .000288 * 1.3)
+        assert item["pilot_practice_usd"] == pytest.approx((18 + 2) * 200 * .00056 * 1.3)
         assert item["additional_methods_usd"] == pytest.approx(item["shared_euler_round1_usd"]
-                                                              + 3 * item["per_added_method_usd"])
-        assert item["total_usd"] == pytest.approx(115.11 if item is low else 141.77, abs=.03)
+                                                              + 4 * item["per_added_method_usd"])
+        assert item["total_usd"] == pytest.approx(132.01 if item is low else 164., abs=.03)
     assert power.FINAL_STARTS == 800
-    assert power.power(4.9, 800, .20, 1, 0.) == pytest.approx(.8, abs=.04)
+    assert power.ALPHA == .05 / 6
+    assert power.power(5.2, 800, .20, 1, 0.) == pytest.approx(.8, abs=.04)
+
+
+def test_power_preflight_rejects_superseded_family_and_arm_count():
+    from infra.modal_stage2_power import validate
+
+    power = import_module("experiments.05_comparison.stage2_power")
+    report = power.report()
+    validate(report)
+    for change in (dict(alpha=.01), dict(final_arms=41)):
+        with pytest.raises(ValueError, match="power report"):
+            validate(report | change)

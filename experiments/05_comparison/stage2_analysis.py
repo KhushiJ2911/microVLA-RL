@@ -1,4 +1,4 @@
-"""Analyze Stage 2's five-test Holm family after the final admission closes."""
+"""Analyze Stage 2's six-test Holm family after the final admission closes."""
 from importlib import import_module
 from hashlib import sha256
 import json
@@ -8,7 +8,8 @@ from core.stage2_evaluate import AUDIT_METHODS, NOISE_STREAMS, pairing_reasons, 
 
 
 shared = import_module("experiments.05_comparison.analysis")
-FAMILY = (("grpo", "v1"), ("ppo", "v1"), ("grpo", "rft"), ("ppo", "rft"), ("ppo", "grpo"))
+FAMILY = (("grpo", "v1"), ("ppo", "v1"), ("grpo", "rft"), ("ppo", "rft"), ("ppo", "grpo"),
+          (s.PPO_DENSE, "ppo"))  # A9, same seed and sparse-selected rate
 DESCRIPTIVE = (("rft", "v1"), ("sft", "v1"), ("sft", "rft"), (s.DENSE, "v1"), (s.DENSE, "rft"),
                *((method, anchor) for method in s.EULER_METHODS for anchor in ("v1", "rft")),
                *((method, "sft") for method in s.METHODS), ("expo-ft", "expo"))
@@ -85,6 +86,7 @@ def report(final, lock, admission):
             raise ValueError("Stage 2 analysis pairing differs from the sealed final results")
     result = analyze(rows, set(expected))
     return p.seal_manifest(**result, run_id=run["run_id"], lock_sha256=lock["sha256"],
+                           ppo_rate=admission["ppo_rate"],
                            admission_sha256=admission["sha256"], voided_by_task=summary["voided_by_task"],
                            deployment=summary["deployment"],
                            online_gpu_seconds={label: arm["gpu_seconds"] for label, arm in arms.items()

@@ -305,15 +305,18 @@ def stage_sde_settings():
     return dict(FLOW_SDE, times=list(FLOW_SDE["times"]))
 
 
-def stage_collection_jobs(manifest, sampler):
+def stage_collection_jobs(manifest, sampler, *, producer=None):
     settings = {"euler": {}, "flow-sde": {"sde": stage_sde_settings()}}
     if sampler not in settings:
         raise ValueError("Expected euler or flow-sde")
     pool = manifest.get("protocol") == "stage1-pool-v1"
+    dense = producer == "ppo-dense"
+    if dense and (manifest.get("protocol") != "stage2-round2-v1" or sampler != "flow-sde"):
+        raise ValueError("PPO-dense collection requires round-two Flow-SDE")
     pilot = pool and manifest["seed"] == STAGE_SEEDS[0]
     stage2_grouped = manifest.get("protocol") in ("stage2-round1-euler-v1", "stage2-round2-v1")
     return [dict(job, _stage_record=True, **settings[sampler],
-                 **({"_progress": True} if pool else {}),
+                 **({"_progress": True} if pool or dense else {}),
                  **({"_verify_noise": True} if stage2_grouped else {}),
                  **({"_stage2_euler": True, "record_images": True} if stage2_grouped and sampler == "euler" else {}),
                  **({"_failure_video": True, "video": True} if pilot else {})) for job in manifest["jobs"]]

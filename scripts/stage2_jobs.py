@@ -50,6 +50,10 @@ def publish(out, events, config, cap, *, failed=False, axis=None, label=None):
 
 def fit_events(metrics):
     base = dict(flatten({key: val for key, val in metrics.items() if key != "updates"}))
+    increments = metrics.get("critic", {}).get("increments")
+    if increments:
+        columns = ["task", "decision", "count", "mean_increment", "terminal_count", "mean_terminal_increment"]
+        base["critic/phi_increments"] = stage_wandb.table(columns, [[row[k] for k in columns] for row in increments])
     for fold in metrics.get("critic", {}).get("folds", ()):
         base.update(flatten(fold, f"critic/fold_{fold['fold']}/"))
     return [dict(base, step=0, round_stop_reason=metrics.get("stop_reason", metrics.get("error_type", "zero_step"))),
@@ -186,12 +190,15 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
         trials = {"lr_trials": stage_wandb.table(list(columns), [[row[key] for key in columns]
                                                                 for row in selection["trials"]])}
         trials.update(flatten(selection["repeated_v1"], "repeated_v1/"))
-        publish(out, [trials], dict(selection_sha256=selection["sha256"], rates=selection["learning_rates"]), cap)
+        publish(out, [trials], dict(selection_sha256=selection["sha256"], rates=selection["learning_rates"],
+                                    independent_winners=selection["independent_winners"],
+                                    ppo_rate_source=selection["ppo_rate_source"]), cap)
     elif kind == "analysis":
         analysis = import_module("experiments.05_comparison.stage2_analysis")
         report = analysis.report(Path(args["final"]), args["lock"], args["admission"])
         p.write_manifest(out / "analysis.json", report)
         values = dict(flatten(report["descriptive"], "final/"))
+        values.update(flatten(report["ppo_rate"], "ppo-dense_vs_ppo/"))
         values.update(flatten(report["deployment"], "deployment/"))
         values.update(flatten(report["online_gpu_seconds"], "gpu_seconds/"))
         for contrast in report["comparisons"]:

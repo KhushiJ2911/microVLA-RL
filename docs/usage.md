@@ -84,7 +84,7 @@ The four recorded pools contain 2,720 episodes across 480 task/reset starts. Bot
 
 RECAP fits a five-fold success critic on frozen v1 features, task, behavior checkpoint and remaining decision budget. The folds keep every replica and behavior for each task/reset together. The critic report in `recap/training.json` includes out-of-fold AUC and Brier for the critic and a training-fold task/behavior success-rate baseline. Each decision gets a positive label when its three-decision value change exceeds its task's 70th percentile. The report includes label rates by outcome and phase, and the change in the EMA policy's executed action prefix when the label flips under the same noise. Demos and deployment use label 1.
 
-Run these commands from the repository on a machine with Modal access. Set the cumulative workspace cap once for the experiment and keep it for any retries. The example allows up to $5 above the starting metered compute spend, including other compute activity on the same workspace.
+Set the cumulative project cap once for the experiment and keep it for retries. This example allows $5 above the starting reported cost of `microvla-` apps.
 
 ```bash
 export PYTHONPATH= MICROVLA_ROOT=$PWD/../microVLA MUJOCO_GL=egl
@@ -113,7 +113,7 @@ EVAL=(--backend modal --wandb disabled --spend-cap "$CAP" --max-containers 8
 
 Dev runs 24 starts on each of tasks 4, 5, 8 and 9 and serves as a collapse check. The locked test uses 75 fresh random resets for each of the ten tasks and adds recorded RFT r2 as the third arm. The lock records the exclusion manifests and their hashes. Evaluation uses Euler, runs all arms of a start in the same worker, and checks settled observations, poses and the shared per-decision noise. In `test/summary.json`, the prespecified test is the two-sided exact McNemar test for RECAP versus matched RFT. Every pair includes a task-stratified paired 95% confidence interval for the success-rate difference.
 
-The spend guard counts workspace compute before credits and excludes volume storage and network egress. The locked ledger initializes `compute` from the first compute reading, retains the historical `metered` total, and keeps the highest observed compute value.
+The spend guard sums hourly `modal billing report --json` costs for apps whose descriptions start with `microvla-`, from 2026-12-08 00:00 UTC in seven-day pages. Other projects in the workspace do not consume this cap. A failed or malformed report blocks submission. The ledger automatically replaces the old workspace baseline on the first project reading, retains pending reservations and measurements, and keeps the highest project reading thereafter. Reservations and receipts cover the partial hour until billing catches up.
 
 The guard reserves before submission and records the app name and local PID. It holds a live client's reservation until completion. After a successful completion, it keeps the reported container cost until billing reconciles it or the receipt passes two hours. After at least ten minutes, the guard can move an unfinished reservation from an exited or untracked client into billing reconciliation if a successful Modal listing shows no active app with that name. For an unnamed reservation, any active app with tasks keeps the reservation in place. Reconciliation carries the full estimate until billing or normal receipt expiry. Legacy reservations without timestamps use the ledger's last write time, and reconciliation and expiry are recorded under `receipt_audit`.
 
@@ -155,7 +155,7 @@ These commands document the original Stage 1 procedure. Use the parallel runner 
 
 ```bash
 set -euo pipefail  # any failed gate or prerequisite stops the whole sequence before more spend
-# CAP is the cumulative Modal compute cap in USD: the spend-ledger compute total at the time of the user's
+# CAP is the cumulative project cap in USD, equal to the project spend at the time of the user's
 # approval plus the approved Stage 1 budget (PLAN §4). Set it explicitly; never reuse another experiment's value.
 CAP="${CAP:?set CAP to the approved Stage 1 cumulative cap}"
 LOCKS=experiments/05_comparison/stage1/locks
@@ -387,7 +387,7 @@ defaults are unavailable. Paths into the live Stage 1 checkout are refused.
 export PY=/absolute/path/to/project/.venv/bin/python
 export V1=/absolute/path/to/preregistered/v1.pt
 export DEMOS=/absolute/path/to/libero_cache_96
-export CAP=<approved-cumulative-USD-cap>
+export CAP=210
 bash scripts/stage2_run.sh all --max-parallel 3 --max-containers 64 \
   --stage1-run /absolute/path/to/stage1-snapshot/runs/stage1 \
   --recap-run /absolute/path/to/phase1-run \
@@ -395,9 +395,9 @@ bash scripts/stage2_run.sh all --max-parallel 3 --max-containers 64 \
   --fresh-75 /absolute/path/to/fresh-lock-75-unused.json
 ```
 
-Replace the cap placeholder with the approved project cap from `notes/INTEGRITY.md`. Before launch verify that
-the installed spend guard counts only `microvla-*` apps from 2026-12-08 onward as required by that decision.
-Each submission prints its reservation and projected total. Large waves reserve against the full
+The A9 project ceiling is $210 including Stage 1. It counts only `microvla-*` apps from
+2026-12-08 00:00 UTC onward, plus outstanding project reservations. A smaller `CAP` further limits submissions.
+Each submission prints its reservation and the projected project total. Large waves reserve against the full
 per-container timeout, so projected spend may temporarily exceed the run's expected measured cost. Lower
 `--max-containers` if a smaller rollout wave fits under the approved cap. This does not affect start assignment.
 W&B uses the same credentials and Modal CPU uploader as Stage 1.
@@ -406,34 +406,45 @@ Use `all` in an interactive terminal, or run each phase in order with the same i
 
 1. `preflight` validates prior locks and exclusions, selection, pools, both anchor recipes, practice summaries
    and the gate recording before submitting the Modal CPU power and cost calculation
-   and the full `tests/test_stage2.py`, `tests/test_dsrl.py` and `tests/test_expo.py` suite. Review the reports in
+   and the sealed fixtures in `tests/test_stage2.py`, `tests/test_dsrl.py`, `tests/test_expo.py`,
+   `tests/test_ppo_dense_rewards.py`, `tests/test_project_billing.py` and `tests/test_spend.py`. Review the reports in
    `runs/stage2/preflight/` and enter `reviewed`.
 2. `locks` verifies the phase-1 and Stage 1 reset exclusions, then seals the new practice, round-2 and final jobs.
 3. `smoke` verifies the pilot pool and demos, records the Euler action-gate inputs, evaluates sampler parity,
-   and exports five zero-step checkpoints. Before training, a collector and an L4 worker independently replay
+   and exports six zero-step checkpoints. Before training, a collector and an L4 worker independently replay
    the three Euler exports on CPU with the same pinned image. They compare exact hashes of all 64 singleton
    decisions, including features, proposals, commands, candidate scores and winners. Inspect both worker
    receipts and `replay.json` under `runs/stage2/cross-worker-replay/`. A mismatch stops smoke.
    After A8 parity, smoke runs each method's first learning rate through its own
    round-2 collection, L4 fit and 200-start paired practice gate. Review `practice-smoke/summary.json`,
-   `zero-parity/summary.json`, the five trial directories under `fits/` and their `training.json` and
-   `operation.json` receipts. `smoke-resources.json` gives sampled aggregate runner process-tree RSS,
+   `zero-parity/summary.json`, the six trial directories under `fits/` and their `training.json` and
+   `operation.json` receipts. Check round-0 `metrics.gpu_seconds` against the 120-second allowance.
+   Each fit includes `journal_seconds` and `journal_commits` in its metrics. The worker clock includes
+   that time. `smoke-resources.json` gives sampled aggregate runner process-tree RSS,
    minimum free space on the run and temporary filesystems, bytes retained per collection and the disk
    projection for the remaining collections. Enter `reviewed` to release the rest of the pilot.
-4. `pilot` runs the ten remaining trials and pairs them with v1 on the same practice lock.
-5. `freeze` checks the 200 paired v1 outcomes for equal totals before selecting rates and seals all 15
-   scored trials and the paired v1 table. It publishes the trial table to W&B.
+4. `pilot` runs the twelve remaining trials and pairs them with v1 on the same practice lock.
+5. `freeze` checks the 200 paired v1 outcomes for equal totals and seals all 18 trials, the paired v1 table,
+   independent winners and analysis rates. Both PPO variants run 1e-6 first, then 3e-7 and 3e-6. For analysis,
+   both use the learning rate with the most sparse PPO successes on seed 100, breaking ties toward the smaller rate.
+   Report any different dense winner alongside this common-rate comparison. W&B receives the full grid.
 6. `seeds` imports the RFT and SFT-continue anchors. It trains `recap-dense (failed pre-registered gates)`
    through the Stage 1 trainer at 1e-4 in `runs/stage2/recap-dense/` and records v1, good and bad deployment
-   results on the Stage 1 seed practice starts. Then it runs the online recipes and evaluates all nine arms
+   results on the Stage 1 seed practice starts. Then it runs the online recipes and evaluates all ten arms
    per seed on 100 Stage 2 practice starts. `--max-parallel` bounds concurrent seed workflows.
-7. `admission` rechecks exact-budget receipts, anchors, practice and frozen selection for all 41 final arms.
-8. `final` evaluates all 41 arms of each of the 800 locked starts on one 12 GiB Modal CPU worker per start.
-   It verifies pairing across all arms and publishes the 32,800 paired results,
-   void counts and preselected video audit under `runs/stage2/final/`.
-9. `analysis` writes `runs/stage2/analysis/analysis.json` and publishes the five-contrast Holm family,
-   descriptive contrasts for the offline anchors and `recap-dense (failed pre-registered gates)`,
-   online-vs-SFT estimates, and A2 metrics to W&B.
+7. `admission` rechecks exact-budget receipts, anchors, practice and frozen selection for all 46 final arms.
+8. `final` evaluates all 46 arms on each of 800 locked starts using one 12 GiB Modal CPU worker per start.
+   It verifies pairing across all arms and publishes the 36,800 results, void counts and preselected video
+   audit under `runs/stage2/final/`.
+9. `analysis` writes `runs/stage2/analysis/analysis.json` and publishes the six-contrast Holm family including
+   PPO-dense − PPO, descriptive comparisons for the offline anchors, `recap-dense (failed pre-registered gates)`,
+   Euler learners and online methods versus SFT, and A2 metrics to W&B.
+
+PPO-dense reuses the same 800 selected Stage 1 Flow-SDE episodes as PPO. Its own round-two collection
+records pre-action geometry. Each round's `training.json` includes the pinned Φ digest, increments by
+task and decision, terminal decrements, held-out MSE against the training-fold mean and advantage dispersion.
+Only the training targets and rewards use geometry. Both variants deploy ordinary Euler EMA actors.
+Practice and final score raw LIBERO success and record A2 strict success separately.
 
 The laptop keeps compressed rollout shards, recoverable group receipts and canonical evidence. Online
 fit clients mount the selected shards directly. Demo admission reproduces and verifies the frozen Stage 1 pack
@@ -446,8 +457,8 @@ full deployed action change from the round's starting policy.
 
 If a phase fails, wait for its active jobs to drain, then inspect `runs/stage2/failure.json`, its cited source
 receipt and `runs/stage2/logs/`. After resolving a recoverable problem, archive the failure record under the
-same run directory and rerun that phase with the same input paths. A cap increase or smaller concurrency
-setting can be supplied at re-entry. The runner reuses only hash-verified receipts and resumes incomplete
+same run directory and rerun that phase with the same input paths. You can lower concurrency or increase
+a smaller `CAP` up to the $210 ceiling. The runner reuses only hash-verified receipts and resumes incomplete
 final bundles under their original admission. Round-2 collection commits returned four-episode groups from
 durable receipts that bind the four shard hashes. A wave refused by the final stop check is archived under
 `group-attempts/unsent/` and can be submitted on resume. Submitted groups with no return evidence block admission.
