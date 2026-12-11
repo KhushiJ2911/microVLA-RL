@@ -2,7 +2,7 @@
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException, InvalidOperation
 import fcntl
 import json
 from math import ceil, isfinite
@@ -200,20 +200,35 @@ def metered_cost():
         raise SpendRefused("Cannot verify cumulative Modal project billing. Submission refused.") from exc
 
 
+def unique_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"Duplicate JSON key: {key}")
+        fields[key] = value
+    return fields
+
+
 def active_apps():
-    data = json.loads(modal_output("app", "list", "--json"))
+    data = json.loads(modal_output("app", "list", "--json"), object_pairs_hook=unique_fields)
     if not isinstance(data, list):
         raise ValueError("Expected a list of Modal apps")
     apps = []
     for row in data:
-        app = {field_name(key): value for key, value in row.items()}
+        app = unique_fields((field_name(key), value) for key, value in row.items())
         status = app["state"].strip().lower()
-        if status not in {"stopped", "disabled"}:
-            tasks = int(str(app["tasks"]))
-            if tasks < 0:
-                raise ValueError("Expected a nonnegative Modal task count")
-            name = app.get("description") or app.get("name") or app.get("app_name")
-            apps.append((name, tasks))
+        tasks = str(app["tasks"]).strip()
+        if not status or not tasks.isdecimal():
+            raise ValueError("Invalid Modal app state or task count")
+        # A detached or stopping app can be momentarily idle. Conversely,
+        # a terminal status alone cannot override a positive task count.
+        if status in {"stopped", "disabled"} and int(tasks) == 0:
+            continue
+        name = app.get("description") or app.get("name") or app.get("app_name")
+        app_id = app.get("app_id") or app.get("id")
+        if any(value is not None and (not isinstance(value, str) or not value.strip()) for value in (name, app_id)):
+            raise ValueError("Invalid Modal app identity")
+        apps.append((name, app_id))
     return apps
 
 
@@ -234,11 +249,10 @@ def ledger_path():
     return state.expanduser() / "microvla-rl" / "modal-spend-project.json"
 
 
-def completion_time(entry):
-    completed = entry["completed_at"]
-    if type(completed) not in (int, float) or not isfinite(completed) or completed < 0:
+def receipt_time(value):
+    if type(value) not in (int, float) or not isfinite(value) or value < 0:
         raise ValueError("Invalid receipt time")
-    return completed
+    return value
 
 
 def check_old_reservations(locks, now):
@@ -248,7 +262,7 @@ def check_old_reservations(locks, now):
     def require_settled(key, complete, entry):
         if type(complete) is not bool:
             raise ValueError("Invalid reservation status")
-        if not complete or now - completion_time(entry) < 3 * HOUR:
+        if not complete or now - receipt_time(entry["completed_at"]) < 3 * HOUR:
             reason = "is incomplete" if not complete else "completed less than 3 hours ago"
             raise SpendRefused(f"Submission refused. Reservation {key} in {path} {reason}. "
                                "Charges may still be missing from complete billing hours.")
@@ -273,6 +287,50 @@ def check_old_reservations(locks, now):
             require_settled("inflight", not group["released"] and "completed_at" in group, group)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
         raise SpendRefused(f"Cannot verify old Modal reservations in {path}. Submission refused.") from exc
+
+
+def ledger_amount(value):
+    # Both project ledger versions write Decimal strings, never billing objects.
+    if not isinstance(value, str) or not re.fullmatch(r"-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?", value):
+        raise ValueError("Invalid ledger amount")
+    return dollars(value)
+
+
+def load_project_ledger(path):
+    state = json.loads(path.read_text(), object_pairs_hook=unique_fields)
+    if not isinstance(state, dict) or not isinstance(state.get("pending"), dict):
+        raise ValueError("Invalid project reservations")
+    # The original project ledger only required pending. Never replace a
+    # present but invalid high-water mark, or infer one from reservations.
+    ledger_amount(state.setdefault("billed_high_water", "0"))
+    for key, entry in state["pending"].items():
+        if not key or not isinstance(entry, dict) or type(entry.get("complete")) is not bool:
+            raise ValueError("Invalid reservation")
+        ledger_amount(entry["dollars"])
+        if not entry["complete"] or "created_at" in entry:
+            receipt_time(entry["created_at"])
+        if entry["complete"]:
+            if receipt_time(entry["completed_at"]) < entry.get("created_at", 0):
+                raise ValueError("Reservation completed before creation")
+        elif "completed_at" in entry:
+            raise ValueError("Incomplete reservation has a completion time")
+        pid = entry.get("pid")
+        if pid is not None and (type(pid) is not int or pid <= 0):
+            raise ValueError("Invalid reservation PID")
+        for field in ("app_name", "app_id"):
+            value = entry.get(field)
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ValueError("Invalid reservation app identity")
+    audit = state.get("receipt_audit", [])
+    if not isinstance(audit, list):
+        raise ValueError("Invalid receipt audit")
+    for event in audit:
+        if not isinstance(event["id"], str) or not isinstance(event["action"], str):
+            raise ValueError("Invalid receipt event")
+        receipt_time(event["at"])
+        ledger_amount(event["before"])
+        ledger_amount(event["after"])
+    return state
 
 
 def write_ledger(path, state):
@@ -302,13 +360,13 @@ def ledger():
         with path.with_suffix(path.suffix + ".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
-                state = json.loads(path.read_text())
+                state = load_project_ledger(path)
             except FileNotFoundError:
                 state = {"pending": {}, "billed_high_water": "0"}
                 write_ledger(path, state)
             yield state
             write_ledger(path, state)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, InvalidOperation, OverflowError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, DecimalException, OverflowError) as exc:
         raise SpendRefused(f"Cannot verify Modal reservations in {path}. Submission refused.") from exc
 
 
@@ -322,7 +380,7 @@ def reconcile_interrupted(state, now):
     pending = state["pending"]
     candidates = {key: entry for key, entry in pending.items() if not entry["complete"]
                   and now - entry["created_at"] > RESERVATION_GRACE
-                  and (entry.get("pid") is None or pid_exited(entry["pid"]))}
+                  and pid_exited(entry.get("pid"))}
     if not candidates:
         return
     try:
@@ -331,8 +389,13 @@ def reconcile_interrupted(state, now):
         return
     observed_at = time.time()
     for key, entry in candidates.items():
-        app_name = entry.get("app_name")
-        has_app = any((not name or name == app_name) if app_name else tasks > 0 for name, tasks in apps)
+        # A recorded ID disambiguates repeated names. Missing identifying
+        # information cannot rule out a match, so keep the full reservation.
+        if app_id := entry.get("app_id"):
+            has_app = any(not listed_id or listed_id == app_id for _, listed_id in apps)
+        else:
+            app_name = entry.get("app_name")
+            has_app = any(not name or not app_name or name == app_name for name, _ in apps)
         if not has_app:
             entry.update(complete=True, completed_at=observed_at)
             audit_receipt(state, key, "reconciled_no_app", observed_at, entry["dollars"], entry["dollars"])
@@ -356,7 +419,7 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
                 running += amount
                 continue
             # The partial hour containing completion does not count toward the two full hours.
-            expires = ceil(completion_time(entry) / HOUR) * HOUR + RECEIPT_TTL
+            expires = ceil(entry["completed_at"] / HOUR) * HOUR + RECEIPT_TTL
             if now >= expires:
                 audit_receipt(state, key, "expired", now, amount, 0)
                 del pending[key]
