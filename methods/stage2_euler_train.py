@@ -20,7 +20,7 @@ from methods.ppo import array_hash
 from methods.sft import pack_manifest, pack_subset, unpack_demo_cache
 from methods.recap import GATE_SEED
 from methods.stage2_euler_policy import EulerPolicy, bitwise, identical, weights_hash
-from methods.stage2_online import EXPORT_RESERVE, actor_batches
+from methods.stage2_online import EXPORT_RESERVE, actor_batches, update_actor_ema
 
 
 class EulerReplay(GroupedReplay):
@@ -400,8 +400,11 @@ def candidate_update(optimizer, groups, losses, audit, *, check_candidate=lambda
                 component_loss={key: loss.item() for key, loss in losses.items()}), reason
 
 
-def candidate_ema(ema, params):
-    return [shadow.lerp(param, .001) for shadow, param in zip(ema, params, strict=True)]
+def candidate_ema(ema, params, decay):
+    # Stage 1 updates in place. Keep the committed shadows intact until the audit accepts.
+    pending = [shadow.detach().clone() for shadow in ema]
+    update_actor_ema(pending, params, decay)
+    return pending
 
 
 def expert_movement(initial, raw, deployed):
@@ -463,7 +466,7 @@ def run_updates(policy, replay, demo, config, optimizer, groups, audit, started,
 
             @torch.no_grad()
             def check_candidate():
-                pending["ema"] = candidate_ema(ema, params)
+                pending["ema"] = candidate_ema(ema, params, config["ema"])
                 if dsrl_arm:
                     return finite(*pending["ema"])
                 pairs = zip(policy.target.named_parameters(), policy.critics.parameters(), strict=True)
