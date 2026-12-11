@@ -522,3 +522,10 @@ within ~0.3% (0.00789 vs 0.00789; 0.01019 vs 0.01017; 0.02026 vs 0.02027; GPU no
 - User decision (before any practice/final outcome): **drop gate-failing RECAP arms** and continue Stage 1 (A7, S2d).
 - Pilot-a resume: Modal test suite hit its 1800 s timeout (suite grew with A7; previous run 1676 s). TIMEOUT → 60 min (S2e, Astra-checked). Failure archived; resumed.
 - Full suite: 453 passed, 1 failed (new launcher-guard test omitted --steps; test bug, guard fine). Fixed (S2f, Astra PASS); tests/test_stage1_runner.py 58/58 on Modal. Resumed.
+- 16:33 IST: Astra drafted the Stage 2 design (notes/briefs/astra_stage2_design_final.md; est. $49–60, 18–28 h serial). User: wait for Stage 1 results before Stage 2 coding.
+- S2g checkpoint-compare diagnostic: Astra MUST-FIX items (recap kind inference, ledger env path, parent-dir race) do not apply to this invocation (tiny exports only, MICROVLA_SPEND_LEDGER unset, no concurrent writers); run as a diagnostic only, not Stage 1 evidence.
+
+## 2026-12-11 — A8: zero-step rollout parity rule (user-approved)
+- Freeze stopped on `zero-step rollout parity failed for sft-continue`: v1 vs the bit-identical 0-step export gave 147/1/1/51 on 200 pilot starts (148 vs 148 successes). S2g showed 0 differing tensors and bitwise-equal gate actions; rollout evaluation itself is not bitwise repeatable (181/200 identical action sequences on the same worker; v1 vs its own earlier run differed on 1 outcome).
+- User approved A8: pass = complete pairs, equal success counts, consistent table, bit-identical weights/gate actions still required. Discordant starts are recorded in selection.json and W&B (2 per method here: sft, rft, dense).
+- Sol S2h; Astra round 1 MUST-FIX (Modal .git stub in a test; int type checks on pair counters), round 2 PASS.

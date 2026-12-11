@@ -1,0 +1,1 @@
+Review the new files infra/modal_ckpt_compare.py and its test (brief notes/briefs/sol_s2g_ckpt_compare.md). Check: it loads deployed weights the same way Stage 1 rollouts do; comparisons are correct; it cannot modify inputs or Stage 1 state; spend guard used. Reading and grep only; do NOT run Python/tests. End with one line: PASS or MUST-FIX with a list.

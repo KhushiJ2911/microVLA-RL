@@ -246,7 +246,9 @@ done
   --policy "${PILOT_ARMS[@]}" --out "$RUN/pilot-practice"
 ```
 
-After pilot review, freeze the learning rates. `freeze-selection` selects the highest practice success for each method and breaks ties at the lower rate. It pins the three verified locks and writes `selection.json` and `selection.sha256`. The pilot must pass sampler parity and zero-step paired outcome parity for all methods. Every trial selected for deployment needs practice success of at least v1 minus ten percentage points. Every RECAP recipe also needs higher success with the good label than with the bad label. The three primary RECAP arms use the sparse-selected rate. If the dense arm or time-only control selects a different rate, fit and gate that variant's tuned recipe as well.
+After pilot review, freeze the learning rates. `freeze-selection` selects the highest practice success for each method and breaks ties at the lower rate. It pins the three verified locks and writes `selection.json` and `selection.sha256`. The pilot must pass sampler parity and the A8 zero-step rollout gate for all methods. Each method has one zero-step arm paired with v1 on every locked practice start with shared noise. The two arms must have equal success counts, with no incomplete pairs. The paired table must reproduce each arm's success count in key order, and all four cells must sum to the number of planned starts. The sealed selection reports the parity verdict and discordant starts (`only_a + only_b`) for each zero-step arm. Bit-identical weights and gate actions remain required.
+
+Every trial selected for deployment needs practice success of at least v1 minus ten percentage points. Every RECAP recipe also needs higher success with the good label than with the bad label. The three primary RECAP arms use the sparse-selected rate. If the dense arm or time-only control selects a different rate, fit and gate that variant's tuned recipe as well.
 
 ```bash
 PILOT_EVIDENCE=(--pilot-summary "$PILOT_SUMMARY" --sampler-summary "$SAMPLER_SUMMARY")
@@ -293,7 +295,7 @@ done
 
 Each analysis-seed practice submission checks that all trained arms use the same recorded pool and the pilot's demo and gate-decision digests, and that the reference and training bases match v1. Practice and final admission require zero-update action parity and a finite movement measurement. Each trained RECAP deployment also needs a passed label flip and a finite good–bad action delta of at least 0.01 at both common and tuned rates.
 
-Review the practice summaries against PLAN §1.4. Final admission rechecks the 35 primary training receipts and any required tuned receipts against the locks, frozen selection and practice evidence. Every trained arm must clear the collapse bound, and each RECAP arm must clear good-versus-bad success. All arms use the zero-step rollout parity evidence for their method from the frozen pilot.
+Review the practice summaries against PLAN §1.4. Final admission rechecks the 35 primary training receipts and any required tuned receipts against the locks, frozen selection and practice evidence. Every trained arm must clear the collapse bound, and each RECAP arm must clear good-versus-bad success. Final admission rechecks the pilot's A8 zero-step rollout gate when it reconstructs the frozen selection.
 
 ```bash
 "$PY" -m core.evaluate "${EVAL[@]}" --lock "$LOCKS/final.json" "${PILOT_EVIDENCE[@]}" \

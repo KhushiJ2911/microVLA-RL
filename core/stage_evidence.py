@@ -414,15 +414,29 @@ def pilot_choices(summary, locks, *, gate_flags=None, failures=(), label_failure
         spec = arm["spec"]
         wins = practice_wins(summary, spec)
         if steps == 0:
-            pair = summary["paired"].get(f"{reference} vs {spec}", summary["paired"].get(f"{spec} vs {reference}"))
-            parity_passed = not (
-                mode in zero_steps or not pair or pair["complete_pairs"] != summary["planned_starts"]
-                or pair["incomplete_pairs"] != 0 or pair["table"]["both_succeed"] != wins
-                or pair["table"]["both_fail"] != summary["planned_starts"] - wins
-                or pair["table"]["only_a"] or pair["table"]["only_b"]
-                or wins != practice_wins(summary, reference))
+            pairs = summary.get("paired", {})
+            pair = pairs.get(f"{reference} vs {spec}")
+            reversed_pair = pair is None
+            if reversed_pair:
+                pair = pairs.get(f"{spec} vs {reference}")
+            table = (pair or {}).get("table") or {}
+            cells = tuple(table.get(cell) for cell in ("both_succeed", "only_a", "only_b", "both_fail"))
+            both_succeed, only_a, only_b, _ = cells
+            reference_wins = practice_wins(summary, reference)
+            wins_a, wins_b = (wins, reference_wins) if reversed_pair else (reference_wins, wins)
+            planned_starts = summary["planned_starts"]
+            parity_passed = (
+                mode not in zero_steps and pair is not None
+                and type(pair.get("complete_pairs")) is int and pair.get("complete_pairs") == planned_starts
+                and type(pair.get("incomplete_pairs")) is int and pair.get("incomplete_pairs") == 0
+                and wins == reference_wins
+                and all(type(count) is int and count >= 0 for count in cells)
+                and both_succeed + only_a == wins_a and both_succeed + only_b == wins_b
+                and sum(cells) == planned_starts)
             if gate_flags is not None:
-                gate_flags.setdefault(spec, {})["zero_step_rollout_parity"] = parity_passed
+                discordant_starts = only_a + only_b if type(only_a) is int and type(only_b) is int else 0
+                gate_flags.setdefault(spec, {}).update(zero_step_rollout_parity=parity_passed,
+                                                      zero_step_discordant_starts=discordant_starts)
             if not parity_passed:
                 raise ValueError(f"Stage 1 zero-step rollout parity failed for {mode}")
             zero_steps.add(mode)
@@ -488,6 +502,8 @@ def check_frozen_pilot_exclusions(selection, failures):
 
 def selection_from_practice(locks, pilot, sampler, *, gate_flags=None, failures=(), label_failures=None):
     check_sampler_summary(sampler)
+    if gate_flags is None:
+        gate_flags = {}
     learning_rates, common = pilot_choices(pilot, locks, gate_flags=gate_flags, failures=failures,
                                           label_failures=label_failures)
     digest = pilot_flip_digest(failures)
@@ -496,6 +512,7 @@ def selection_from_practice(locks, pilot, sampler, *, gate_flags=None, failures=
                                    practice_lock_sha256=locks["practice"]["sha256"],
                                    lock_file_sha256=protocols.stage_lock_file_digests(locks),
                                    pilot_summary_sha256=pilot["sha256"], sampler_summary_sha256=sampler["sha256"],
+                                   gate_flags=gate_flags,
                                    **common, **flip_digest)
 
 

@@ -105,7 +105,12 @@ def practice_payload(args, locks, summary, seed, *, variant, gate_flags, selecti
         event["practice/action_gates"] = wb.table(["arm", "passed", "zero_update", "label_flip"], action_gates)
     if gate_flags:
         event["practice/rollout_gates"] = wb.table(["arm", "gate", "passed"], [
-            [arm, gate, passed] for arm, flag in gate_flags.items() for gate, passed in flag.items()])
+            [arm, gate, passed] for arm, flags in gate_flags.items() for gate, passed in flags.items()
+            if type(passed) is bool])
+        discordance = [[arm, flags["zero_step_discordant_starts"]] for arm, flags in gate_flags.items()
+                       if "zero_step_discordant_starts" in flags]
+        if discordance:
+            event["practice/zero_step_discordant_starts"] = wb.table(["arm", "discordant_starts"], discordance)
     for key in ("analysis_seed_gate", "pool_sampler_parity"):
         if key in summary:
             event[f"practice/{key}/passed"] = summary[key]["passed"]

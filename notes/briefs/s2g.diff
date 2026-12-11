@@ -1,0 +1,127 @@
+diff --git a/experiments/05_comparison/stage1/exclusions.json b/experiments/05_comparison/stage1/exclusions.json
+index 4aba359..fa5d6d7 100644
+--- a/experiments/05_comparison/stage1/exclusions.json
++++ b/experiments/05_comparison/stage1/exclusions.json
+@@ -60,6 +60,106 @@
+         "zero_update_bit_identical": true
+       },
+       "variant": "recap"
++    },
++    {
++      "gate": "flip",
++      "lr": 3e-05,
++      "receipt": "runs/stage1/pilot-recap-dense-3e-5/training.json",
++      "receipt_sha256": "d4a99f2bedd9e9ba3e45cfda092c67205fac8ad635e1672f27659abcbcc01d08",
++      "seed": 100,
++      "values": {
++        "decisions": 64,
++        "label_flip_passed": false,
++        "mean_abs_action_delta_vs_v1": 0.02163645438849926,
++        "mean_abs_good_bad_action_delta": 0.008692641742527485,
++        "mean_abs_good_null_action_delta": 0.010846427641808987,
++        "noise_seed": 0,
++        "passed": false,
++        "reason": "RECAP label flip is nonfinite or below 0.01",
++        "threshold": 0.01,
++        "zero_update_bit_identical": true
++      },
++      "variant": "recap-dense"
++    },
++    {
++      "gate": "flip",
++      "lr": 0.0003,
++      "receipt": "runs/stage1/pilot-recap-dense-3e-4/training.json",
++      "receipt_sha256": "556facfb43f1286a7bfc551fe10c035d00baf378a46188ff888eb9c83f915f4f",
++      "seed": 100,
++      "values": {
++        "decisions": 64,
++        "label_flip_passed": false,
++        "mean_abs_action_delta_vs_v1": 0.017893321812152863,
++        "mean_abs_good_bad_action_delta": 0.0071641928516328335,
++        "mean_abs_good_null_action_delta": 0.01061665266752243,
++        "noise_seed": 0,
++        "passed": false,
++        "reason": "RECAP label flip is nonfinite or below 0.01",
++        "threshold": 0.01,
++        "zero_update_bit_identical": true
++      },
++      "variant": "recap-dense"
++    },
++    {
++      "gate": "flip",
++      "lr": 3e-05,
++      "receipt": "runs/stage1/pilot-recap-time-potential-3e-5/training.json",
++      "receipt_sha256": "2148aaa1b94bd94ea7d264e5724e952c17483206ac9e1212482abefa2d714a43",
++      "seed": 100,
++      "values": {
++        "decisions": 64,
++        "label_flip_passed": false,
++        "mean_abs_action_delta_vs_v1": 0.02369362860918045,
++        "mean_abs_good_bad_action_delta": 0.004847096744924784,
++        "mean_abs_good_null_action_delta": 0.008030138909816742,
++        "noise_seed": 0,
++        "passed": false,
++        "reason": "RECAP label flip is nonfinite or below 0.01",
++        "threshold": 0.01,
++        "zero_update_bit_identical": true
++      },
++      "variant": "recap-time-potential"
++    },
++    {
++      "gate": "flip",
++      "lr": 0.0001,
++      "receipt": "runs/stage1/pilot-recap-time-potential-1e-4/training.json",
++      "receipt_sha256": "e59349ff183362c44a63d3f8d226a4bcf5347566532c565f1e65ae969eb862e2",
++      "seed": 100,
++      "values": {
++        "decisions": 64,
++        "label_flip_passed": false,
++        "mean_abs_action_delta_vs_v1": 0.0211420189589262,
++        "mean_abs_good_bad_action_delta": 0.005597951356321573,
++        "mean_abs_good_null_action_delta": 0.009183360263705254,
++        "noise_seed": 0,
++        "passed": false,
++        "reason": "RECAP label flip is nonfinite or below 0.01",
++        "threshold": 0.01,
++        "zero_update_bit_identical": true
++      },
++      "variant": "recap-time-potential"
++    },
++    {
++      "gate": "flip",
++      "lr": 0.0003,
++      "receipt": "runs/stage1/pilot-recap-time-potential-3e-4/training.json",
++      "receipt_sha256": "2edbece21bf32e4705cb4b142e31cc8df23f22e225ae10693c7635bab7964644",
++      "seed": 100,
++      "values": {
++        "decisions": 64,
++        "label_flip_passed": false,
++        "mean_abs_action_delta_vs_v1": 0.01888345181941986,
++        "mean_abs_good_bad_action_delta": 0.0032223614398390055,
++        "mean_abs_good_null_action_delta": 0.008067857474088669,
++        "noise_seed": 0,
++        "passed": false,
++        "reason": "RECAP label flip is nonfinite or below 0.01",
++        "threshold": 0.01,
++        "zero_update_bit_identical": true
++      },
++      "variant": "recap-time-potential"
+     }
+   ]
+ }
+diff --git a/experiments/05_comparison/stage1/exclusions.sha256 b/experiments/05_comparison/stage1/exclusions.sha256
+index 4696551..2fdf5da 100644
+--- a/experiments/05_comparison/stage1/exclusions.sha256
++++ b/experiments/05_comparison/stage1/exclusions.sha256
+@@ -1 +1 @@
+-4c6348ac521b247c866660fa4de5beceb1ea2383b3872061462603217fc0024b
++79361e558d1ae2c48c8353025a55a6483cef1e9a0e3d44351094ad0f8821b221
+diff --git a/notes/research_log.md b/notes/research_log.md
+index b88de99..877e610 100644
+--- a/notes/research_log.md
++++ b/notes/research_log.md
+@@ -522,3 +522,4 @@ within ~0.3% (0.00789 vs 0.00789; 0.01019 vs 0.01017; 0.02026 vs 0.02027; GPU no
+ - User decision (before any practice/final outcome): **drop gate-failing RECAP arms** and continue Stage 1 (A7, S2d).
+ - Pilot-a resume: Modal test suite hit its 1800 s timeout (suite grew with A7; previous run 1676 s). TIMEOUT → 60 min (S2e, Astra-checked). Failure archived; resumed.
+ - Full suite: 453 passed, 1 failed (new launcher-guard test omitted --steps; test bug, guard fine). Fixed (S2f, Astra PASS); tests/test_stage1_runner.py 58/58 on Modal. Resumed.
++- 16:33 IST: Astra drafted the Stage 2 design (notes/briefs/astra_stage2_design_final.md; est. $49–60, 18–28 h serial). User: wait for Stage 1 results before Stage 2 coding.

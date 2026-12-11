@@ -1,0 +1,246 @@
+diff --git a/core/stage_evidence.py b/core/stage_evidence.py
+index 782a74f..a4b0b82 100644
+--- a/core/stage_evidence.py
++++ b/core/stage_evidence.py
+@@ -414,15 +414,29 @@ def pilot_choices(summary, locks, *, gate_flags=None, failures=(), label_failure
+         spec = arm["spec"]
+         wins = practice_wins(summary, spec)
+         if steps == 0:
+-            pair = summary["paired"].get(f"{reference} vs {spec}", summary["paired"].get(f"{spec} vs {reference}"))
+-            parity_passed = not (
+-                mode in zero_steps or not pair or pair["complete_pairs"] != summary["planned_starts"]
+-                or pair["incomplete_pairs"] != 0 or pair["table"]["both_succeed"] != wins
+-                or pair["table"]["both_fail"] != summary["planned_starts"] - wins
+-                or pair["table"]["only_a"] or pair["table"]["only_b"]
+-                or wins != practice_wins(summary, reference))
++            pairs = summary.get("paired", {})
++            pair = pairs.get(f"{reference} vs {spec}")
++            reversed_pair = pair is None
++            if reversed_pair:
++                pair = pairs.get(f"{spec} vs {reference}")
++            table = (pair or {}).get("table") or {}
++            cells = tuple(table.get(cell) for cell in ("both_succeed", "only_a", "only_b", "both_fail"))
++            both_succeed, only_a, only_b, _ = cells
++            reference_wins = practice_wins(summary, reference)
++            wins_a, wins_b = (wins, reference_wins) if reversed_pair else (reference_wins, wins)
++            planned_starts = summary["planned_starts"]
++            parity_passed = (
++                mode not in zero_steps and pair is not None
++                and type(pair.get("complete_pairs")) is int and pair.get("complete_pairs") == planned_starts
++                and type(pair.get("incomplete_pairs")) is int and pair.get("incomplete_pairs") == 0
++                and wins == reference_wins
++                and all(type(count) is int and count >= 0 for count in cells)
++                and both_succeed + only_a == wins_a and both_succeed + only_b == wins_b
++                and sum(cells) == planned_starts)
+             if gate_flags is not None:
+-                gate_flags.setdefault(spec, {})["zero_step_rollout_parity"] = parity_passed
++                discordant_starts = only_a + only_b if type(only_a) is int and type(only_b) is int else 0
++                gate_flags.setdefault(spec, {}).update(zero_step_rollout_parity=parity_passed,
++                                                      zero_step_discordant_starts=discordant_starts)
+             if not parity_passed:
+                 raise ValueError(f"Stage 1 zero-step rollout parity failed for {mode}")
+             zero_steps.add(mode)
+@@ -488,6 +502,8 @@ def check_frozen_pilot_exclusions(selection, failures):
+ 
+ def selection_from_practice(locks, pilot, sampler, *, gate_flags=None, failures=(), label_failures=None):
+     check_sampler_summary(sampler)
++    if gate_flags is None:
++        gate_flags = {}
+     learning_rates, common = pilot_choices(pilot, locks, gate_flags=gate_flags, failures=failures,
+                                           label_failures=label_failures)
+     digest = pilot_flip_digest(failures)
+@@ -496,6 +512,7 @@ def selection_from_practice(locks, pilot, sampler, *, gate_flags=None, failures=
+                                    practice_lock_sha256=locks["practice"]["sha256"],
+                                    lock_file_sha256=protocols.stage_lock_file_digests(locks),
+                                    pilot_summary_sha256=pilot["sha256"], sampler_summary_sha256=sampler["sha256"],
++                                   gate_flags=gate_flags,
+                                    **common, **flip_digest)
+ 
+ 
+diff --git a/core/stage_reporting.py b/core/stage_reporting.py
+index b000cda..aaa02de 100644
+--- a/core/stage_reporting.py
++++ b/core/stage_reporting.py
+@@ -105,7 +105,12 @@ def practice_payload(args, locks, summary, seed, *, variant, gate_flags, selecti
+         event["practice/action_gates"] = wb.table(["arm", "passed", "zero_update", "label_flip"], action_gates)
+     if gate_flags:
+         event["practice/rollout_gates"] = wb.table(["arm", "gate", "passed"], [
+-            [arm, gate, passed] for arm, flag in gate_flags.items() for gate, passed in flag.items()])
++            [arm, gate, passed] for arm, flags in gate_flags.items() for gate, passed in flags.items()
++            if type(passed) is bool])
++        discordance = [[arm, flags["zero_step_discordant_starts"]] for arm, flags in gate_flags.items()
++                       if "zero_step_discordant_starts" in flags]
++        if discordance:
++            event["practice/zero_step_discordant_starts"] = wb.table(["arm", "discordant_starts"], discordance)
+     for key in ("analysis_seed_gate", "pool_sampler_parity"):
+         if key in summary:
+             event[f"practice/{key}/passed"] = summary[key]["passed"]
+diff --git a/docs/usage.md b/docs/usage.md
+index 94ffaac..4da82a0 100644
+--- a/docs/usage.md
++++ b/docs/usage.md
+@@ -246,7 +246,9 @@ done
+   --policy "${PILOT_ARMS[@]}" --out "$RUN/pilot-practice"
+ ```
+ 
+-After pilot review, freeze the learning rates. `freeze-selection` selects the highest practice success for each method and breaks ties at the lower rate. It pins the three verified locks and writes `selection.json` and `selection.sha256`. The pilot must pass sampler parity and zero-step paired outcome parity for all methods. Every trial selected for deployment needs practice success of at least v1 minus ten percentage points. Every RECAP recipe also needs higher success with the good label than with the bad label. The three primary RECAP arms use the sparse-selected rate. If the dense arm or time-only control selects a different rate, fit and gate that variant's tuned recipe as well.
++After pilot review, freeze the learning rates. `freeze-selection` selects the highest practice success for each method and breaks ties at the lower rate. It pins the three verified locks and writes `selection.json` and `selection.sha256`. The pilot must pass sampler parity and the A8 zero-step rollout gate for all methods. Each method has one zero-step arm paired with v1 on every locked practice start with shared noise. The two arms must have equal success counts, with no incomplete pairs. The paired table must reproduce each arm's success count in key order, and all four cells must sum to the number of planned starts. The sealed selection reports the parity verdict and discordant starts (`only_a + only_b`) for each zero-step arm. Bit-identical weights and gate actions remain required.
++
++Every trial selected for deployment needs practice success of at least v1 minus ten percentage points. Every RECAP recipe also needs higher success with the good label than with the bad label. The three primary RECAP arms use the sparse-selected rate. If the dense arm or time-only control selects a different rate, fit and gate that variant's tuned recipe as well.
+ 
+ ```bash
+ PILOT_EVIDENCE=(--pilot-summary "$PILOT_SUMMARY" --sampler-summary "$SAMPLER_SUMMARY")
+@@ -293,7 +295,7 @@ done
+ 
+ Each analysis-seed practice submission checks that all trained arms use the same recorded pool and the pilot's demo and gate-decision digests, and that the reference and training bases match v1. Practice and final admission require zero-update action parity and a finite movement measurement. Each trained RECAP deployment also needs a passed label flip and a finite good–bad action delta of at least 0.01 at both common and tuned rates.
+ 
+-Review the practice summaries against PLAN §1.4. Final admission rechecks the 35 primary training receipts and any required tuned receipts against the locks, frozen selection and practice evidence. Every trained arm must clear the collapse bound, and each RECAP arm must clear good-versus-bad success. All arms use the zero-step rollout parity evidence for their method from the frozen pilot.
++Review the practice summaries against PLAN §1.4. Final admission rechecks the 35 primary training receipts and any required tuned receipts against the locks, frozen selection and practice evidence. Every trained arm must clear the collapse bound, and each RECAP arm must clear good-versus-bad success. Final admission rechecks the pilot's A8 zero-step rollout gate when it reconstructs the frozen selection.
+ 
+ ```bash
+ "$PY" -m core.evaluate "${EVAL[@]}" --lock "$LOCKS/final.json" "${PILOT_EVIDENCE[@]}" \
+diff --git a/experiments/05_comparison/PLAN.md b/experiments/05_comparison/PLAN.md
+index 84cfdcd..89828da 100644
+--- a/experiments/05_comparison/PLAN.md
++++ b/experiments/05_comparison/PLAN.md
+@@ -106,8 +106,8 @@ The pilot seed's pool and models are never used in the final analysis.
+ 4. **Collapse check:** practice-test success ≥ v1's practice success − 10 points.
+ 5. **RECAP only:** on the practice test, good-label (β = 1) success > bad-label success.
+ 
+-- Zero-update parity is also verified as **rollout success parity** on the practice test (v1 vs the 0-step
+-  checkpoint, same starts and noise).
++- A8 requires v1 and each 0-step checkpoint to record equal practice success counts on the same starts and
++  noise, with discordant starts reported. Bit-identical weights and gate actions remain required.
+ - The flip and collapse gates apply to the **deployed** checkpoints (EMA, with β as deployed), for every analysis
+   seed, before the final evaluation.
+ - Practice and final admission require an explicit zero-update parity result and a finite movement measurement.
+@@ -519,3 +519,27 @@ committed evidence files are never edited by hand.
+    variants are excluded before the seed fits. Publish both tables and the Modal compute charge after the Modal run.
+ 
+ **A7 power and cost tables** are pending the Modal CPU report.
++
++**A8 (2026-12-11, user-approved before the freeze phase)**
++
++- The freeze phase stopped at the SFT-continue zero-step rollout parity gate. On 200 pilot practice starts, v1 and
++  the zero-step SFT-continue arm both succeeded on 147, both failed on 51, and each succeeded alone on one. Each arm
++  recorded 148 successes.
++- The Modal S2g check found zero differing tensors between v1 and the SFT-continue and RFT zero-step exports in the
++  deployed, raw and EMA-overlay weights. They shared the same normalization, tokenizer and config and produced
++  bit-identical actions on all 64 gate decisions. The training receipts carry `zero_update_bit_identical: true`.
++- On the same worker, v1 and its zero-step copy produced identical action sequences on 181 of 200 starts. Compared
++  with its earlier sampler-parity run, v1 differed on 53 starts' action sequences and one outcome.
++
++The zero-step rollout gate passes only when all of the following hold.
++
++1. The practice summary contains a paired record for v1 and the zero-step arm in either key order.
++2. The record has `complete_pairs == planned_starts` and `incomplete_pairs == 0`.
++3. The zero-step arm and v1 have equal practice success counts on the locked starts with shared noise.
++4. In the pair's key order, `both_succeed + only_a` equals the first arm's success count and
++   `both_succeed + only_b` equals the second arm's success count. All four cells sum to `planned_starts`.
++5. Each mode has at most one zero-step arm.
++
++Freeze and final admission apply the same rule. The sealed selection records each zero-step arm's parity
++verdict and the number of discordant starts (`only_a + only_b`). Bit-identical weights and gate actions
++remain required through `zero_update_bit_identical: true` on every training receipt.
+diff --git a/tests/test_evaluate.py b/tests/test_evaluate.py
+index c5e6a4b..de68b4c 100644
+--- a/tests/test_evaluate.py
++++ b/tests/test_evaluate.py
+@@ -820,6 +820,78 @@ def rewrite_manifest(path, update, *, reseal=False):
+     path.write_bytes(protocols.manifest_bytes(manifest))
+ 
+ 
++def sft_zero_step_arm(summary):
++    return next(arm for arm in summary["checkpoints"]
++                if arm.get("training", {}).get("completed_steps") == 0
++                and arm["training"]["config"]["mode"] == "sft-continue")
++
++
++@pytest.mark.parametrize("reverse_pair", [False, True])
++def test_a8_freeze_seals_and_reports_balanced_zero_step_discordance(final_stage, monkeypatch, reverse_pair):
++    candidate = final_stage.selection.with_name("candidate.json")
++    monkeypatch.setattr(protocols, "STAGE_SELECTION", candidate)
++    monkeypatch.setattr(evaluate.stage_wandb, "subprocess",
++                        SimpleNamespace(check_output=lambda *_args, **_kwargs: "test-git-commit\n"))
++    reports = []
++    monkeypatch.setattr(evaluate.stage_wandb, "publish", lambda _args, _out, build: reports.extend(build()[2]))
++    zero = sft_zero_step_arm(json.loads(final_stage.pilot.read_bytes()))["spec"]
++
++    def balance_discordance(summary):
++        key = f"{final_stage.base} vs {zero}"
++        pair = summary["paired"][key]
++        pair["table"].update(both_succeed=159, only_a=1, only_b=1, both_fail=39)
++        if reverse_pair:
++            summary["paired"][f"{zero} vs {final_stage.base}"] = summary["paired"].pop(key)
++
++    rewrite_manifest(final_stage.pilot, balance_discordance, reseal=True)
++    frozen = evaluate.main(final_stage.freeze)
++    assert frozen["gate_flags"][zero] == dict(zero_step_rollout_parity=True, zero_step_discordant_starts=2)
++    assert protocols.read_stage_selection(final_stage.locks) == frozen
++    args = SimpleNamespace(pilot_summary=final_stage.pilot, sampler_summary=final_stage.sampler)
++    assert evaluate.stage_pilot_evidence(args, final_stage.locks) == frozen
++    report, = reports
++    assert [zero, "zero_step_rollout_parity", True] in report["practice/rollout_gates"]["data"]
++    assert [zero, 2] in report["practice/zero_step_discordant_starts"]["data"]
++
++
++@pytest.mark.parametrize("pair_counts, cells", [
++    pytest.param({}, {"both_fail": 39}, id="cell-sum"),
++    pytest.param({}, {"only_a": 1, "both_fail": 39}, id="first-arm-marginal"),
++    pytest.param({}, {"only_b": 1, "both_fail": 39}, id="second-arm-marginal"),
++    pytest.param({"complete_pairs": 199}, {}, id="complete-pairs"),
++    pytest.param({"incomplete_pairs": 1}, {}, id="incomplete-pairs"),
++    pytest.param({"complete_pairs": 200.0}, {}, id="float-complete-pairs"),
++    pytest.param({"incomplete_pairs": False}, {}, id="bool-incomplete-pairs"),
++])
++def test_a8_freeze_rejects_inconsistent_or_incomplete_pairs(final_stage, monkeypatch, pair_counts, cells):
++    candidate = final_stage.selection.with_name("candidate.json")
++    monkeypatch.setattr(protocols, "STAGE_SELECTION", candidate)
++
++    def change_pair(summary):
++        zero = sft_zero_step_arm(summary)["spec"]
++        pair = summary["paired"][f"{final_stage.base} vs {zero}"]
++        pair.update(pair_counts)
++        pair["table"].update(cells)
++
++    rewrite_manifest(final_stage.pilot, change_pair, reseal=True)
++    with pytest.raises(ValueError, match="Stage 1 zero-step rollout parity failed for sft-continue"):
++        evaluate.main(final_stage.freeze)
++    assert not candidate.exists()
++
++
++def test_a8_freeze_rejects_zero_step_receipt_without_bit_identity(final_stage, monkeypatch):
++    candidate = final_stage.selection.with_name("candidate.json")
++    monkeypatch.setattr(protocols, "STAGE_SELECTION", candidate)
++
++    def fail_bit_identity(summary):
++        sft_zero_step_arm(summary)["training"]["gates"]["zero_update_bit_identical"] = False
++
++    rewrite_manifest(final_stage.pilot, fail_bit_identity, reseal=True)
++    with pytest.raises(ValueError, match="passed action gates with zero-update parity"):
++        evaluate.main(final_stage.freeze)
++    assert not candidate.exists()
++
++
+ def test_stage_selection_is_written_once(final_stage, tmp_path, capsys, monkeypatch):
+     original = final_stage.selection.read_bytes()
+     locks = tmp_path / "locks"
+@@ -1347,8 +1419,16 @@ def test_stage_final_refuses_missing_or_failed_evidence_before_spend(final_stage
+     elif field == "receipt_digest":
+         receipt.write_bytes(receipt.read_bytes() + b"\n")
+     elif field == "zero_step":
+-        rewrite_manifest(final_stage.pilot,
+-                         lambda summary: next(iter(summary["paired"].values()))["table"].update(only_a=1), reseal=True)
++        def change_zero_step_wins(summary):
++            zero = sft_zero_step_arm(summary)["spec"]
++            stats = summary["arms"][zero]
++            wins = stats["successes"] - 1
++            stats.update(successes=wins, rate=wins / stats["episodes"])
++            pair = summary["paired"][f"{final_stage.base} vs {zero}"]
++            pair["table"].update(both_succeed=wins, only_a=1)
++            pair["rate_difference_a_minus_b"] = 1 / pair["complete_pairs"]
++
++        rewrite_manifest(final_stage.pilot, change_zero_step_wins, reseal=True)
+     else:
+         rewrite_manifest(receipt, lambda r: r.update({field: value}))
+     with pytest.raises(ValueError, match=reason):

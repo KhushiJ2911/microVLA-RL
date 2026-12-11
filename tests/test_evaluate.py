@@ -820,6 +820,78 @@ def rewrite_manifest(path, update, *, reseal=False):
     path.write_bytes(protocols.manifest_bytes(manifest))
 
 
+def sft_zero_step_arm(summary):
+    return next(arm for arm in summary["checkpoints"]
+                if arm.get("training", {}).get("completed_steps") == 0
+                and arm["training"]["config"]["mode"] == "sft-continue")
+
+
+@pytest.mark.parametrize("reverse_pair", [False, True])
+def test_a8_freeze_seals_and_reports_balanced_zero_step_discordance(final_stage, monkeypatch, reverse_pair):
+    candidate = final_stage.selection.with_name("candidate.json")
+    monkeypatch.setattr(protocols, "STAGE_SELECTION", candidate)
+    monkeypatch.setattr(evaluate.stage_wandb, "subprocess",
+                        SimpleNamespace(check_output=lambda *_args, **_kwargs: "test-git-commit\n"))
+    reports = []
+    monkeypatch.setattr(evaluate.stage_wandb, "publish", lambda _args, _out, build: reports.extend(build()[2]))
+    zero = sft_zero_step_arm(json.loads(final_stage.pilot.read_bytes()))["spec"]
+
+    def balance_discordance(summary):
+        key = f"{final_stage.base} vs {zero}"
+        pair = summary["paired"][key]
+        pair["table"].update(both_succeed=159, only_a=1, only_b=1, both_fail=39)
+        if reverse_pair:
+            summary["paired"][f"{zero} vs {final_stage.base}"] = summary["paired"].pop(key)
+
+    rewrite_manifest(final_stage.pilot, balance_discordance, reseal=True)
+    frozen = evaluate.main(final_stage.freeze)
+    assert frozen["gate_flags"][zero] == dict(zero_step_rollout_parity=True, zero_step_discordant_starts=2)
+    assert protocols.read_stage_selection(final_stage.locks) == frozen
+    args = SimpleNamespace(pilot_summary=final_stage.pilot, sampler_summary=final_stage.sampler)
+    assert evaluate.stage_pilot_evidence(args, final_stage.locks) == frozen
+    report, = reports
+    assert [zero, "zero_step_rollout_parity", True] in report["practice/rollout_gates"]["data"]
+    assert [zero, 2] in report["practice/zero_step_discordant_starts"]["data"]
+
+
+@pytest.mark.parametrize("pair_counts, cells", [
+    pytest.param({}, {"both_fail": 39}, id="cell-sum"),
+    pytest.param({}, {"only_a": 1, "both_fail": 39}, id="first-arm-marginal"),
+    pytest.param({}, {"only_b": 1, "both_fail": 39}, id="second-arm-marginal"),
+    pytest.param({"complete_pairs": 199}, {}, id="complete-pairs"),
+    pytest.param({"incomplete_pairs": 1}, {}, id="incomplete-pairs"),
+    pytest.param({"complete_pairs": 200.0}, {}, id="float-complete-pairs"),
+    pytest.param({"incomplete_pairs": False}, {}, id="bool-incomplete-pairs"),
+])
+def test_a8_freeze_rejects_inconsistent_or_incomplete_pairs(final_stage, monkeypatch, pair_counts, cells):
+    candidate = final_stage.selection.with_name("candidate.json")
+    monkeypatch.setattr(protocols, "STAGE_SELECTION", candidate)
+
+    def change_pair(summary):
+        zero = sft_zero_step_arm(summary)["spec"]
+        pair = summary["paired"][f"{final_stage.base} vs {zero}"]
+        pair.update(pair_counts)
+        pair["table"].update(cells)
+
+    rewrite_manifest(final_stage.pilot, change_pair, reseal=True)
+    with pytest.raises(ValueError, match="Stage 1 zero-step rollout parity failed for sft-continue"):
+        evaluate.main(final_stage.freeze)
+    assert not candidate.exists()
+
+
+def test_a8_freeze_rejects_zero_step_receipt_without_bit_identity(final_stage, monkeypatch):
+    candidate = final_stage.selection.with_name("candidate.json")
+    monkeypatch.setattr(protocols, "STAGE_SELECTION", candidate)
+
+    def fail_bit_identity(summary):
+        sft_zero_step_arm(summary)["training"]["gates"]["zero_update_bit_identical"] = False
+
+    rewrite_manifest(final_stage.pilot, fail_bit_identity, reseal=True)
+    with pytest.raises(ValueError, match="passed action gates with zero-update parity"):
+        evaluate.main(final_stage.freeze)
+    assert not candidate.exists()
+
+
 def test_stage_selection_is_written_once(final_stage, tmp_path, capsys, monkeypatch):
     original = final_stage.selection.read_bytes()
     locks = tmp_path / "locks"
@@ -1347,8 +1419,16 @@ def test_stage_final_refuses_missing_or_failed_evidence_before_spend(final_stage
     elif field == "receipt_digest":
         receipt.write_bytes(receipt.read_bytes() + b"\n")
     elif field == "zero_step":
-        rewrite_manifest(final_stage.pilot,
-                         lambda summary: next(iter(summary["paired"].values()))["table"].update(only_a=1), reseal=True)
+        def change_zero_step_wins(summary):
+            zero = sft_zero_step_arm(summary)["spec"]
+            stats = summary["arms"][zero]
+            wins = stats["successes"] - 1
+            stats.update(successes=wins, rate=wins / stats["episodes"])
+            pair = summary["paired"][f"{final_stage.base} vs {zero}"]
+            pair["table"].update(both_succeed=wins, only_a=1)
+            pair["rate_difference_a_minus_b"] = 1 / pair["complete_pairs"]
+
+        rewrite_manifest(final_stage.pilot, change_zero_step_wins, reseal=True)
     else:
         rewrite_manifest(receipt, lambda r: r.update({field: value}))
     with pytest.raises(ValueError, match=reason):
