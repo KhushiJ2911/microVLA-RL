@@ -52,6 +52,7 @@ def report(final, lock, admission):
     if (run["run_id"] != sha256(p.manifest_bytes(expected_run)).hexdigest()
             or admission["lock_sha256"] != lock["sha256"] or run["protocol"] != lock["protocol"]
             or run["selection_sha256"] != admission["selection_sha256"]
+            or run["evaluation_smoke_sha256"] != admission["evaluation_smoke_sha256"]
             or run["practice"] != admission["practice"]
             or run["source_sha256"] != admission["source_sha256"]
             or summary.get("worker_source_sha256") != run["source_sha256"]

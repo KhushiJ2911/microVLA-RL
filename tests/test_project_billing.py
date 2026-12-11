@@ -2,7 +2,7 @@
 
 import json
 import subprocess
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 import os
 from pathlib import Path
@@ -29,15 +29,16 @@ class ProjectBillingTests(TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.ledger = Path(directory.name) / "ledger.json"
-        env = patch.dict(os.environ, MICROVLA_SPEND_LEDGER=str(self.ledger),
+        self.state = Path(directory.name) / "microvla-rl"
+        self.ledger = self.state / "modal-spend-project.json"
+        env = patch.dict(os.environ, XDG_STATE_HOME=directory.name,
                          MICROVLA_STAGE1_FAILURE=str(Path(directory.name) / "failure.json"))
         env.start()
         self.addCleanup(env.stop)
-        clock = patch.object(spend, "utc_today")
+        clock = patch.object(spend.time, "time")
         self.now = clock.start()
         self.addCleanup(clock.stop)
-        self.now.return_value = date(2026, 12, 8)
+        self.now.return_value = datetime(2026, 12, 8, 10, 15, tzinfo=timezone.utc).timestamp()
         cli = patch.object(spend, "modal_output")
         self.report = cli.start()
         self.addCleanup(cli.stop)
@@ -58,7 +59,7 @@ class ProjectBillingTests(TestCase):
             spend.check(210)
 
     def test_contiguous_hourly_pages_through_today(self):
-        self.now.return_value = date(2027, 1, 12)
+        self.now.return_value = datetime(2027, 1, 12, 12, tzinfo=timezone.utc).timestamp()
         self.report.side_effect = [REPORT, "[]", "[]", "[]", "[]",
                                    REPORT.replace("2026-12-08", "2027-01-12")]
         self.assertEqual(spend.metered_cost(), Decimal("4"))
@@ -77,7 +78,7 @@ class ProjectBillingTests(TestCase):
         ])
 
     def test_unreadable_second_page_never_returns_first_page_total(self):
-        self.now.return_value = date(2026, 12, 16)
+        self.now.return_value = datetime(2026, 12, 16, 12, tzinfo=timezone.utc).timestamp()
         for bad in (subprocess.CalledProcessError(1, "modal"), FileNotFoundError(),
                     subprocess.TimeoutExpired("modal", 120), "", "{}", "[{}]",
                     REPORT, REPORT.replace("2026-12-08", "2026-12-15").replace("1.25", "NaN"),
@@ -89,31 +90,44 @@ class ProjectBillingTests(TestCase):
                         self.fail("entered paid context with incomplete billing")
                 self.assertFalse(self.ledger.exists())
 
-    def test_partial_hour_and_workspace_baseline_migration(self):
-        self.ledger.write_text('{"compute":"999","pending":{}}')
-        self.report.return_value = REPORT
-        with spend.reserve(5, 2, app_name="microvla-train") as receipt:
-            self.assertEqual(spend.check(5), 4)
-            receipt("1.25")
-        self.assertEqual(spend.check(5), Decimal("3.25"))
-        with self.assertRaises(spend.SpendRefused):
-            spend.check(5, 2)
-        self.report.return_value = json.dumps(json.loads(REPORT) + [
-            dict(description="microvla-train", object_id="ap-1", cost="1.25",
-                 interval_start="2026-12-08T02:00:00Z")])
-        self.assertEqual(spend.check(5), Decimal("3.25"))
+    def test_delayed_report_never_offsets_current_receipt(self):
+        rows = [dict(description="microvla-previous", object_id="ap-1", cost="200",
+                     interval_start="2026-12-08T08:00:00Z")]
+        self.report.return_value = json.dumps(rows)
+        with spend.reserve(210, 4, app_name="microvla-current") as receipt:
+            receipt(3)
+        rows.append(dict(rows[0], cost=5, interval_start="2026-12-08T09:00:00Z"))
+        self.report.return_value = json.dumps(rows)
+        self.assertEqual(spend.check(210), 209)
+        with self.assertRaisesRegex(spend.SpendRefused, "211.0000"):
+            spend.check(210, 2)
 
-    def test_existing_measurements_survive_change_of_scope(self):
+    def test_partial_hour_excluded_and_two_full_hours_required(self):
+        self.report.return_value = REPORT.replace("T01:", "T10:")
+        with spend.reserve(10, 2) as receipt:
+            receipt(3)
+        self.assertEqual(spend.check(10), Decimal("4.25"))
+        self.now.return_value = datetime(2026, 12, 8, 12, 59, 59, tzinfo=timezone.utc).timestamp()
+        self.assertEqual(spend.check(10), 5)
+        self.now.return_value += 1
+        self.assertEqual(spend.check(10), 2)
+
+    def test_workspace_ledger_and_override_untouched(self):
+        self.state.mkdir()
+        old = self.state / "modal-spend.json"
+        custom = self.state / "custom.json"
+        old.write_bytes(b'{"compute":"999","pending":{},"receipt_audit":[{"action":"credited"}]}')
+        custom.write_bytes(b"unreadable")
+        original = [(path, path.read_bytes(), path.stat()) for path in (old, custom)]
+        os.environ["MICROVLA_SPEND_LEDGER"] = str(custom)
         self.report.return_value = REPORT
-        now = spend.time.time()
-        self.ledger.write_text(json.dumps({
-            "compute": "999", "metered": "1000",
-            "pending": {"job": dict(complete=False, created_at=now, dollars="2",
-                                    app_name="microvla-train", pid=os.getpid())},
-            "inflight": dict(measured="1.25", billed="20", released={},
-                             completed_at=now, receipt_id="done"),
-        }))
-        # Old workspace credit must not pay for still-running project work.
-        self.assertEqual(spend.check(6), Decimal("5.25"))
-        self.assertEqual(spend.check(6), Decimal("5.25"))
-        self.assertEqual(json.loads(self.ledger.read_text())["metered"], "1000")
+        with spend.reserve(10, 2) as receipt:
+            receipt(1)
+        self.assertEqual(spend.check(10), 4)
+        self.assertEqual(spend.ledger_path(), self.ledger)
+        self.assertTrue(self.ledger.is_file())
+        for path, data, stat in original:
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(path.stat().st_ino, stat.st_ino)
+            self.assertEqual(path.stat().st_mtime_ns, stat.st_mtime_ns)
+            self.assertFalse(path.with_suffix(".json.lock").exists())

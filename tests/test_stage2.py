@@ -371,6 +371,112 @@ def test_all_46_arms_and_stage1_anchor_admission():
         anchor["stage1"] = lineage
 
 
+def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch):
+    """Exercise the runner, dispatcher, journal and video checks with a synthetic Modal response."""
+    from hashlib import sha256
+    from core import stage2_evaluate as ev
+    from core.stage_test_evidence import source_tree_hash
+    from infra import modal_app
+    from scripts import stage2_jobs
+
+    monkeypatch.setattr(stage2_layout, "REGISTRY", tmp_path)
+    monkeypatch.setattr(runner, "RUN", tmp_path)
+    monkeypatch.setattr(runner, "ADMISSION", tmp_path / "admission.json")
+    monkeypatch.setattr(stage2_jobs, "publish", lambda *args, **kwargs: None)
+    manifest = {"fixture.py": "a" * 64}
+    source = source_tree_hash(manifest=manifest)
+    monkeypatch.setattr(p, "V1_SHA256", sha256(b"v1").hexdigest())
+    locks = s.generate_locks(p.seal_manifest(excluded_resets=[]))
+    practice, final = locks["practice"], locks["final"]
+    p.write_manifest(tmp_path / "locks/practice.json", practice)
+    arms, practices = final_fixture()
+    for arm in arms:
+        path = tmp_path / arm["arm"]
+        path.write_bytes(arm["arm"].encode())
+        kind = ("stage2-euler" if arm.get("method") in s.EULER_METHODS else
+                "recap" if arm["arm"].startswith(s.DENSE + ":") else "tiny")
+        arm.update(spec=f"{kind}:{path}", sha256=s.digest(path))
+    practices = {seed: p.seal_manifest(**summary) for seed, summary in practices.items()}
+    obj = runner.Runner.__new__(runner.Runner)
+    obj.source, obj.artifacts = source, set()
+    obj.locks = lambda: locks
+    obj.final_evidence = lambda: (p.seal_manifest(arms=arms), p.seal_manifest(stage=2), practices)
+    smoke = tmp_path / ev.EVALUATION_SMOKE
+    submitted = []
+
+    async def step(name, kind, out, parameters, outputs, **kwargs):
+        assert out == smoke and "audit-videos/selection.json" in outputs
+        stage2_jobs.execute(kind, out, parameters, 10, 1, source_files=manifest)
+
+    def collect(results, bundles, shard_size, **options):
+        bundle, = bundles
+        assert len(bundle) == 46 and shard_size == 1 and options["stage"] and options["original"]
+        assert options["config"] == modal_app.RolloutConfig(memory=12288)
+        assert options["expected_digests"] == {arm["spec"]: arm["sha256"] for arm in arms}
+        submitted.append(len(bundle))
+        for (spec, job), arm in zip(bundle, arms, strict=True):
+            assert job["init"] == practice["jobs"][0]["init"]
+            assert job["video"] and job["_strict_success"] and job["_deployment_metrics"]
+            video = spec.encode()
+            edit = ev.edit_draw(ev.edit_seed(ev.chunk_seed(job, 0)))
+            deployment = dict(prefix_passes=1, expert_calls=1, noise_head_calls=0, editor_calls=0, q_scores=0,
+                              edit_wins=0, edit_winners=[False], edit_noise_sha256=[sha256(edit.numpy().tobytes()).hexdigest()],
+                              allocated_worker_seconds=1., decision_latency_s=[.01])
+            row = dict(job, arm=job["_arm"], method=job["_method"], policy=job["_method"], policy_spec=spec,
+                       bundle_components=arm.get("bundle_components"), start=job["init"][1], device="cpu",
+                       checkpoint_sha256=arm["sha256"], mounted_checkpoint_sha256=arm["sha256"],
+                       worker_source_sha256=source, modal_worker=modal_app._worker_signature(options["config"]),
+                       success=True, persistent_success=True, strict_success=True, policy_calls=1, wall_time_s=1.,
+                       deployment=deployment, shard_id="one", host_cpu="cpu", noise_sha256=["noise"],
+                       settled_pose_sha256="pose", settled_obs_sha256="obs", first_frame_sha256="frame",
+                       worker_peak_rss_kib=8000000, worker_elapsed_s=46., modal_cost=.001,
+                       video_sha256=sha256(video).hexdigest())
+            results.commit(row, video=video)
+
+    obj.step = step
+    monkeypatch.setattr(modal_app, "collect_evaluation_modal", collect)
+    options = dict(source_sha256=source, source_files=manifest, practices=practices, spend_cap=10, max_containers=1)
+    with pytest.raises(ValueError, match="requires a passing evaluation smoke"):
+        ev.evaluate(tmp_path / "final", final, arms, **options)
+    with pytest.raises(ValueError, match="locked Stage 2 practice"):
+        ev.evaluate(smoke, final, arms, gate=ev.EVALUATION_SMOKE, **options)
+    assert not submitted
+    asyncio.run(obj.admission())
+    receipt = s.read_sealed(smoke / "summary.json")
+    assert s.read_sealed(runner.ADMISSION)["evaluation_smoke_sha256"] == receipt["sha256"]
+    gate = receipt["gates"][ev.EVALUATION_SMOKE]
+    assert gate["passed"] and gate["completed"] and gate["episodes"] == 46
+    assert gate["elapsed_s"] == 46 and gate["peak_rss_kib"] == 8000000
+    assert gate["estimated_cost_usd"] == pytest.approx(.046)
+    assert len(list((smoke / "commits/videos").glob("*.mp4"))) == 46
+    for changed, digest in ((arms[::-1], source), (arms, "different")):
+        with pytest.raises(ValueError, match="stale"):
+            ev.require_evaluation_smoke(smoke, practice, changed, digest)
+    failed = p.seal_manifest(**dict(receipt, gates={ev.EVALUATION_SMOKE: dict(gate, passed=False)}))
+    (smoke / "summary.json").write_bytes(p.manifest_bytes(failed))
+    with pytest.raises(ValueError, match="stale"):
+        asyncio.run(obj.final())
+    (smoke / "summary.json").write_bytes(p.manifest_bytes(receipt))
+    next((smoke / "commits/videos").glob("*.mp4")).write_bytes(b"damaged")
+    with pytest.raises(ValueError, match="damaged"):
+        ev.evaluate(tmp_path / "final", final, arms, **options)
+    assert submitted == [46] and not (tmp_path / "final").exists()
+
+
+def test_evaluation_smoke_requires_complete_measured_worker():
+    from core import stage2_evaluate as ev
+    from infra.modal_app import STAGE_EVALUATION_TIMEOUT
+
+    job = dict(task_id=0, init=["random", 42], noise_seed=43)
+    rows = [dict(job, arm=label, start=42, voided=False, strict_success=False, video_sha256="video",
+                 worker_peak_rss_kib=8000000, worker_elapsed_s=300., modal_cost=.01) for label in s.FINAL_ARMS]
+    assert ev.smoke_measurements(rows, job)["passed"]
+    assert not ev.smoke_measurements(rows[:-1], job)["passed"]
+    for changes in (dict(worker_peak_rss_kib=12288 * 1024 + 1), dict(worker_elapsed_s=STAGE_EVALUATION_TIMEOUT + 1),
+                    dict(modal_cost=0), dict(voided=True), dict(video_sha256=None), dict(strict_success=None)):
+        assert not ev.smoke_measurements([dict(row, **changes) for row in rows], job)["passed"]
+
+
 def test_final_pairing_checks_noise_and_hashes_across_all_46_arms():
     from core.evaluate import stage_void_reasons
 
@@ -616,8 +722,12 @@ def test_runner_generated_practice_request_reaches_dispatcher(tmp_path, monkeypa
     obj.artifacts = set()
     obj.locks = lambda: {"practice": {"protocol": "stage2-practice-v1"}}
     summary = p.seal_manifest(valid_starts=200)
+    v1 = dict(spec=f"tiny:{tmp_path / 'v1.pt'}", sha256=p.V1_SHA256)
+    samplers = [dict(v1, arm="v1-euler"), dict(v1, arm="v1-flow-sde", sampler="flow-sde")]
+    published = []
 
     def evaluate(out, lock, arms, **options):
+        assert arms == samplers
         assert options["practices"] == {} and options["gate"] == "sampler"
         p.write_manifest(out / "summary.json", summary)
         return summary, None
@@ -632,12 +742,14 @@ def test_runner_generated_practice_request_reaches_dispatcher(tmp_path, monkeypa
         return 0
 
     monkeypatch.setattr(stage2_evaluate, "evaluate", evaluate)
-    monkeypatch.setattr(stage2_jobs, "publish", lambda *args, **kwargs: None)
+    monkeypatch.setattr(stage2_jobs, "publish",
+                        lambda out, events, config, cap, **kw: published.append(config["arm_labels"]))
     monkeypatch.setattr(runner.asyncio, "create_subprocess_exec", subprocess)
     monkeypatch.setattr(runner, "save_commit", lambda *args: None)
     monkeypatch.setattr(obj, "summary", lambda name: s.read_sealed(tmp_path / name / "summary.json"))
-    observed = asyncio.run(obj.evaluation("sampler-parity", [obj.locks()], gate="sampler"))
+    observed = asyncio.run(obj.evaluation("sampler-parity", samplers, gate="sampler"))
     assert observed == summary
+    assert published == [["v1-euler", "v1-flow-sde"]]
 
 
 def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch):
