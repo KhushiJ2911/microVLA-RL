@@ -95,6 +95,8 @@ def fixture_invocation():
         "test_every_decision_needs_geometry": tuple(progress.FIELDS),
         "test_stage1_checks_failure_before_entering_paid_context": (False, True),
         "test_billing_without_verifiable_compute_refuses": ("volumes", "total", "partial"),
+        "test_billing_requires_a_valid_project_app_id": ("missing", "invalid"),
+        "test_invalid_started_id_refuses_before_work_and_keeps_hold": ("missing", "invalid"),
         "test_measured_cost_above_estimate_is_audited_as_increased": (0, 3),
         "test_exited_pid_holds_estimate_until_app_is_absent": ("missing", "running", "stopping", "active", "absent"),
         "test_malformed_listed_id_keeps_dead_pid_reservation": (

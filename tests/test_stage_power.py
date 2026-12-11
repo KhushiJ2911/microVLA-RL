@@ -57,7 +57,7 @@ def test_a7_cost_counts_pilot_sweeps_practice_and_final_for_surviving_variants()
 
 
 @pytest.mark.parametrize("admitted", [True, False])
-def test_modal_power_reserves_before_starting_app(tmp_path, monkeypatch, admitted):
+def test_modal_power_reserves_before_starting_app(tmp_path, monkeypatch, admitted, fake_receipt):
     from infra import modal_power
     from infra.spend import SpendRefused
 
@@ -71,7 +71,8 @@ def test_modal_power_reserves_before_starting_app(tmp_path, monkeypatch, admitte
         sequence.append("reserve")
         if not admitted:
             raise SpendRefused("cap reached")
-        yield charges.append
+        fake_receipt.side_effect = charges.append
+        yield fake_receipt
 
     @contextmanager
     def run():

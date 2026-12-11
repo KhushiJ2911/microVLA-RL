@@ -67,7 +67,7 @@ def test_stage_wandb_saves_metric_journal_if_both_uploads_raise(tmp_path, tracke
     assert receipt["mode"] == "journal" and len(receipt["warnings"]) == 2
 
 
-def test_wandb_stop_during_app_startup_falls_back_locally(tmp_path, tracker, monkeypatch, stage_failure_path):
+def test_wandb_stop_during_app_startup_falls_back_locally(tmp_path, tracker, monkeypatch, stage_failure_path, fake_receipt):
     class Image:
         def with_options(self, *_args, **_kwargs):
             return self
@@ -88,7 +88,7 @@ def test_wandb_stop_during_app_startup_falls_back_locally(tmp_path, tracker, mon
     modal = SimpleNamespace(App=lambda _: app, Image=SimpleNamespace(debian_slim=lambda **_: Image()))
     monkeypatch.setattr(modal_app, "import_modal", lambda: modal)
     monkeypatch.setattr(modal_sft, "wandb_secrets", lambda _: [])
-    monkeypatch.setattr(spend, "reserve", lambda *_, **__: nullcontext(lambda _: None))
+    monkeypatch.setattr(spend, "reserve", lambda *_, **__: nullcontext(fake_receipt))
     monkeypatch.setattr(modal_wandb, "upload_online", tracker.upload_online)
     args = SimpleNamespace(wandb="online")
     run = wb.identity("practice", "practice", 0)
@@ -102,7 +102,7 @@ def test_wandb_stop_during_app_startup_falls_back_locally(tmp_path, tracker, mon
 
 
 @pytest.fixture
-def stage_fit_cli(tmp_path, synthetic_replay, monkeypatch):
+def stage_fit_cli(tmp_path, synthetic_replay, monkeypatch, fake_receipt):
     from train import Config, MicroVLA
 
     base, _, rollouts, data = synthetic_replay
@@ -170,7 +170,8 @@ def stage_fit_cli(tmp_path, synthetic_replay, monkeypatch):
     remote_data.mkdir()
     monkeypatch.setattr(modal_posttrain, "REMOTE_DATA", remote_data)
     charges, submissions = [], []
-    monkeypatch.setattr(modal_posttrain, "reserve", lambda *_, **__: nullcontext(charges.append))
+    fake_receipt.side_effect = charges.append
+    monkeypatch.setattr(modal_posttrain, "reserve", lambda *_, **__: nullcontext(fake_receipt))
 
     class Image:
         def __init__(self):

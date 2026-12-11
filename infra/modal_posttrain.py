@@ -514,7 +514,7 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
         with reserve(getattr(args, "spend_cap", DEFAULT_CAP), GPU_TIMEOUT * rate * MARGIN,
                      app_name=app.name) as receipt:
             tick = time.perf_counter()
-            with (nullcontext() if quiet else modal.enable_output()), app.run(), stage_step():
+            with (nullcontext() if quiet else modal.enable_output()), receipt.run(app), stage_step():
                 if stage2_dense is not None:
                     protocols.write_manifest(out / "started.json", protocols.seal_manifest(
                         inputs=stage2_dense, worker_entry=entry, allocation_seconds=GPU_TIMEOUT))
@@ -672,7 +672,7 @@ def run_modal_dsrl(args, *, quiet=False):
         rate = cpu * CPU_RATE + memory / 1024 * MEMORY_RATE
         with reserve(getattr(args, "spend_cap", DEFAULT_CAP), DSRL_TIMEOUT * rate * MARGIN,
                      app_name=app.name) as receipt:
-            with (nullcontext() if quiet else modal.enable_output()), app.run():
+            with (nullcontext() if quiet else modal.enable_output()), receipt.run(app):
                 assert_no_failure()
                 checkpoint, metrics, history, seconds = remote.remote(str(REMOTE_DATA), behavior_digest, settings)
             receipt(seconds * rate)

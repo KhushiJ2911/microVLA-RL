@@ -64,14 +64,13 @@ def spatial_demos(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("local", [False, True])
-def test_demo_progress_json_records_verified_dataset(monkeypatch, tmp_path, spatial_demos, local):
+def test_demo_progress_json_records_verified_dataset(monkeypatch, tmp_path, spatial_demos, local, fake_receipt):
     image = Mock()
     image.add_local_python_source.return_value = image
     image.add_local_file.return_value = image
     app = SimpleNamespace(name="demo-test", run=nullcontext,
                           function=Mock(return_value=lambda audit: SimpleNamespace(remote=audit)))
-    receipt = Mock()
-    reserve = Mock(return_value=nullcontext(receipt))
+    reserve = Mock(return_value=nullcontext(fake_receipt))
     monkeypatch.setattr(modal_progress, "modal", SimpleNamespace(App=lambda _: app, enable_output=nullcontext))
     monkeypatch.setattr(modal_progress, "microvla_root", lambda: tmp_path)
     monkeypatch.setattr(modal_progress, "image_for", lambda *_, **__: image)
@@ -107,7 +106,7 @@ def test_demo_progress_json_records_verified_dataset(monkeypatch, tmp_path, spat
     assert config["timeout"] == timeout
     estimate = timeout / 3600 * modal_progress.CONFIG.hourly_cost * modal_progress.MARGIN
     reserve.assert_called_once_with(1, pytest.approx(estimate), app_name=app.name)
-    receipt.assert_called_once()
+    fake_receipt.assert_called_once()
 
 
 @pytest.mark.parametrize(("contents", "error"), [(b"task_x", "SHA-256"), (b"short", "Size")])

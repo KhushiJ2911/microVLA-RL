@@ -221,7 +221,7 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                               timeout=limit, max_containers=1, single_use_containers=True,
                               retries=0, serialized=True)(fit_worker)
         with reserve(spend_cap, limit * RATE * MARGIN, app_name=app.name) as charge:
-            with modal.enable_output(), app.run():
+            with modal.enable_output(), charge.run(app):
                 p.write_manifest(started_path, p.seal_manifest(inputs=inputs, allocation_seconds=limit,
                                                               app=app.name, worker_sources=sources,
                                                               worker_entry=list(entry)))

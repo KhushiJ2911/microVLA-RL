@@ -227,7 +227,7 @@ def main(argv=None):
                           max_containers=1, retries=0, serialized=True, include_source=False)(inspect_on_cpu)
     rate = RolloutConfig(cpu=CPU, memory=MEMORY).hourly_cost / 3600
     with reserve(args.spend_cap, TIMEOUT * rate * MARGIN, app_name=APP_NAME) as receipt:
-        with modal.enable_output(), app.run():
+        with modal.enable_output(), receipt.run(app):
             report, seconds = worker.remote()
         receipt(seconds * rate)
 

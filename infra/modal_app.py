@@ -514,7 +514,7 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
         remote_app = modal.App(stage_app_name("microvla-rl"))
         remote = build(remote_app)
         with reserve(spend_cap, estimated, app_name=remote_app.name) as receipt:
-            with (nullcontext() if quiet else modal.enable_output()), remote_app.run(), stage_step():
+            with (nullcontext() if quiet else modal.enable_output()), receipt.run(remote_app), stage_step():
                 assert_no_failure()
                 journaled = []
                 try:

@@ -220,7 +220,7 @@ def main(argv=None):
                               serialized=True)(diagnose)
         rate = GPU_RATES[GPU] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
         with reserve(args.spend_cap, timeout * rate * MARGIN, app_name=app.name) as receipt:
-            with modal.enable_output(), app.run():
+            with modal.enable_output(), receipt.run(app):
                 assert_no_failure()
                 measurements, seconds = worker.remote(settings)
             receipt(seconds * rate)

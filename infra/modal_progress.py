@@ -161,7 +161,7 @@ def _write_report(args, parser):
                           env={"HF_HUB_DISABLE_XET": "1"}, serialized=True)(audit_demos)
     rate = CONFIG.hourly_cost / 3600
     with reserve(args.spend_cap, timeout * rate * MARGIN, app_name=app.name) as receipt:
-        with modal.enable_output(), app.run(), stage_step():
+        with modal.enable_output(), receipt.run(app), stage_step():
             assert_no_failure()
             report, seconds = worker.remote(args.per_task, use_local_demos)
         receipt(seconds * rate)

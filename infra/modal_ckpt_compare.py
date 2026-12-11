@@ -233,7 +233,7 @@ def main(argv=None):
                               serialized=True, max_containers=1, retries=0)(diagnose)
         rate = CONFIG.hourly_cost / 3600
         with reserve(args.spend_cap, TIMEOUT * rate * MARGIN, app_name=app.name) as receipt:
-            with modal.enable_output(), app.run():
+            with modal.enable_output(), receipt.run(app):
                 assert_no_failure()
                 report, seconds = worker.remote(remote_paths)
             receipt(seconds * rate)

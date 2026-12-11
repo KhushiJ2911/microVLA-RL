@@ -366,13 +366,14 @@ def test_label_flip_reports_only_executed_actions():
         decisions=64, mean_abs_executed_action_delta=.5, max_abs_executed_action_delta=.5)
 
 
-def test_offline_cli_submits_matched_l4_arms_and_measured_receipts(tmp_path, monkeypatch, offline_pool):
+def test_offline_cli_submits_matched_l4_arms_and_measured_receipts(tmp_path, monkeypatch, offline_pool, fake_receipt):
     run, base, _ = offline_pool
     calls, receipts = [], []
     demo = tmp_path / "demo.npz"
     demo.write_bytes(b"mock demo")
     monkeypatch.setattr(modal_posttrain, "cached_demo_pack", lambda *a, **kw: (demo, [1, 2]))
-    monkeypatch.setattr(modal_posttrain, "reserve", lambda *_, **__: nullcontext(receipts.append))
+    fake_receipt.side_effect = receipts.append
+    monkeypatch.setattr(modal_posttrain, "reserve", lambda *_, **__: nullcontext(fake_receipt))
 
     class Image:
         def apt_install(self, *_):

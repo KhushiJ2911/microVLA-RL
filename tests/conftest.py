@@ -1,6 +1,14 @@
+from unittest.mock import Mock
+
 import pytest
 
 from infra import spend
+
+
+@pytest.fixture
+def fake_receipt():
+    """Exercise the fake app's startup and teardown without a spend ledger."""
+    return Mock(spec=spend.Receipt, run=lambda app: app.run())
 
 
 @pytest.fixture(autouse=True)

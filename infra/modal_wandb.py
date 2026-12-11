@@ -54,7 +54,7 @@ def upload_online(payload, spend_cap):
     rate = CPU_RATE + 2 * MEMORY_RATE
     cap = DEFAULT_CAP if spend_cap is None else spend_cap
     with reserve(cap, TIMEOUT * rate * MARGIN, app_name=app.name) as receipt:
-        with app.run():
+        with receipt.run(app):
             submission = dict(payload, events=events)
             assert_no_failure()
             error, seconds = send.remote(submission, clips)
