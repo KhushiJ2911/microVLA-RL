@@ -83,7 +83,8 @@ Cannot conclude:
   reward).
 
 ## 6. Not wasting compute
-- Every pool is reused across methods and as online round 1; dense arms relabel existing pools.
+- Under [PLAN A9 S3s](PLAN.md#6-combined-stages-24-comparison), offline methods share Stage 1 pools.
+  Online methods share a fresh Stage 2 round-one recording per sampler and seed on the locked groups.
 - Pilot first (≈ $7 in Stage 1) with hard gates; a failed gate stops all spend.
 - Code tests run on Modal (≈ $0.07 per run) before any experiment.
 - Spend guard with a cap per call; the user approves each spend with estimate, purpose and running total.

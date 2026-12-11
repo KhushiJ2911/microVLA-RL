@@ -1,0 +1,2211 @@
+{
+  "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+  "exclusions_sha256": "ae544ef4c1b765734da1b996015257d236d82a3966df23388b03f03a8e250724",
+  "generator_seed": 2026121201,
+  "generator_sha256": "b576d04f58eb132a7f80731a516bfcc5e31dcfd3a7251afd4f042fb33cabec3c",
+  "jobs": [
+    {
+      "init": [
+        "random",
+        4210539787
+      ],
+      "max_steps": 220,
+      "noise_seed": 14764621026924560004,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2987664689
+      ],
+      "max_steps": 220,
+      "noise_seed": 2421983660084871228,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3741967417
+      ],
+      "max_steps": 220,
+      "noise_seed": 13606928016359434735,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3509168547
+      ],
+      "max_steps": 220,
+      "noise_seed": 1814634691127541178,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3911665941
+      ],
+      "max_steps": 220,
+      "noise_seed": 616575858440921443,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3529036399
+      ],
+      "max_steps": 220,
+      "noise_seed": 11733845609400125381,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2475892131
+      ],
+      "max_steps": 220,
+      "noise_seed": 4906290329835693948,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3883757137
+      ],
+      "max_steps": 220,
+      "noise_seed": 9173580121422669434,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2923091067
+      ],
+      "max_steps": 220,
+      "noise_seed": 11509547184230791144,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3769815085
+      ],
+      "max_steps": 220,
+      "noise_seed": 11514986056898797648,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3842067372
+      ],
+      "max_steps": 220,
+      "noise_seed": 9480194129651612230,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3128456960
+      ],
+      "max_steps": 220,
+      "noise_seed": 16998949818786345338,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2906578080
+      ],
+      "max_steps": 220,
+      "noise_seed": 16746228366280621023,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3070497370
+      ],
+      "max_steps": 220,
+      "noise_seed": 14778619667639216339,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2558214909
+      ],
+      "max_steps": 220,
+      "noise_seed": 4988742006832913863,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3715966339
+      ],
+      "max_steps": 220,
+      "noise_seed": 10999415416159957978,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2590196292
+      ],
+      "max_steps": 220,
+      "noise_seed": 12174310068025963088,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2654559727
+      ],
+      "max_steps": 220,
+      "noise_seed": 5274820149757787057,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2705450519
+      ],
+      "max_steps": 220,
+      "noise_seed": 14259580683562463195,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3527159500
+      ],
+      "max_steps": 220,
+      "noise_seed": 7160224584466220063,
+      "suite": "libero_spatial",
+      "task_id": 0,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4049353392
+      ],
+      "max_steps": 220,
+      "noise_seed": 11190225697252817223,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2925990948
+      ],
+      "max_steps": 220,
+      "noise_seed": 8514146382952703943,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3707911547
+      ],
+      "max_steps": 220,
+      "noise_seed": 1085585549090811632,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2418490023
+      ],
+      "max_steps": 220,
+      "noise_seed": 17655398070111669250,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3264791346
+      ],
+      "max_steps": 220,
+      "noise_seed": 302087738856007159,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3213778811
+      ],
+      "max_steps": 220,
+      "noise_seed": 7293616631815556257,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3405846636
+      ],
+      "max_steps": 220,
+      "noise_seed": 3655569548520033334,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3258962046
+      ],
+      "max_steps": 220,
+      "noise_seed": 9494269091009683106,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2468117799
+      ],
+      "max_steps": 220,
+      "noise_seed": 593574589568130245,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3533122059
+      ],
+      "max_steps": 220,
+      "noise_seed": 15149275009725033194,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4023809488
+      ],
+      "max_steps": 220,
+      "noise_seed": 12081871815347510189,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3523504729
+      ],
+      "max_steps": 220,
+      "noise_seed": 1274943170759159826,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2852700332
+      ],
+      "max_steps": 220,
+      "noise_seed": 429816457560509940,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3162711114
+      ],
+      "max_steps": 220,
+      "noise_seed": 4638954711721250990,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3066208204
+      ],
+      "max_steps": 220,
+      "noise_seed": 17039713394701037340,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2368172541
+      ],
+      "max_steps": 220,
+      "noise_seed": 1867240782913741214,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3406395171
+      ],
+      "max_steps": 220,
+      "noise_seed": 2463872916052204884,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2182282555
+      ],
+      "max_steps": 220,
+      "noise_seed": 5006270027498210724,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3809527127
+      ],
+      "max_steps": 220,
+      "noise_seed": 568567944167968092,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3272479493
+      ],
+      "max_steps": 220,
+      "noise_seed": 4602071344500780861,
+      "suite": "libero_spatial",
+      "task_id": 1,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2536883475
+      ],
+      "max_steps": 220,
+      "noise_seed": 4069713918363652064,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2684597814
+      ],
+      "max_steps": 220,
+      "noise_seed": 8597182422845630270,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3430088304
+      ],
+      "max_steps": 220,
+      "noise_seed": 12133417440973400753,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2342019855
+      ],
+      "max_steps": 220,
+      "noise_seed": 12076156201070622618,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2507162763
+      ],
+      "max_steps": 220,
+      "noise_seed": 8241337784748083611,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2236297001
+      ],
+      "max_steps": 220,
+      "noise_seed": 13522073485419375018,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2232394450
+      ],
+      "max_steps": 220,
+      "noise_seed": 15322138112030152995,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3584509732
+      ],
+      "max_steps": 220,
+      "noise_seed": 8679557249894066774,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2191304708
+      ],
+      "max_steps": 220,
+      "noise_seed": 4811551117355474527,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3399618619
+      ],
+      "max_steps": 220,
+      "noise_seed": 4061813990352468292,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4057092000
+      ],
+      "max_steps": 220,
+      "noise_seed": 12825581222234178955,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3936948951
+      ],
+      "max_steps": 220,
+      "noise_seed": 4102715976695851294,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4140796229
+      ],
+      "max_steps": 220,
+      "noise_seed": 10288268717032145663,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3832506995
+      ],
+      "max_steps": 220,
+      "noise_seed": 15874933891979783280,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3622048040
+      ],
+      "max_steps": 220,
+      "noise_seed": 773851959499226469,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2224596293
+      ],
+      "max_steps": 220,
+      "noise_seed": 10744029638252107503,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3272863288
+      ],
+      "max_steps": 220,
+      "noise_seed": 14032248009150726999,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3594290760
+      ],
+      "max_steps": 220,
+      "noise_seed": 2454674280332036724,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4241195971
+      ],
+      "max_steps": 220,
+      "noise_seed": 16130642675505519027,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3277276112
+      ],
+      "max_steps": 220,
+      "noise_seed": 10122265449346098417,
+      "suite": "libero_spatial",
+      "task_id": 2,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4125700815
+      ],
+      "max_steps": 220,
+      "noise_seed": 7378457950699454110,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3792596096
+      ],
+      "max_steps": 220,
+      "noise_seed": 7012559650773729003,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2879264089
+      ],
+      "max_steps": 220,
+      "noise_seed": 17306493207326675949,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4111716995
+      ],
+      "max_steps": 220,
+      "noise_seed": 4771286836326053453,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3367917302
+      ],
+      "max_steps": 220,
+      "noise_seed": 10795749264765748676,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2463801159
+      ],
+      "max_steps": 220,
+      "noise_seed": 11661712522197638307,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2930280821
+      ],
+      "max_steps": 220,
+      "noise_seed": 3765666588130757050,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2958111462
+      ],
+      "max_steps": 220,
+      "noise_seed": 12031303523194986434,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2511436598
+      ],
+      "max_steps": 220,
+      "noise_seed": 9044372604666209317,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4198464892
+      ],
+      "max_steps": 220,
+      "noise_seed": 7024279186098452350,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2677332096
+      ],
+      "max_steps": 220,
+      "noise_seed": 17009641970982878420,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3577339391
+      ],
+      "max_steps": 220,
+      "noise_seed": 11464441560553285620,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4103101635
+      ],
+      "max_steps": 220,
+      "noise_seed": 14108346103518887416,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2155900634
+      ],
+      "max_steps": 220,
+      "noise_seed": 5977892155068876373,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4046025817
+      ],
+      "max_steps": 220,
+      "noise_seed": 1703255796026157431,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4207825719
+      ],
+      "max_steps": 220,
+      "noise_seed": 17423600584785628209,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2456953459
+      ],
+      "max_steps": 220,
+      "noise_seed": 1046814794396332323,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2236312882
+      ],
+      "max_steps": 220,
+      "noise_seed": 1016389189840069044,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4144796087
+      ],
+      "max_steps": 220,
+      "noise_seed": 15908616122008476255,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2461483872
+      ],
+      "max_steps": 220,
+      "noise_seed": 9912241314582013797,
+      "suite": "libero_spatial",
+      "task_id": 3,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2613847963
+      ],
+      "max_steps": 220,
+      "noise_seed": 8859355876858302018,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3315346732
+      ],
+      "max_steps": 220,
+      "noise_seed": 14952413597199442777,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3846848022
+      ],
+      "max_steps": 220,
+      "noise_seed": 15530364738298358128,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3492274196
+      ],
+      "max_steps": 220,
+      "noise_seed": 15212495736923278009,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4057389856
+      ],
+      "max_steps": 220,
+      "noise_seed": 4236254366700699585,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3920530129
+      ],
+      "max_steps": 220,
+      "noise_seed": 17990765132685492050,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2560662482
+      ],
+      "max_steps": 220,
+      "noise_seed": 2436104399942476921,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4084152650
+      ],
+      "max_steps": 220,
+      "noise_seed": 3399629025676814444,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2512044911
+      ],
+      "max_steps": 220,
+      "noise_seed": 1390784399221251805,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2752693948
+      ],
+      "max_steps": 220,
+      "noise_seed": 9899946892740247188,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3664030243
+      ],
+      "max_steps": 220,
+      "noise_seed": 10164771856092043394,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2188141356
+      ],
+      "max_steps": 220,
+      "noise_seed": 4787641297629391565,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2363861476
+      ],
+      "max_steps": 220,
+      "noise_seed": 12468363262994107564,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3948099040
+      ],
+      "max_steps": 220,
+      "noise_seed": 14690670910535446441,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3887510203
+      ],
+      "max_steps": 220,
+      "noise_seed": 2171673929252977644,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3818784102
+      ],
+      "max_steps": 220,
+      "noise_seed": 5586019586688223794,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2921075507
+      ],
+      "max_steps": 220,
+      "noise_seed": 9463701120030378409,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2207569937
+      ],
+      "max_steps": 220,
+      "noise_seed": 15016798470136952326,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3273883345
+      ],
+      "max_steps": 220,
+      "noise_seed": 12974586052051464869,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3557656478
+      ],
+      "max_steps": 220,
+      "noise_seed": 5230070382260105339,
+      "suite": "libero_spatial",
+      "task_id": 4,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3520550628
+      ],
+      "max_steps": 220,
+      "noise_seed": 18179103150909832996,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4090694057
+      ],
+      "max_steps": 220,
+      "noise_seed": 6253041477300912087,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2251025950
+      ],
+      "max_steps": 220,
+      "noise_seed": 16008368602265740698,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3825181132
+      ],
+      "max_steps": 220,
+      "noise_seed": 13669134917794034622,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2855833484
+      ],
+      "max_steps": 220,
+      "noise_seed": 16393023112085116532,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3752306079
+      ],
+      "max_steps": 220,
+      "noise_seed": 5954312726396159582,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4157683642
+      ],
+      "max_steps": 220,
+      "noise_seed": 15106256657727442296,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2187410280
+      ],
+      "max_steps": 220,
+      "noise_seed": 875780625967196161,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2592022408
+      ],
+      "max_steps": 220,
+      "noise_seed": 16330661087267601311,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3017831262
+      ],
+      "max_steps": 220,
+      "noise_seed": 486161818147090367,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2716589354
+      ],
+      "max_steps": 220,
+      "noise_seed": 15782907214299866358,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2387709137
+      ],
+      "max_steps": 220,
+      "noise_seed": 5654951948220023620,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3647253636
+      ],
+      "max_steps": 220,
+      "noise_seed": 3858213908401713838,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3647142615
+      ],
+      "max_steps": 220,
+      "noise_seed": 16425738803150048982,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4115780344
+      ],
+      "max_steps": 220,
+      "noise_seed": 15026184723549667471,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3984896178
+      ],
+      "max_steps": 220,
+      "noise_seed": 7265890214269478879,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2323552571
+      ],
+      "max_steps": 220,
+      "noise_seed": 9887217547429009737,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3325976719
+      ],
+      "max_steps": 220,
+      "noise_seed": 15909167277542838023,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3947780453
+      ],
+      "max_steps": 220,
+      "noise_seed": 9328518881382900711,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2965354053
+      ],
+      "max_steps": 220,
+      "noise_seed": 5296783999340237155,
+      "suite": "libero_spatial",
+      "task_id": 5,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3853836544
+      ],
+      "max_steps": 220,
+      "noise_seed": 7629231532687866345,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2855217027
+      ],
+      "max_steps": 220,
+      "noise_seed": 10909265412907459812,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3430961413
+      ],
+      "max_steps": 220,
+      "noise_seed": 8119707739439931937,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2461183581
+      ],
+      "max_steps": 220,
+      "noise_seed": 108049030815577427,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2621318104
+      ],
+      "max_steps": 220,
+      "noise_seed": 13320789691119029680,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4137073796
+      ],
+      "max_steps": 220,
+      "noise_seed": 154892260504309464,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3729113861
+      ],
+      "max_steps": 220,
+      "noise_seed": 15248575912060193284,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3290744663
+      ],
+      "max_steps": 220,
+      "noise_seed": 14883172045247168881,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4210525097
+      ],
+      "max_steps": 220,
+      "noise_seed": 15218780845528898348,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2750047525
+      ],
+      "max_steps": 220,
+      "noise_seed": 14697597772091425563,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2649790163
+      ],
+      "max_steps": 220,
+      "noise_seed": 15678043596215910475,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3186959656
+      ],
+      "max_steps": 220,
+      "noise_seed": 16601082753981392906,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3878129817
+      ],
+      "max_steps": 220,
+      "noise_seed": 10638673209364691118,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2922782193
+      ],
+      "max_steps": 220,
+      "noise_seed": 17116602948411485940,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4177133035
+      ],
+      "max_steps": 220,
+      "noise_seed": 16613507464037430233,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3563744740
+      ],
+      "max_steps": 220,
+      "noise_seed": 13873155436516767585,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3689283130
+      ],
+      "max_steps": 220,
+      "noise_seed": 12894862628737180460,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2866208967
+      ],
+      "max_steps": 220,
+      "noise_seed": 10127865161770115629,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2251018804
+      ],
+      "max_steps": 220,
+      "noise_seed": 8642133532100818652,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4140536470
+      ],
+      "max_steps": 220,
+      "noise_seed": 3998507688944405194,
+      "suite": "libero_spatial",
+      "task_id": 6,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2758129482
+      ],
+      "max_steps": 220,
+      "noise_seed": 15201896362750959868,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3868818659
+      ],
+      "max_steps": 220,
+      "noise_seed": 1735849993736208791,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3039658855
+      ],
+      "max_steps": 220,
+      "noise_seed": 4270912096299295184,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2586253025
+      ],
+      "max_steps": 220,
+      "noise_seed": 5203476725700643743,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2736687646
+      ],
+      "max_steps": 220,
+      "noise_seed": 8317719784279005755,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4005236364
+      ],
+      "max_steps": 220,
+      "noise_seed": 6017083708391694288,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3341738370
+      ],
+      "max_steps": 220,
+      "noise_seed": 13368747108384529715,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3709139974
+      ],
+      "max_steps": 220,
+      "noise_seed": 3583372759011774152,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3081519559
+      ],
+      "max_steps": 220,
+      "noise_seed": 8223468556901858260,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3384885572
+      ],
+      "max_steps": 220,
+      "noise_seed": 1163674166248139632,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3459271912
+      ],
+      "max_steps": 220,
+      "noise_seed": 12124156698474840664,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4133729188
+      ],
+      "max_steps": 220,
+      "noise_seed": 10600663990511182213,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3505680290
+      ],
+      "max_steps": 220,
+      "noise_seed": 4070686980457926190,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4029484959
+      ],
+      "max_steps": 220,
+      "noise_seed": 1432586661051646853,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4130170372
+      ],
+      "max_steps": 220,
+      "noise_seed": 10713656887659612405,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2855542815
+      ],
+      "max_steps": 220,
+      "noise_seed": 9722568195826576087,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3966558446
+      ],
+      "max_steps": 220,
+      "noise_seed": 6186470269587231260,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3653149539
+      ],
+      "max_steps": 220,
+      "noise_seed": 11196304843066226863,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2153324851
+      ],
+      "max_steps": 220,
+      "noise_seed": 16326651245932554742,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2680952702
+      ],
+      "max_steps": 220,
+      "noise_seed": 9247881542575881618,
+      "suite": "libero_spatial",
+      "task_id": 7,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3795214625
+      ],
+      "max_steps": 220,
+      "noise_seed": 17283939263393347506,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2272890381
+      ],
+      "max_steps": 220,
+      "noise_seed": 10628524030923017233,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2227221072
+      ],
+      "max_steps": 220,
+      "noise_seed": 6808261575227084229,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2149305501
+      ],
+      "max_steps": 220,
+      "noise_seed": 7602363959980883959,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4100066422
+      ],
+      "max_steps": 220,
+      "noise_seed": 15073181272651832302,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3813030489
+      ],
+      "max_steps": 220,
+      "noise_seed": 16987090437885688808,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4000982364
+      ],
+      "max_steps": 220,
+      "noise_seed": 6843743096653135149,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3399682405
+      ],
+      "max_steps": 220,
+      "noise_seed": 9873483060710917826,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4072212527
+      ],
+      "max_steps": 220,
+      "noise_seed": 12164899145391726286,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2774895120
+      ],
+      "max_steps": 220,
+      "noise_seed": 9906894025617506108,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3358919104
+      ],
+      "max_steps": 220,
+      "noise_seed": 11386783791334099556,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3830212042
+      ],
+      "max_steps": 220,
+      "noise_seed": 3215970678392790274,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4209657728
+      ],
+      "max_steps": 220,
+      "noise_seed": 3459147086783242202,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3298248258
+      ],
+      "max_steps": 220,
+      "noise_seed": 6121271120557427658,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4224571313
+      ],
+      "max_steps": 220,
+      "noise_seed": 6498441813586833492,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4283022495
+      ],
+      "max_steps": 220,
+      "noise_seed": 517848085749473475,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3819648759
+      ],
+      "max_steps": 220,
+      "noise_seed": 13934626425842469202,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3615110258
+      ],
+      "max_steps": 220,
+      "noise_seed": 7580400691889562047,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2504006038
+      ],
+      "max_steps": 220,
+      "noise_seed": 764928907188887705,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2909909673
+      ],
+      "max_steps": 220,
+      "noise_seed": 4163566516034702672,
+      "suite": "libero_spatial",
+      "task_id": 8,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3579699175
+      ],
+      "max_steps": 220,
+      "noise_seed": 11702736720643830408,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2584188515
+      ],
+      "max_steps": 220,
+      "noise_seed": 7092000516822556797,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2819557554
+      ],
+      "max_steps": 220,
+      "noise_seed": 15919303337901584340,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4044456060
+      ],
+      "max_steps": 220,
+      "noise_seed": 1496323645630719508,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3313101958
+      ],
+      "max_steps": 220,
+      "noise_seed": 10352464930959744644,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2896899576
+      ],
+      "max_steps": 220,
+      "noise_seed": 16063003293210030332,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3524279907
+      ],
+      "max_steps": 220,
+      "noise_seed": 3679924775595172584,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2461804159
+      ],
+      "max_steps": 220,
+      "noise_seed": 15112547341228871281,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2705037666
+      ],
+      "max_steps": 220,
+      "noise_seed": 5862487754455650146,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2585993032
+      ],
+      "max_steps": 220,
+      "noise_seed": 8151358633052137141,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4249687606
+      ],
+      "max_steps": 220,
+      "noise_seed": 7722609915259774081,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2353061707
+      ],
+      "max_steps": 220,
+      "noise_seed": 16273034217698730196,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3635545325
+      ],
+      "max_steps": 220,
+      "noise_seed": 5444463447114720251,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3823581336
+      ],
+      "max_steps": 220,
+      "noise_seed": 18091907834091269643,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3769975858
+      ],
+      "max_steps": 220,
+      "noise_seed": 13317481569850852225,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4026411169
+      ],
+      "max_steps": 220,
+      "noise_seed": 12701233597028265266,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        4271695943
+      ],
+      "max_steps": 220,
+      "noise_seed": 16086369857544510750,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2618367952
+      ],
+      "max_steps": 220,
+      "noise_seed": 9761281287843806824,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        3007055862
+      ],
+      "max_steps": 220,
+      "noise_seed": 13612899346190476642,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    },
+    {
+      "init": [
+        "random",
+        2980791031
+      ],
+      "max_steps": 220,
+      "noise_seed": 825338080253698072,
+      "suite": "libero_spatial",
+      "task_id": 9,
+      "verify_reset": true
+    }
+  ],
+  "protocol": "stage2-practice-v1",
+  "sha256": "7a91ba5b18535e6618030800cf3bf480db167159537a53566def9f1883c470bf",
+  "stage": 2
+}

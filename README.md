@@ -47,7 +47,8 @@ container and paired input noise.
 Each online method has three pilot learning rates and five analysis seeds, with 800 episodes and 200 accepted
 updates in each of two rounds. Both PPO variants use sparse PPO's pilot winner for analysis. Evaluation scores
 ordinary LIBERO success. The first of six Holm thresholds is .05/6. The [combined experiment plan](experiments/05_comparison/PLAN.md#6-combined-stages-24-comparison)
-estimates about $132–164 for the Stage 2 run. The $210 project cap includes `microvla-` apps from
+estimates about $136–168 for Stage 2, including fresh shared v1 Flow-SDE and Euler recordings on the same
+locked starts. The $210 project cap includes `microvla-` apps from
 2026-12-08 00:00 UTC onward, including Stage 1.
 
 ## Methods

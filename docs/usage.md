@@ -415,9 +415,17 @@ Use `all` in an interactive terminal, or run each phase in order with the same i
    `tests/test_ppo_dense_rewards.py`, `tests/test_project_billing.py` and `tests/test_spend.py`. Review the reports in
    `runs/stage2/preflight/` and enter `reviewed`.
 2. `locks` verifies the phase-1 and Stage 1 reset exclusions, then seals the new practice, round-2 and final jobs.
-3. `smoke` verifies the pilot pool and demos, records the Euler action-gate inputs, evaluates sampler parity,
-   and compares every selected Stage 1 replica's settled hashes and common chunk keys with the Euler recording.
-   Each seed gets a `recordings/v1-euler-<seed>/round1-pairing.json` receipt before fitting.
+3. `smoke` verifies the pilot pool and demos, records the Euler action-gate inputs and evaluates sampler parity.
+   It records v1 Flow-SDE and Euler in the pinned Stage 2 environment on the Stage 1 lock's
+   `round_one_group_ids`. Check both receipts under `runs/stage2/recordings/` before releasing the pilot.
+   - `v1-flow-sde-<seed>/stage1-identity.json` requires exact task, reset, replica, group, noise seed and
+     settled pose agreement with the selected Stage 1 Flow-SDE episodes. The per-episode count
+     `settled_obs_mismatches` across environments is informational.
+   - `v1-euler-<seed>/round1-pairing.json` links the identity receipt and checks both Stage 2 recordings.
+     Each replica must agree on both settled hashes and all common chunk keys. Each recording must also
+     match the lock-derived keys through its last decision. Zero-step and round-one fits use these verified
+     Stage 2 shards and reference the pairing receipt.
+
    Smoke exports the six zero-step checkpoints one at a time. Before training, a collector and an L4 worker independently replay
    the three Euler exports on CPU with the same pinned image. They compare exact hashes of all 64 singleton
    decisions, including features, proposals, commands, candidate scores and winners. Inspect both worker
@@ -439,7 +447,8 @@ Use `all` in an interactive terminal, or run each phase in order with the same i
    independent winners and analysis rates. Both PPO variants run 1e-6 first, then 3e-7 and 3e-6. For analysis,
    both use the learning rate with the most sparse PPO successes on seed 100, breaking ties toward the smaller rate.
    Report any different dense winner alongside this common-rate comparison. W&B receives the full grid.
-6. `seeds` imports the RFT and SFT-continue anchors. It trains `recap-dense (failed pre-registered gates)`
+6. `seeds` repeats both round-one recordings and checks for each seed 0–4. It imports the RFT and
+   SFT-continue anchors and trains `recap-dense (failed pre-registered gates)` on the original Stage 1 pools
    through the Stage 1 trainer at 1e-4 in `runs/stage2/recap-dense/` and records v1, good and bad deployment
    results on the Stage 1 seed practice starts. Seed 0 completes its fit and practice first. The runner verifies
    `recap-dense/smoke.json` before releasing the other seeds and reuses the seed-0 deployment.
@@ -466,8 +475,9 @@ Use `all` in an interactive terminal, or run each phase in order with the same i
    PPO-dense − PPO, descriptive comparisons for the offline anchors, `recap-dense (failed pre-registered gates)`,
    Euler learners and online methods versus SFT, and A2 metrics to W&B.
 
-PPO-dense reuses the same 800 selected Stage 1 Flow-SDE episodes as PPO. Its own round-two collection
-records pre-action geometry. Each round's `training.json` includes the pinned Φ digest, increments by
+GRPO, PPO and PPO-dense share one fresh 800-episode v1 Flow-SDE recording per seed across all rates.
+This recording and PPO-dense's own round-two collection record pre-action geometry.
+Each round's `training.json` for PPO-dense includes the pinned Φ digest, increments by
 task and decision, terminal decrements, held-out MSE against the training-fold mean and advantage dispersion.
 Only the training targets and rewards use geometry. Both variants deploy ordinary Euler EMA actors.
 Practice and final score raw LIBERO success and record A2 strict success separately.
@@ -482,14 +492,15 @@ full deployed action change from the round's starting policy.
 `recap-dense (failed pre-registered gates)` uses the Stage 1 packer and trainer with temporary packs and Stage 2 output paths.
 
 If a phase fails, wait for its active jobs to drain, then inspect `runs/stage2/failure.json`, its cited source
-receipt and `runs/stage2/logs/`. After resolving a recoverable problem, archive the failure record under the
+receipt and `runs/stage2/logs/`. A source change such as A9 S3s requires a fresh preflight. Preserve the
+previous run and its receipts separately. For a recoverable problem with unchanged source, archive the failure record under the
 same run directory and rerun that phase with the same input paths. You can lower concurrency or increase
 a smaller `CAP` up to the $210 ceiling. The runner reuses only hash-verified receipts and resumes incomplete
 final bundles under their original admission. Each final start has a submission under `final/start-attempts/`.
 The host stores its clips and seals all arm rows and video digests under `returned/` before appending rows.
 Resume only fills missing rows from that return. Duplicate or conflicting outcomes and submissions without
 a sealed return block further work pending reconciliation. Never resubmit an ambiguous start.
-Round-2 collection commits returned four-episode groups from
+Both rounds commit returned four-episode groups from
 durable receipts that bind the four shard hashes. A wave refused by the final stop check is archived under
 `group-attempts/unsent/` and can be submitted on resume. Fits refused before the SDK call archive
 `started.json` under the fit's `unsent/` directory. Submitted groups with no return evidence block admission.

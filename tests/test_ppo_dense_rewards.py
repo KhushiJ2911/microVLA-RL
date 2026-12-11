@@ -149,14 +149,24 @@ def test_original_pool_import_selects_only_locked_groups(tmp_path, monkeypatch):
 
     monkeypatch.setattr(stage2_data, "stage_recording", validate)
     index = stage2_data.round1_index(tmp_path, lock)
-    expected = [pairing(job) for job in s.euler_round1(lock)["jobs"]]
+    flow_lock = s.round1_lock(lock, "flow-sde")
+    expected = [pairing(job) for job in flow_lock["jobs"]]
     assert len(index["shards"]) == 800 and set(index["shards"]) == {
         f"{row['reset']}-{row['replica']}.npz" for row in expected}
     assert index["pairing"] == expected
     assert index["pairing_sha256"] == p.manifest_sha256(dict(pairing=expected))
     assert index["progress_sha256"] == s.PROGRESS_SHA256
-    gates.behavior_identity(s.fit_config(s.PPO_DENSE, 0, 1e-6, 1), p.V1_SHA256, p.V1_SHA256, index, None)
+    selected = [ep for ep in episodes if ep.shard in index["shards"]]
+    fresh = stage2_data.recording_index(selected, dict(receipt, producer="v1"), flow_lock)
+    assert fresh["progress_sha256"] == s.PROGRESS_SHA256
+    for method in s.FLOW_METHODS:
+        config = s.fit_config(method, 0, 1e-6, 1)
+        gates.behavior_identity(config, p.V1_SHA256, p.V1_SHA256, fresh, None)
+        with pytest.raises(gates.GateError, match="producer"):
+            gates.behavior_identity(config, p.V1_SHA256, p.V1_SHA256, index, None)
     receipt["progress_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="pinned"):
+        stage2_data.recording_index(selected, dict(receipt, producer="v1"), flow_lock)
     with pytest.raises(ValueError, match="pinned"):
         stage2_data.round1_index(tmp_path, lock)
 

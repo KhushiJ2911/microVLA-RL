@@ -67,16 +67,15 @@ def behavior_identity(config, behavior_sha, actor_sha, recording, parent):
             or round_number == 2 and parent["inputs"]["config"] != dict(config, round=1)):
         raise GateError("Stage 2 behavior and initialization identity disagree",
                         actor_sha256=actor_sha, behavior_sha256=behavior_sha, expected_sha256=expected)
+    producer = config["method"] if round_number == 2 else "v1"
     if config["method"] in s.EULER_METHODS:
-        producer = config["method"] if round_number == 2 else "v1"
         if recording.get("sampler") != "euler" or recording.get("producer") != producer:
             raise GateError("Euler learner requires the locked Euler recording and its true producer")
-    elif config["method"] in s.PPO_METHODS:
-        producer = config["method"] if round_number == 2 else None  # original Stage 1 pool
+    elif config["method"] in s.FLOW_METHODS:
         if (config != s.fit_config(config["method"], config["seed"], config["lr"], round_number)
                 or recording.get("sampler") != "flow-sde" or recording.get("producer") != producer
                 or config["method"] == s.PPO_DENSE and recording.get("progress_sha256") != s.PROGRESS_SHA256):
-            raise GateError("PPO recording, reward mode or producer disagrees with the protocol")
+            raise GateError("Flow-SDE recording, reward mode or producer disagrees with the protocol")
 
 
 def euler_replay_gate(evidence, inputs):

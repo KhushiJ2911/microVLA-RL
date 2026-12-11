@@ -26,7 +26,9 @@ def validate(report):
             or any(not 0 <= row[key] <= 1 for row in rows for key in ("null_rejection", "power_at_4pp"))
             or any(not isfinite(row["mde_80_pp"]) or row["mde_80_pp"] < 0 for row in rows)
             or len(report["cost"]) != 6
-            or any(row["final_episodes"] != len(FINAL_ARMS) * row["starts"] for row in report["cost"])):
+            or any(row["final_episodes"] != len(FINAL_ARMS) * row["starts"]
+                   or not 0 < row.get("shared_flow_round1_usd", 0) == row.get("shared_euler_round1_usd")
+                   for row in report["cost"])):
         raise ValueError("Invalid Stage 2 power report")
 
 

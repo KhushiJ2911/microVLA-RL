@@ -32,6 +32,7 @@ def power(effect, n, q, tau, shared):
 def costs(n):
     result = []
     record = .00069 * 1.3
+    shared_round1 = (SEEDS + 1) * 800 * record  # One recording per sampler per seed, including pilot.
     evaluate = .00056 * 1.3
     l4 = .000288 * 1.3
     pilot_practice = (3 * ONLINE + 2) * 200
@@ -47,7 +48,8 @@ def costs(n):
                           hold_audit_usd=(1300 * PRACTICE_RATE + 5 * n * FINAL_RATE) * 2 / 3600 * 1.3)
         items = dict(preflight_usd=1., practice_gate_recording_usd=200 * record,
                      zero_export_usd=ONLINE * 120 * l4, sampler_and_zero_practice_usd=sampler_and_zero * evaluate,
-                     shared_euler_round1_usd=6 * 800 * record, round2_collection_usd=ONLINE * per_method["round2_collection_usd"],
+                     shared_euler_round1_usd=shared_round1, shared_flow_round1_usd=shared_round1,
+                     round2_collection_usd=ONLINE * per_method["round2_collection_usd"],
                      online_fits_usd=ONLINE * per_method["online_fits_usd"], pilot_practice_usd=pilot_practice * evaluate,
                      recap_dense_fits_at_cap_usd=5 * 3600 * l4, seed_practice_usd=seed_practice * evaluate,
                      final_eval_usd=final_eval,
@@ -61,7 +63,7 @@ def costs(n):
                                                          expo=sum(per_method.values()), expo_ft=sum(per_method.values()),
                                                          ppo_dense=sum(per_method.values())),
                            additional_methods_usd=items["shared_euler_round1_usd"] + 4 * sum(per_method.values()),
-                           round1_sharing_savings_usd=2 * items["shared_euler_round1_usd"],
+                           round1_sharing_savings_usd=(ONLINE - 2) * shared_round1,
                            expo_10pct_slower_final_usd=.2 * per_method["final_eval_usd"], **items))
     return result
 
