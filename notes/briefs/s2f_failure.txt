@@ -1,0 +1,72 @@
+........................................s............................... [ 47%]
+........................................................................ [ 63%]
+........................................................................ [ 79%]
+.........................................F.............................. [ 94%]
+.......................                                                  [100%]
+=================================== FAILURES ===================================
+_____________ test_standalone_launchers_refuse_stage1_destinations _____________
+
+self = ArgumentParser(prog='__main__.py', usage=None, description='Pack local replay data and run TinyVLA post-training on an ephemeral Modal GPU.', formatter_class=<class 'argparse.HelpFormatter'>, conflict_handler='error', add_help=True)
+args = ['--mode', 'rft', '--base', 'tiny:v1.pt', '--out', '/tmp/pytest-of-root/pytest-0/test_standalone_launchers_refu0/runs/stage1/new-trial']
+namespace = Namespace(base='tiny:v1.pt', demo_cache=PosixPath('/opt/test-data/demo-cache'), replay_demos_per_task=5, gpu='L4', out...louts=[], recap_run=None, pool=None, locks=None, gate_decisions=None, smoke_gates=False, wandb=None, group='posttrain')
+intermixed = False
+
+    def _parse_known_args2(self, args, namespace, intermixed):
+        if args is None:
+            # args default to the system args
+            args = _sys.argv[1:]
+        else:
+            # make sure that args are mutable
+            args = list(args)
+    
+        # default Namespace built from parser defaults
+        if namespace is None:
+            namespace = Namespace()
+    
+        # add any action defaults that aren't present
+        for action in self._actions:
+            if action.dest is not SUPPRESS:
+                if not hasattr(namespace, action.dest):
+                    if action.default is not SUPPRESS:
+                        setattr(namespace, action.dest, action.default)
+                        isinstance(action.default, str) and
+                        hasattr(namespace, action.dest) and
+                        action.default is getattr(namespace, action.dest)):
+                        setattr(namespace, action.dest,
+                                self._get_value(action, action.default))
+    
+        if required_actions:
+>           raise ArgumentError(None, _('the following arguments are required: %s') %
+                       ', '.join(required_actions))
+E           argparse.ArgumentError: the following arguments are required: --steps
+
+/usr/local/lib/python3.12/argparse.py:2230: ArgumentError
+
+During handling of the above exception, another exception occurred:
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/test_standalone_launchers_refu0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x2b0c23897d40>
+stage_failure_path = PosixPath('/tmp/pytest-of-root/pytest-0/test_standalone_launchers_refu0/runs/stage1/failure.json')
+
+    def test_standalone_launchers_refuse_stage1_destinations(tmp_path, monkeypatch, stage_failure_path):
+        from core import evaluate, protocols
+        from infra import modal_posttrain, modal_sft
+    
+        monkeypatch.setattr(protocols, "REPO_ROOT", tmp_path)
+        monkeypatch.delenv("MICROVLA_STAGE1_STEP", raising=False)
+        out = tmp_path / "runs/stage1/new-trial"
+        for launch, args in (
+            (evaluate.main, ["--policy", "tiny:v1.pt"]),
+            (modal_posttrain.main, ["--mode", "rft", "--base", "tiny:v1.pt"]),
+            (modal_sft.cli, ["--demos-per-task", "1"]),
+        ):
+            with pytest.raises(ValueError, match="Stage 1 trial destinations require scripts/stage1_run.sh"):
+>               launch([*args, "--out", str(out)])
+
+tests/test_stage1_runner.py:791: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.12/contextlib.py:81: in inner
+    return func(*args, **kwds)
+           ^^^^^^^^^^^^^^^^^^^
+infra/modal_posttrain.py:640: in main
+    args = parser.parse_args(argv)

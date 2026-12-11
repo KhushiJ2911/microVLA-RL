@@ -520,3 +520,5 @@ within ~0.3% (0.00789 vs 0.00789; 0.01019 vs 0.01017; 0.02026 vs 0.02027; GPU no
   GOOD because the shared affine decoder allows V < 0 (≈0.5% of labels). Astra ran a small local CPU probe — against
   the no-local-compute rule; briefs now forbid it explicitly.
 - User decision (before any practice/final outcome): **drop gate-failing RECAP arms** and continue Stage 1 (A7, S2d).
+- Pilot-a resume: Modal test suite hit its 1800 s timeout (suite grew with A7; previous run 1676 s). TIMEOUT → 60 min (S2e, Astra-checked). Failure archived; resumed.
+- Full suite: 453 passed, 1 failed (new launcher-guard test omitted --steps; test bug, guard fine). Fixed (S2f, Astra PASS); tests/test_stage1_runner.py 58/58 on Modal. Resumed.

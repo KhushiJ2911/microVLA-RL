@@ -1,0 +1,3 @@
+Updated [the Stage 1 launcher regression test](/home/keyu/Documents/ChatGPT/microVLA-RL-phase2/tests/test_stage1_runner.py:778) to pass the required `--steps 1` to Modal post-training. The test still requires all three launchers to raise the specific destination refusal and now explicitly asserts zero packing and spend reservations.
+
+The guard already runs before packing or reservation, so no launcher changes were needed. No tests or launchers were run.

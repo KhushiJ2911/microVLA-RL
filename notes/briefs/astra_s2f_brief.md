@@ -1,0 +1,1 @@
+Review notes/briefs/s2f.diff (the only code change; brief notes/briefs/sol_s2f.md, failure excerpt notes/briefs/s2f_failure.txt). The guard must not be weakened and the test must still assert refusal with zero packing/reservation. Reading files and grep are fine; do NOT run Python/tests. End with one line: PASS or MUST-FIX with a list.

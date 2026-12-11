@@ -1,0 +1,51 @@
+diff --git a/notes/research_log.md b/notes/research_log.md
+index ab9f838..f819f50 100644
+--- a/notes/research_log.md
++++ b/notes/research_log.md
+@@ -520,3 +520,4 @@ within ~0.3% (0.00789 vs 0.00789; 0.01019 vs 0.01017; 0.02026 vs 0.02027; GPU no
+   GOOD because the shared affine decoder allows V < 0 (≈0.5% of labels). Astra ran a small local CPU probe — against
+   the no-local-compute rule; briefs now forbid it explicitly.
+ - User decision (before any practice/final outcome): **drop gate-failing RECAP arms** and continue Stage 1 (A7, S2d).
++- Pilot-a resume: Modal test suite hit its 1800 s timeout (suite grew with A7; previous run 1676 s). TIMEOUT → 60 min (S2e, Astra-checked). Failure archived; resumed.
+diff --git a/tests/test_stage1_runner.py b/tests/test_stage1_runner.py
+index 6b9550a..ed7334f 100644
+--- a/tests/test_stage1_runner.py
++++ b/tests/test_stage1_runner.py
+@@ -776,19 +776,34 @@ def test_a7_registered_fit_directory_blocks_runner_and_standalone_evaluation(
+ 
+ 
+ def test_standalone_launchers_refuse_stage1_destinations(tmp_path, monkeypatch, stage_failure_path):
++    from unittest.mock import Mock
++
+     from core import evaluate, protocols
+-    from infra import modal_posttrain, modal_sft
++    from infra import modal_app, modal_posttrain, modal_sft, spend
++    from methods import sft
+ 
+     monkeypatch.setattr(protocols, "REPO_ROOT", tmp_path)
+     monkeypatch.delenv("MICROVLA_STAGE1_STEP", raising=False)
++    pack = Mock(side_effect=AssertionError("attempted packing for a Stage 1 destination"))
++    reserve = Mock(side_effect=AssertionError("attempted spend reservation for a Stage 1 destination"))
++    monkeypatch.setattr(modal_app, "_mount_policies", pack)
++    monkeypatch.setattr(modal_posttrain, "build_rollout_pack", pack)
++    monkeypatch.setattr(modal_posttrain, "cached_demo_pack", pack)
++    monkeypatch.setattr(sft, "pack_subset", pack)
++    monkeypatch.setattr(modal_posttrain, "reserve", reserve)
++    monkeypatch.setattr(modal_sft, "reserve", reserve)
++    monkeypatch.setattr(spend, "reserve", reserve)
++
+     out = tmp_path / "runs/stage1/new-trial"
+     for launch, args in (
+-        (evaluate.main, ["--policy", "tiny:v1.pt"]),
+-        (modal_posttrain.main, ["--mode", "rft", "--base", "tiny:v1.pt"]),
++        (evaluate.main, ["--backend", "modal", "--policy", "tiny:v1.pt"]),
++        (modal_posttrain.main, ["--mode", "rft", "--base", "tiny:v1.pt", "--steps", "1"]),
+         (modal_sft.cli, ["--demos-per-task", "1"]),
+     ):
+         with pytest.raises(ValueError, match="Stage 1 trial destinations require scripts/stage1_run.sh"):
+             launch([*args, "--out", str(out)])
++    pack.assert_not_called()
++    reserve.assert_not_called()
+     assert not out.exists()
+     assert not stage_failure_path.exists()
+ 

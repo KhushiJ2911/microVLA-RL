@@ -776,19 +776,34 @@ def test_a7_registered_fit_directory_blocks_runner_and_standalone_evaluation(
 
 
 def test_standalone_launchers_refuse_stage1_destinations(tmp_path, monkeypatch, stage_failure_path):
+    from unittest.mock import Mock
+
     from core import evaluate, protocols
-    from infra import modal_posttrain, modal_sft
+    from infra import modal_app, modal_posttrain, modal_sft, spend
+    from methods import sft
 
     monkeypatch.setattr(protocols, "REPO_ROOT", tmp_path)
     monkeypatch.delenv("MICROVLA_STAGE1_STEP", raising=False)
+    pack = Mock(side_effect=AssertionError("attempted packing for a Stage 1 destination"))
+    reserve = Mock(side_effect=AssertionError("attempted spend reservation for a Stage 1 destination"))
+    monkeypatch.setattr(modal_app, "_mount_policies", pack)
+    monkeypatch.setattr(modal_posttrain, "build_rollout_pack", pack)
+    monkeypatch.setattr(modal_posttrain, "cached_demo_pack", pack)
+    monkeypatch.setattr(sft, "pack_subset", pack)
+    monkeypatch.setattr(modal_posttrain, "reserve", reserve)
+    monkeypatch.setattr(modal_sft, "reserve", reserve)
+    monkeypatch.setattr(spend, "reserve", reserve)
+
     out = tmp_path / "runs/stage1/new-trial"
     for launch, args in (
-        (evaluate.main, ["--policy", "tiny:v1.pt"]),
-        (modal_posttrain.main, ["--mode", "rft", "--base", "tiny:v1.pt"]),
+        (evaluate.main, ["--backend", "modal", "--policy", "tiny:v1.pt"]),
+        (modal_posttrain.main, ["--mode", "rft", "--base", "tiny:v1.pt", "--steps", "1"]),
         (modal_sft.cli, ["--demos-per-task", "1"]),
     ):
         with pytest.raises(ValueError, match="Stage 1 trial destinations require scripts/stage1_run.sh"):
             launch([*args, "--out", str(out)])
+    pack.assert_not_called()
+    reserve.assert_not_called()
     assert not out.exists()
     assert not stage_failure_path.exists()
 
