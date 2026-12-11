@@ -311,7 +311,7 @@ def stage_fit_gate(out, metrics, checkpoint, seconds, steps, *, excludable_mode=
 
 def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, source_files=None):
     from core import stage_evidence, stage_exclusions
-    from infra.modal_app import import_modal, slim_weights
+    from infra.modal_app import import_modal, slim_weights, submit_stage2_fit
 
     from infra.modal_sft import CPU, CPU_RATE, GPU_RATES, MEMORY_MIB, MEMORY_RATE, training_image, wandb_secrets
 
@@ -513,7 +513,7 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
             settings.update(stage2_dense=True, source_files=source_files, worker_entry=entry, stage2_asset_digests={
                 path.name: checkpoint_digest(path) for path in work.iterdir() if path.is_file()})
         rate = GPU_RATES[gpu] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
-        excludable_mode = args.mode if state is not None else None
+        excludable_mode = args.mode if state is not None and stage2_dense is None else None
         with reserve(getattr(args, "spend_cap", DEFAULT_CAP), GPU_TIMEOUT * rate * MARGIN,
                      app_name=app.name) as receipt:
             tick = time.perf_counter()
@@ -526,9 +526,13 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
                     assert_no_failure()
                     result = remote.remote(settings, "grpo-check", gpu, use_rollouts, use_demos, True)
                 else:
-                    assert_no_failure()
-                    checkpoint, log, offline, seconds, metrics = remote.remote(
-                        settings, out.name, gpu, use_rollouts, use_demos)
+                    if stage2_dense is not None:
+                        checkpoint, log, offline, seconds, metrics = submit_stage2_fit(
+                            remote, out / "started.json", settings, out.name, gpu, use_rollouts, use_demos)
+                    else:
+                        assert_no_failure()
+                        checkpoint, log, offline, seconds, metrics = remote.remote(
+                            settings, out.name, gpu, use_rollouts, use_demos)
                     if stage2_dense is not None and metrics.get("worker_source_sha256") != stage2_dense["source_sha256"]:
                         raise ValueError("Stage 2 RECAP-dense worker source differs from preflight")
                     if stage:
@@ -608,6 +612,7 @@ def validate_stage2_dense(out, locks, seed, expected):
             or training["recipe"] != "recap-dense"
             or any(training["config"].get(key) != value for key, value in OFFLINE_SETTINGS.items())
             or training["config"]["precision"] != STAGE_POLICY_PRECISION
+            or training["config"]["gpu_seconds_cap"] != GPU_TIMEOUT
             or training["selection_sha256"] is not None):
         raise ValueError("Stage 2 RECAP-dense fit does not match its descriptive recipe")
     check_dense_lineage(training, expected)
@@ -719,7 +724,8 @@ def main(argv=None):
     stage_wandb.add_args(parser, default=None)
     parser.add_argument("--group", default="posttrain")
     argv = list(sys.argv[1:] if argv is None else argv)
-    args = parser.parse_args(argv)
+    with stage_step():
+        args = parser.parse_args(argv)
     stage_layout.require_runner_output(args.out)
     args._stage_cli_argv = argv
     args.wandb = args.wandb or ("online" if args.pool else "disabled")

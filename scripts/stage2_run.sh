@@ -6,5 +6,9 @@ set -euo pipefail
 : "${V1:?set V1 to the preregistered v1 checkpoint}"
 : "${DEMOS:?set DEMOS to the matching 96 px demo cache}"
 export CAP PY V1 DEMOS
+# Match infra.modal_app.STAGE2_CPU_ENV before the host imports NumPy or Torch.
+export ATEN_CPU_CAPABILITY=avx2 MKL_CBWR=AVX2 MKL_NUM_THREADS=2 ONEDNN_MAX_CPU_ISA=AVX2
+export DNNL_MAX_CPU_ISA=AVX2 OMP_NUM_THREADS=2 OMP_DYNAMIC=FALSE MKL_DYNAMIC=FALSE
+export OPENBLAS_NUM_THREADS=1 OPENBLAS_CORETYPE=HASWELL
 
 exec "$PY" -m scripts.stage2_runner "$@"

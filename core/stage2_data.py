@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from core import protocols as p, stage2_protocol as s, stage_evidence
 from core.policies import read_tiny, tiny_policy_spec
-from core.rollout import Results, chunk_seed
+from core.rollout import Results, SETTLED_FIELDS, chunk_seed
 from core.stage2_euler_data import edit_hashes
 from core.stage2_layout import input_path
 from methods.recap import pack_gate_decisions, stage_recording
@@ -15,6 +15,47 @@ from methods.sft import pack_subset
 
 
 S1_DEMOS_PER_TASK = 5
+ANCHOR_RATES = {"rft": 3e-5, "sft-continue": 1e-4}
+
+
+def stage1_inventory(root, registry):
+    """Freeze metadata bytes and the original shard/video digests checked by stage_recording."""
+    paths = [registry / "selection.json", registry / "selection.sha256", registry / "locks/locks.sha256",
+             *(registry / "locks" / f"{name}.json" for name in p.STAGE_RNG)]
+    for seed in s.SEEDS:
+        paths.append(root / f"practice-{seed}/summary.json")
+        paths.extend(root / f"{recipe}-{seed}" / name for recipe in s.ANCHORS.values()
+                     for name in ("latest.pt", "training.json"))
+    files = {}
+    for name in ("gate-decisions", *(f"pool-{seed}" for seed in (s.PILOT, *s.SEEDS))):
+        folder = root / name
+        paths.extend(folder / filename for filename in (
+            "manifest.json", "collection.json", "results.jsonl", "collection-manifest.json"))
+        receipt = s.read_sealed(folder / "collection-manifest.json")
+        files.update({str(folder / "shards" / shard): digest for shard, digest in receipt["shard_sha256"].items()})
+        if name == f"pool-{s.PILOT}":
+            for row in map(json.loads, (folder / "results.jsonl").read_bytes().splitlines()):
+                if row.get("video"):
+                    files[str(folder / row["video"])] = row["video_sha256"]
+    files.update({str(path): s.digest(input_path(path)) for path in paths})
+    return p.seal_manifest(files=files)
+
+
+def recheck_inventory(inventory, *directories):
+    for name, expected in inventory["files"].items():
+        path = Path(name)
+        if directories and not any(path.is_relative_to(directory) for directory in directories):
+            continue
+        if input_path(path) != path or s.digest(path) != expected:
+            raise ValueError(f"Stage 1 snapshot changed since preflight: {name}")
+
+
+def check_anchor_config(config, recipe, seed):
+    expected = dict(mode=recipe, seed=seed, steps=400, batch_size=64, lr=ANCHOR_RATES[recipe],
+                    demo_frac=1. if recipe == "sft-continue" else .25, freeze="vision+prefix",
+                    ema=.999, precision="bf16", gpu_seconds_cap=3600)
+    if p.manifest_bytes(config) != p.manifest_bytes(expected):
+        raise ValueError(f"Stage 1 {recipe} anchor differs from its frozen recipe")
 
 
 def check_stage1_snapshot(root):
@@ -98,10 +139,40 @@ def round1_index(directory, lock):
         for name in ("trajectory", "video"):
             if row.get(name):
                 input_path(directory / row[name])
-    episodes, receipt = stage_recording(directory, lock)
+    pairing = []
+    episodes, receipt = stage_recording(directory, lock, pairing_out=pairing)
     if receipt["sampler"] != "flow-sde":
         raise ValueError("Stage 2 requires the original Flow-SDE Stage 1 pool")
-    return recording_index([ep for ep in episodes if ep.start in starts], receipt, lock)
+    index = recording_index([ep for ep in episodes if ep.start in starts], receipt, lock)
+    selected = [row for row in pairing if (row["task"], row["reset"]) in starts]
+    return p.seal_manifest(**dict(index, pairing=selected, pairing_sha256=p.manifest_sha256(dict(pairing=selected))))
+
+
+def round1_pairing(flow, euler, lock):
+    """Both shard validators authenticate all realized chunk keys, including unequal tails."""
+    expected = s.euler_round1(lock)
+    if (flow["manifest_sha256"] != lock["sha256"] or flow["sampler"] != "flow-sde"
+            or euler["manifest_sha256"] != expected["sha256"] or euler["sampler"] != "euler"
+            or euler["producer"] != "v1" or flow["behavior_sha256"] != p.V1_SHA256
+            or euler["behavior_sha256"] != p.V1_SHA256 or any(
+                sum(len(row["chunks"]) for row in index["pairing"]) != index["decisions"]
+                for index in (flow, euler))):
+        raise ValueError("Round-one recordings disagree with the selected Stage 1 pool")
+    compared = []
+    for job, left, right in zip(expected["jobs"], flow["pairing"], euler["pairing"], strict=True):
+        identity = dict(task=job["task_id"], reset=job["reset_seed"], replica=job["replica_id"],
+                        group=job["group_id"], noise_seed=job["noise_seed"])
+        common = min(len(left["chunks"]), len(right["chunks"]))
+        if (not common or any(row.get(key) != value for row in (left, right) for key, value in identity.items())
+                or any(not stage_evidence.is_digest(left[field]) or left[field] != right[field]
+                       for field in SETTLED_FIELDS)
+                or any(row["chunks"] != [chunk_seed(job, i) for i in range(len(row["chunks"]))]
+                       for row in (left, right))):
+            raise ValueError("Round-one replica, settled hashes or chunk keys disagree")
+        compared.append(dict(left, chunks=left["chunks"][:common]))
+    return p.seal_manifest(seed=lock["seed"], flow_sha256=flow["sha256"], euler_sha256=euler["sha256"],
+                           replicas=len(compared), common_chunks=sum(len(row["chunks"]) for row in compared),
+                           common_sha256=p.manifest_sha256(dict(pairing=compared)))
 
 
 def demo_evidence(cache, base, temporary_root, expected_pack):
@@ -197,11 +268,16 @@ def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers, sou
                           expected_sha256=behavior, exact=exact, source_files=source_files)
         if exact is not None:
             exact.recover(results, complete=True)
-        episodes, receipt = stage_recording(out, locked, collecting=not results.completed,
+        pairing = [] if locked["protocol"] == "stage2-round1-euler-v1" else None
+        episodes, receipt = stage_recording(out, locked, collecting=not results.completed, pairing_out=pairing,
                                            worker_signature=_worker_signature(config), behavior_sha256=behavior,
                                            expected_sampler=sampler, expected_producer=producer)
         if grouped:
-            p.write_manifest(out / "index.json", recording_index(episodes, receipt, locked))
+            index = recording_index(episodes, receipt, locked)
+            if pairing is not None:
+                index = p.seal_manifest(**dict(index, pairing=pairing, pairing_sha256=p.manifest_sha256(
+                    dict(pairing=pairing))))
+            p.write_manifest(out / "index.json", index)
             retained = {name: sum(path.stat().st_size for path in (out / name).rglob("*") if path.is_file())
                         for name in ("group-attempts", "shards")}
             retained["collection_metadata"] = len(p.manifest_bytes(receipt)) + sum(
@@ -239,11 +315,11 @@ def import_anchor(stage1_run, locks, selection, seed, round_one, method):
     if s.digest(training_path) != training_sha:
         raise ValueError("Stage 1 anchor training receipt changed")
     mode = stage_evidence.validate_training(training, locks, seed=seed, steps=400)
+    check_anchor_config(training["config"], recipe, seed)
     stage_evidence.check_analysis_lineage(training, selection, seed, {}, str(checkpoint))
     summary = stage_evidence.read_practice_summary(practice_path, locks["practice"],
                                                   starts_per_task=p.stage_practice_starts_per_task())
     if (mode != recipe or training["recipe"] != recipe or training["config"]["lr"] != selection["learning_rates"][recipe]
-            or (method == "sft" and training["config"]["lr"] != 1e-4)
             or training["selection_sha256"] != selection["sha256"]
             or training["pool_sha256"] != round_one["recording_sha256"]):
         raise ValueError(f"Stage 1 {recipe} anchor lineage changed for seed {seed}")

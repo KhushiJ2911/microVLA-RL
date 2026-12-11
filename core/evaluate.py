@@ -587,7 +587,8 @@ def main(argv=None):
     parser.add_argument("--spend-cap", type=float, default=DEFAULT_CAP)
     add_sde_args(parser)
     add_rollout_worker_args(parser)
-    args = parser.parse_args(argv)
+    with stage_step():
+        args = parser.parse_args(argv)
     stage_layout.require_runner_output(args.out)
     step = "pool-sampler-parity" if args.compare_sde else args.lock.stem if args.lock else "evaluation"
     with stage_step(step if args.protocol == "stage" else None):

@@ -78,7 +78,12 @@ def guarded_calls(tree):
         for _, block in ast.iter_fields(parent):
             if not isinstance(block, list):
                 continue
-            for guard, statement in zip(block, block[1:]):
+            adjacent = list(zip(block, block[1:]))
+            # try: guard() / except: archive and raise / else: SDK call.
+            # The submission itself must stay outside the refusal handler.
+            if isinstance(parent, ast.Try) and block is parent.body and block and parent.orelse:
+                adjacent.append((block[-1], parent.orelse[0]))
+            for guard, statement in adjacent:
                 if not (isinstance(guard, ast.Expr) and isinstance(guard.value, ast.Call)
                         and isinstance(guard.value.func, ast.Name) and guard.value.func.id == "assert_no_failure"
                         and not guard.value.args and not guard.value.keywords):

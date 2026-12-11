@@ -100,8 +100,15 @@ def movement(values, *, zero=False):
                 or values.get("initial_weights_sha256") != values.get("deployed_weights_sha256")
                 or not stage_evidence.is_digest(values.get("initial_weights_sha256"))):
             raise GateError("Stage 2 zero-step weights, actions or commands differ", movement=values)
-    elif delta <= 0 or raw < 0:
-        raise GateError("Stage 2 deployed EMA has zero movement", movement=values)
+    else:
+        for name, v1 in (("raw", raw), ("ema", delta)):
+            motion = values.get(name, {})
+            parent = motion.get("parent_delta")
+            if (not measured(parent) or parent < 0 or v1 < 0 or motion.get("v1_delta") != v1
+                    or values.get("finite_commands") is not True):
+                raise GateError("Invalid parent movement or executable commands", movement=values)
+            if name == "ema" and (parent <= 0 or v1 <= 0):
+                raise GateError("Stage 2 deployed EMA has zero movement", movement=values)
 
 
 def ppo_reward_gate(config, metrics, recording):
@@ -167,9 +174,9 @@ def admitted_round(receipt, expected, *, parent=None):
                 or (config["round"] == 2 and initialization["initialized_components"] != parent["metrics"]["deployment_components"])):
             raise GateError("Stage 2 Euler component, replay or gate-key lineage changed")
         if config["round"] and (metrics["movement"].get("frozen_base_tensors_identical") is not True
-                or not measured(metrics["movement"].get("ema", {}).get("parent_delta"))
-                or metrics["movement"]["ema"]["parent_delta"] <= 0
-                or (config["method"] == "expo-ft" and not integer(metrics["movement"].get("changed_expert_tensors"), minimum=1))):
+                or (config["method"] == "expo-ft" and any(
+                    not integer(metrics["movement"].get(field), minimum=1)
+                    for field in ("raw_changed_expert_tensors", "changed_expert_tensors")))):
             raise GateError("Stage 2 Euler frozen tensors or action expert movement failed")
         if config["round"] and config["method"] == "dsrl":
             audit = metrics.get("training_likelihood_replay", {})
@@ -312,7 +319,8 @@ def collapse(summary, arm):
     complete_practice(summary, n)
     ref, wins = counts["v1"]["successes"], counts[arm]["successes"]
     if 10 * (ref - wins) > n:
-        raise GateError(f"Stage 2 practice collapse gate failed for {arm}", v1_successes=ref, successes=wins, starts=n)
+        raise GateError(f"Stage 2 practice collapse gate failed for {s.display_arm(arm)}",
+                        v1_successes=ref, successes=wins, starts=n)
     return dict(passed=True, successes=wins, v1_successes=ref, starts=n)
 
 
@@ -399,5 +407,5 @@ def final_admission(arms, practices):
                     or not stage_evidence.is_digest(arm.get("stage1_practice_sha256"))
                     or arm.get("practice_gates", {}).get("collapse") is not True
                     or arm.get("action_gate", {}).get("zero_update_bit_identical") is not True):
-                raise GateError("Stage 2 final RECAP-dense arm lacks verified descriptive practice evidence", arm=label)
+                raise GateError(f"{s.display_arm(label)} lacks verified descriptive practice evidence", arm=label)
             collapse(summary, label)

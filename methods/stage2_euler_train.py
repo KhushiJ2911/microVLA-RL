@@ -400,6 +400,21 @@ def candidate_update(optimizer, groups, losses, audit, *, check_candidate=lambda
                 component_loss={key: loss.item() for key, loss in losses.items()}), reason
 
 
+def candidate_ema(ema, params):
+    return [shadow.lerp(param, .001) for shadow, param in zip(ema, params, strict=True)]
+
+
+def expert_movement(initial, raw, deployed):
+    def changed(model):
+        current = dict(model.named_parameters())
+        return sum(not bitwise(before, current[name]) for name, before in initial.items())
+
+    counts = dict(raw_changed_expert_tensors=changed(raw), changed_expert_tensors=changed(deployed))
+    if not all(counts.values()):
+        raise gates.GateError("EXPO-FT requires both raw and deployed action expert movement", **counts)
+    return counts
+
+
 def run_updates(policy, replay, demo, config, optimizer, groups, audit, started, limit, metrics, record_event):
     seed, round_number = config["seed"], config["round"]
     draw_rng, demo_rng, demo_noise_rng, next_noise_rng, next_edit_rng, actor_edit_rng, rollout_flow_rng = (
@@ -448,7 +463,7 @@ def run_updates(policy, replay, demo, config, optimizer, groups, audit, started,
 
             @torch.no_grad()
             def check_candidate():
-                pending["ema"] = [shadow * .999 + param * .001 for shadow, param in zip(ema, params, strict=True)]
+                pending["ema"] = candidate_ema(ema, params)
                 if dsrl_arm:
                     return finite(*pending["ema"])
                 pairs = zip(policy.target.named_parameters(), policy.critics.parameters(), strict=True)
@@ -523,6 +538,7 @@ def train_euler_round(inputs, assets, output, started, limit, metrics, *, record
     verify_base(v1, initial.base, method)
     if number < 2 and weights_hash(v1.model) != weights_hash(initial.base.model):
         raise gates.GateError("Stage 2 Euler zero step must start from every v1 tensor")
+    shard_start = time.perf_counter()
     files = {path.name: path for path in (assets / "rollouts").glob("*.npz")}
     if files.keys() != recording["shards"].keys() or any(
             s.digest(path) != recording["shards"][name] for name, path in files.items()):
@@ -537,15 +553,19 @@ def train_euler_round(inputs, assets, output, started, limit, metrics, *, record
         raise gates.GateError("DSRL needs 9,600 distinct decisions in its one shuffled pass")
     labels = np.repeat(replay.tasks, np.diff(replay.ends, prepend=0))
     indices = stratified_indices(labels, [config["seed"], number, 21])
+    replay_start = time.perf_counter()
     metrics.update(audit_decision_indices_sha256=array_hash(indices),
                    replay=replay_compatibility(initial, replay, recording, indices),
                    **{key: demos[key] for key in ("demo_episode_ids", "demo_pack_sha256", "demo_cache_admission")})
     gates.euler_replay_gate(metrics["replay"], inputs)
+    export_start = time.perf_counter()
     device = "cuda"
     init_path = output.parent / "initialized.pt"
     initial.save(init_path, dict(stage2=config, step=0))
     policy = load_policy(f"stage2-euler:{init_path}", device)
+    demo_start = time.perf_counter()
     demo = prepare_demo(policy, assets, output, demos)
+    demo_end = time.perf_counter()
     groups = components(policy, config["components"])
     optimizer = torch.optim.Adam([dict(params=params, lr=config["components"][name])
                                   for name, params in groups.items()])
@@ -568,6 +588,9 @@ def train_euler_round(inputs, assets, output, started, limit, metrics, *, record
             zero_update_bit_identical=True, initial_weights_sha256=hashes["base"],
             deployed_weights_sha256=hashes["base"]), deployment_components=hashes)
         init_path.replace(output)
+        metrics["zero_seconds"] = dict(setup=shard_start - started, shard_verification=replay_start - shard_start,
+                                       singleton_replay=export_start - replay_start, demos=demo_end - demo_start,
+                                       export_reload_gate=demo_start - export_start + (time.perf_counter() - demo_end))
         return
     initial_expert = {name: value.detach().clone() for name, value in initial.base.model.named_parameters()
                       if value.requires_grad} if method == "expo-ft" else {}
@@ -594,20 +617,15 @@ def train_euler_round(inputs, assets, output, started, limit, metrics, *, record
         raise gates.GateError("Stage 2 Euler export changed the deployed tensors")
     verify_base(v1, deployed.base, method)
     verify_base(v1, raw.base, method)
-    changed = sum(not bitwise(initial_expert[name], value) for name, value in deployed.base.model.named_parameters()
-                  if name in initial_expert)
-    if method == "expo-ft" and not changed:
-        raise gates.GateError("EXPO-FT did not move a deployed action expert tensor")
+    counts = expert_movement(initial_expert, raw.base.model, deployed.base.model) if method == "expo-ft" else {}
     raw_motion = gate.movement(gate.measure(raw), initial_measurement)
     ema_motion = gate.movement(gate.measure(deployed), initial_measurement)
     metrics.update(deployment_components=deployed.component_hashes(), round_local_raw_audit=raw_audit,
                    round_local_ema_audit=ema_audit,
                    movement=dict(decisions=64, raw_mean_abs_action_delta_vs_v1=raw_motion["v1_delta"],
                                  ema_mean_abs_action_delta_vs_v1=ema_motion["v1_delta"],
-                                 raw=raw_motion, ema=ema_motion, changed_expert_tensors=changed,
+                                 raw=raw_motion, ema=ema_motion, finite_commands=True, **counts,
                                  frozen_base_tensors_identical=True))
     if not all(isfinite(value) for movement in (raw_motion, ema_motion) for value in movement.values()):
         raise gates.GateError("Nonfinite Euler movement metric")
     gates.movement(metrics["movement"])
-    if ema_motion["parent_delta"] <= 0:
-        raise gates.GateError("Stage 2 Euler deployment did not move from the round-start policy")

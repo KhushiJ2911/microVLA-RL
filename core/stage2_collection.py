@@ -1,11 +1,20 @@
-"""Exact-budget recovery for Stage 2 four-episode training calls."""
+"""Stage 2 submission journals for training groups, fits and single-touch evaluations."""
 from hashlib import sha256
 import json
 from uuid import uuid4
 
 from core import protocols as p, stage2_protocol as s
 from core.common import atomic_write, sync_directory
-from core.rollout import artifact_stem, job_key
+from core.rollout import artifact_stem, job_key, same_shard
+
+
+def archive_unsent_fit(started):
+    """Called only on refusal of the last local check, before invoking the SDK."""
+    archive = started.parent / "unsent" / uuid4().hex
+    archive.mkdir(parents=True)
+    started.rename(archive / started.name)
+    for directory in (archive, archive.parent, started.parent):
+        sync_directory(directory)
 
 
 class ExactGroups:
@@ -91,3 +100,88 @@ class ExactGroups:
         if (unresolved or set((self.directory / "returned").glob("*.json")) != expected_returns
                 or set(results.rows) != accounted):
             raise ValueError("Unaccounted Stage 2 training episodes. The group cannot be replayed.")
+
+
+class ExactStarts(ExactGroups):
+    """One immutable return per admitted start. JSONL is a recoverable projection."""
+
+    def __init__(self, out, run_id, bundles, *, smoke=False):
+        self.directory = out / "start-attempts"
+        self.run_id = run_id
+        self.smoke = smoke
+        self.expected = {}
+        for bundle in bundles:
+            jobs = {job_key(spec, job): job for spec, job in bundle}
+            submitted, _ = self.paths(jobs)
+            if len(jobs) != len(bundle) or submitted in self.expected:
+                raise ValueError("Duplicate Stage 2 evaluation start or arm")
+            self.expected[submitted] = jobs
+
+    def entry(self, keys):
+        return ("evaluation", self.run_id, self.paths(keys)[0].stem)
+
+    def submit(self, keys):
+        submitted, _ = self.paths(keys)
+        if submitted not in self.expected:
+            raise ValueError("Unexpected Stage 2 evaluation submission")
+        with atomic_write(submitted, "wb", overwrite=False) as file:
+            file.write(p.manifest_bytes(p.seal_manifest(run_id=self.run_id, keys=sorted(keys))))
+        sync_directory(self.directory.parent)
+
+    def receive(self, results, outputs):
+        rows = [row for row, _, _ in outputs]
+        keys = [job_key(row["policy_spec"], row) for row in rows]
+        submitted, returned = self.paths(keys)
+        jobs = self.expected.get(submitted)
+        if (not jobs or keys != list(jobs) or not submitted.is_file() or returned.exists()
+                or not same_shard(rows) or results.rows.keys() & jobs.keys()):
+            self.invalidate("Unexpected or duplicate evaluation worker return")
+            raise ValueError("Unexpected or duplicate evaluation worker return")
+        for key, (row, trajectory, video) in zip(keys, outputs, strict=True):
+            if trajectory is not None or row["arm"] != jobs[key]["_arm"] or bool(video) != jobs[key]["video"]:
+                raise ValueError("Evaluation return disagrees with admitted start")
+            if video:
+                if sha256(video).hexdigest() != row["video_sha256"]:
+                    raise ValueError("Evaluation video digest mismatch")
+                row["video"] = f"videos/{artifact_stem(key)}.mp4"
+                with atomic_write(results.out / row["video"], "wb", overwrite=False) as file:
+                    file.write(video)
+        with atomic_write(returned, "wb", overwrite=False) as file:
+            file.write(p.manifest_bytes(p.seal_manifest(run_id=self.run_id, rows=rows)))
+        sync_directory(self.directory)
+
+    def recover(self, results, *, complete=False):
+        if (self.directory / "invalid").exists():
+            raise ValueError("Duplicate or invalid evaluation return requires reconciliation")
+        if not results.unique:
+            raise ValueError("Exact evaluation requires a single-commit journal")
+        accounted, returns = set(), set()
+        for submitted in sorted(self.directory.glob("*.json")):
+            jobs = self.expected.get(submitted)
+            if not jobs or s.read_sealed(submitted) != p.seal_manifest(
+                    run_id=self.run_id, keys=[list(key) for key in sorted(jobs)]):
+                raise ValueError("Evaluation submission disagrees with admission")
+            _, returned = self.paths(jobs)
+            if not returned.is_file():
+                raise ValueError(f"Ambiguous evaluation submission requires reconciliation: {submitted}")
+            returns.add(returned)
+            record = s.read_sealed(returned)
+            rows = record["rows"]
+            if (record["run_id"] != self.run_id or not rows or not same_shard(rows)
+                    or [job_key(row["policy_spec"], row) for row in rows] != list(jobs)):
+                raise ValueError("Evaluation return disagrees with admission")
+            for key, row in zip(jobs, rows, strict=True):
+                accounted.add(key)
+                if (row["arm"] != jobs[key]["_arm"] or type(row["success"]) is not bool
+                        or bool(row.get("video")) != jobs[key]["video"]):
+                    raise ValueError("Evaluation row disagrees with admission")
+                if row.get("video") and (row["video"] != f"videos/{artifact_stem(key)}.mp4"
+                                         or s.digest(results.out / row["video"]) != row["video_sha256"]):
+                    raise ValueError("Damaged evaluation video")
+                if key not in results.rows and not complete:
+                    results.commit(row)
+                elif p.manifest_bytes(results.rows.get(key)) != p.manifest_bytes(row):
+                    raise ValueError("Conflicting or missing evaluation commit")
+        if set((self.directory / "returned").glob("*.json")) != returns or set(results.rows) != accounted:
+            raise ValueError("Unaccounted evaluation commits or returns require reconciliation")
+        return p.manifest_sha256({path.name: s.digest(path) for path in sorted(returns)})

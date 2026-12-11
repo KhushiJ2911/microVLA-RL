@@ -15,6 +15,49 @@ ROOT = Path("/opt/replay-fixture")
 TIMEOUT = 300
 
 
+def edit_vectors():
+    from core.stage2_euler_data import edit_hashes
+
+    runtime = stage2_cpu_runtime()
+    seeds = [0, 1, 2**32 - 1, 2**32, 2**63, 2**64 - 1, *(i * 0x9e3779b97f4a7c15 % 2**64 for i in range(2, 60))]
+    return dict(runtime=runtime, chunk_seeds=seeds, hashes=edit_hashes(seeds))
+
+
+def edit_worker(source_files):
+    started = time.perf_counter()
+    source = verify_worker_source(source_files)
+    return dict(source_sha256=source, vectors=edit_vectors(), seconds=time.perf_counter() - started)
+
+
+def require_edit_agreement(path, source):
+    receipt = s.read_sealed(path)
+    host, worker = receipt["host"], receipt["worker"]
+    if (worker["source_sha256"] != source or host != edit_vectors()
+            or any(host[key] != worker["vectors"][key] for key in ("chunk_seeds", "hashes"))
+            or any(host["runtime"][key] != worker["vectors"]["runtime"][key]
+                   for key in ("env", "threads", "precision"))):
+        raise ValueError("Stage 2 host and pinned worker edit noise disagree")
+
+
+def check_host_edits(out, cap, source_files):
+    path = out / "agreement.json"
+    if not path.exists():
+        host = edit_vectors()
+        config = RolloutConfig()
+        app = modal.App(stage_app_name("microvla-stage2-edit-noise"))
+        image = image_for(microvla_root(), None, config, source_files=source_files)
+        worker = app.function(image=image, cpu=config.cpu, memory=config.memory, timeout=TIMEOUT,
+                              single_use_containers=True, retries=0, serialized=True)(edit_worker)
+        rate = config.hourly_cost / 3600
+        with reserve(cap, TIMEOUT * rate * MARGIN, app_name=app.name) as charge:
+            with modal.enable_output(), app.run():
+                assert_no_failure()
+                result = worker.remote(source_files)
+            charge(result["seconds"] * rate)
+        p.write_manifest(path, p.seal_manifest(app=app.name, host=host, worker=result))
+    require_edit_agreement(path, source_tree_hash(manifest=source_files))
+
+
 def singleton_hashes(root, digests):
     import numpy as np
     import torch

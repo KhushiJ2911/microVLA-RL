@@ -27,7 +27,8 @@ def main(argv=None):
     add_rollout_worker_args(parser)
     stage_wandb.add_args(parser)
     argv = list(sys.argv[1:] if argv is None else argv)
-    args = parser.parse_args(argv)
+    with stage_step():
+        args = parser.parse_args(argv)
     from core.stage2_layout import check_destination
 
     check_destination(args.out)

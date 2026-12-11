@@ -105,6 +105,22 @@ class Runner:
         config.update({name: str(getattr(self.args, name)) for name in
                        ("stage1_run", "stage1_registry", "recap_run", "fresh_600", "fresh_75")})
         p.write_manifest(STATE / "inputs.json", p.seal_manifest(**config))
+        if (STATE / "stage1.json").exists() or (STATE / "preflight.done").exists():
+            self.check_snapshot()
+        if (STATE / "preflight.done").exists():
+            self.check_host_edits()
+
+    def check_host_edits(self):
+        from infra.modal_stage2_replay import require_edit_agreement
+
+        require_edit_agreement(RUN / "preflight/edit-noise/agreement.json", self.source)
+
+    def check_snapshot(self, *directories):
+        from core.stage2_data import recheck_inventory
+
+        inventory = s.read_sealed(STATE / "stage1.json")
+        recheck_inventory(inventory, *directories)
+        return inventory["sha256"]
 
     def collect_errors(self, exc):
         record_failure(exc)
@@ -149,7 +165,7 @@ class Runner:
         if config is not None and "seed" in config:
             context.update(seed=config["seed"], config=config)
         elif kind == "recap-dense":
-            context.update(seed=parameters["seed"], config=dict(method=s.DENSE, lr=1e-4))
+            context.update(seed=parameters["seed"], config=dict(method=s.DENSE, display_label=s.DENSE_LABEL, lr=1e-4))
         elif kind == "evaluate":
             seed = int(name.removeprefix("practice-")) if name.removeprefix("practice-").isdigit() else None
             context.update(seed=s.PILOT if name in ("practice-smoke", "practice-pilot", "zero-parity",
@@ -226,6 +242,8 @@ class Runner:
         return first
 
     def s1_selection(self, locks=None):
+        from core.stage2_data import ANCHOR_RATES
+
         if locks is None:
             locks = self.s1_locks()
         selection_path = input_path(self.stage1 / "selection.json")
@@ -234,21 +252,27 @@ class Runner:
         if (selection.get("stage") != 1 or selection.get("pilot_seed") != s.PILOT
                 or selection.get("lock_file_sha256") != p.stage_lock_file_digests(locks)
                 or selection.get("practice_lock_sha256") != locks["practice"]["sha256"]
-                or selection.get("learning_rates", {}).get("rft") not in p.STAGE_LRS
-                or selection.get("learning_rates", {}).get("sft-continue") != 1e-4
+                or selection.get("learning_rates") != ANCHOR_RATES
                 or any(not stage_evidence.is_digest(selection.get(key)) for key in stage_evidence.COMMON_DIGESTS)):
             raise ValueError("Invalid frozen Stage 1 RFT or SFT selection")
         return selection
 
     async def preflight(self):
-        from core.stage2_data import check_stage1_snapshot, verify_stage1_snapshot
+        from core.stage2_data import check_stage1_snapshot, stage1_inventory, verify_stage1_snapshot
 
         check_stage1_snapshot(self.args.stage1_run)
+        snapshot = STATE / "stage1.json"
+        inventory = stage1_inventory(self.args.stage1_run, self.stage1)
         s.prior_exclusions(self.stage1 / "locks", self.args.recap_run, self.args.fresh_600, self.args.fresh_75)
         locks = p.read_stage_locks(self.stage1 / "locks")
         verify_stage1_snapshot(self.args.stage1_run, locks, self.s1_selection(locks))
+        p.write_manifest(snapshot, inventory)
+        self.check_snapshot()
+        self.artifacts.add(snapshot)
         base = RUN / "preflight"
         await self.parallel(
+            self.step("edit-noise", "edit-noise", base / "edit-noise", {}, ["agreement.json", "operation.json"],
+                      source_receipt="agreement.json"),
             self.step("power", "power", base / "power", {}, ["power.json", "operation.json"],
                       source_receipt="power.json"),
             self.step("fixtures", "fixtures", base / "fixtures", fixture_invocation(), ["pytest.json"],
@@ -260,7 +284,9 @@ class Runner:
 
         if not stage2_fixture_passed(test_report, s.read_sealed(STATE / "steps/fixtures/request.json")):
             raise ValueError("Stage 2 requires a complete Modal fixture smoke of the current source")
-        await self.review("preflight", "Review the Stage 2 power, cost table, and Modal fixture results.", [power, tests])
+        self.check_host_edits()
+        await self.review("preflight", "Review the Stage 1 inventory, edit noise, power, cost and Modal fixtures.",
+                          [snapshot, base / "edit-noise/agreement.json", power, tests])
 
     async def make_locks(self):
         exclusions = s.prior_exclusions(self.stage1 / "locks", self.args.recap_run, self.args.fresh_600,
@@ -275,13 +301,26 @@ class Runner:
 
     async def import_pool(self, seed):
         directory = input_path(self.args.stage1_run / f"pool-{seed}")
+        inventory = await asyncio.to_thread(self.check_snapshot, self.stage1, directory)
         out = RUN / "imports" / f"pool-{seed}"
         await self.step(f"import-pool-{seed}", "import-pool", out,
-                        dict(lock=self.s1_locks()["pools"]["pools"][str(seed)], pool=str(directory)),
+                        dict(lock=self.s1_locks()["pools"]["pools"][str(seed)], pool=str(directory),
+                             inventory_sha256=inventory),
                         ["index.json", "operation.json"], source_receipt="index.json")
 
     def recording(self, seed):
         return s.read_sealed(RUN / "imports" / f"pool-{seed}" / "index.json")
+
+    def verify_round1(self, seed):
+        from core.stage2_data import round1_pairing
+
+        folder = RUN / "recordings" / f"v1-euler-{seed}"
+        comparison = round1_pairing(self.recording(seed), s.read_sealed(folder / "index.json"),
+                                    self.s1_locks()["pools"]["pools"][str(seed)])
+        path = folder / "round1-pairing.json"
+        p.write_manifest(path, comparison)
+        self.artifacts.add(path)
+        return comparison["sha256"]
 
     async def collect_euler_round1(self, seed):
         out = RUN / "recordings" / f"v1-euler-{seed}"
@@ -312,6 +351,7 @@ class Runner:
         assets = {"v1.pt": str(self.base), "actor.pt": str(actor), "gate.npz": str(gate / "gate.npz"),
                   "demos": str(self.demos)}
         if round_number < 2:
+            pairing_sha = self.verify_round1(seed)
             if method in s.EULER_METHODS:
                 shared = RUN / "recordings" / f"v1-euler-{seed}"
                 recording = s.read_sealed(shared / "index.json")
@@ -322,6 +362,8 @@ class Runner:
             else:
                 recording = self.recording(seed)
                 assets["rollouts"] = str(self.args.stage1_run / f"pool-{seed}" / "shards")
+            # Preserve the full replica vectors in the sealed indices, outside worker requests.
+            recording = p.seal_manifest(**{key: value for key, value in recording.items() if key != "pairing"})
         else:
             recording = s.read_sealed(folder / "collection/index.json")
             if recording["manifest_sha256"] != self.locks()["round2"]["pools"][str(seed)]["sha256"]:
@@ -329,6 +371,7 @@ class Runner:
             assets["rollouts"] = str(folder / "collection/shards")
         assets["gate-keys.json"] = str(gate / "gate-keys.json")
         inputs = dict(config=config, behavior_sha256=behavior, actor_sha256=s.digest(actor), recording=recording,
+                      round1_pairing_sha256=pairing_sha if round_number < 2 else None,
                       parent_sha256=parent["sha256"] if parent else None,
                       source_sha256=self.source, demos=s.read_sealed(RUN / "imports/demos/demos.json"),
                       gate_pack_sha256=gate_evidence["gate_pack_sha256"],
@@ -437,6 +480,26 @@ class Runner:
                         dict(paths=paths, digests=digests), ["collector.json", "l4.json", "replay.json", "operation.json"],
                         source_receipt="replay.json")
 
+    def zero_timings(self):
+        measurements = {}
+        for method in s.METHODS:
+            rate = s.METHOD_RATES[method][0]
+            receipt = self.round_receipt(self.trial_dir(method, s.PILOT, rate), 0)
+            metrics = receipt["metrics"]
+            elapsed = metrics["gpu_seconds"]
+            phases = metrics.get("zero_seconds", {})
+            if (receipt["inputs"]["config"] != s.fit_config(method, s.PILOT, rate, 0)
+                    or metrics["gpu"] != "L4" or not gates.measured(elapsed) or not 0 < elapsed <= s.ZERO_SECONDS
+                    or (method in s.EULER_METHODS and set(phases) != {
+                        "setup", "shard_verification", "singleton_replay", "demos", "export_reload_gate"})
+                    or any(not gates.measured(value) or value <= 0 for value in phases.values())
+                    or sum(phases.values()) > elapsed):
+                raise ValueError(f"Missing or invalid Modal zero-step timing for {method}")
+            measurements[method] = dict(training_sha256=receipt["sha256"], worker_seconds=elapsed,
+                                        remaining_seconds=s.ZERO_SECONDS - elapsed, phases=phases,
+                                        journal_seconds=metrics["journal_seconds"])
+        return p.seal_manifest(limit_seconds=s.ZERO_SECONDS, methods=measurements)
+
     async def smoke(self):
         from core.stage2_resources import SmokeResources
 
@@ -455,7 +518,12 @@ class Runner:
             self.evaluation("sampler-parity", [dict(self.v1, arm="v1-euler"),
                                                dict(self.v1, arm="v1-flow-sde", sampler="flow-sde")], gate="sampler"))
         trials = [(method, s.METHOD_RATES[method][0]) for method in s.METHODS]
-        await self.parallel(*(self.fit(method, s.PILOT, lr, 0) for method, lr in trials))
+        self.verify_round1(s.PILOT)
+        for method, lr in trials:
+            await self.fit(method, s.PILOT, lr, 0)
+        timing_path = RUN / "zero-timings.json"
+        p.write_manifest(timing_path, self.zero_timings())
+        self.artifacts.add(timing_path)
         await self.cross_worker_replay()
         await self.evaluation("zero-parity", [self.v1, *(self.online_arm(method, s.PILOT, lr, zero=True)
                                                         for method, lr in trials)], gate="zero")
@@ -483,7 +551,7 @@ class Runner:
         files.extend(self.trial_dir(method, s.PILOT, lr) / name / file for method, lr in trials
                      for name in ("round-0", "round-1", "collection", "round-2")
                      for file in ("operation.json", "collection-manifest.json" if name == "collection" else "training.json"))
-        files.append(resource_path)
+        files.extend([resource_path, timing_path, RUN / "recordings" / f"v1-euler-{s.PILOT}/round1-pairing.json"])
         files.append(RUN / "cross-worker-replay/replay.json")
         await self.review("smoke", f"Review all {len(trials)} first fits, zero-step and journal timings, cross-worker "
                           f"and round-2 replay, practice collapse, deployment metrics, aggregate local RSS and "
@@ -495,6 +563,8 @@ class Runner:
     async def pilot(self):
         if not (STATE / "smoke.reviewed.json").is_file():
             raise PhaseOrderError("All Stage 2 smoke trials need review before pilot batching")
+        if s.read_sealed(RUN / "zero-timings.json") != self.zero_timings():
+            raise ValueError("Modal zero-step measurements changed after smoke")
         trials = [(method, lr) for method in s.METHODS for lr in s.METHOD_RATES[method][1:]]
         await self.workflows(s.PILOT, trials, earlier=[(method, s.METHOD_RATES[method][0]) for method in s.METHODS])
         await self.evaluation("practice-pilot", [self.v1, *(self.online_arm(method, s.PILOT, lr)
@@ -569,6 +639,8 @@ class Runner:
     def anchor(self, seed, method):
         from core.stage2_data import import_anchor
 
+        self.check_snapshot(self.stage1, self.args.stage1_run / f"{s.ANCHORS[method]}-{seed}",
+                            self.args.stage1_run / f"practice-{seed}")
         return import_anchor(self.args.stage1_run, self.s1_locks(), self.s1_selection(), seed, self.recording(seed),
                              method)
 
@@ -595,8 +667,9 @@ class Runner:
             gates.complete_practice(summary, len(p.stage_practice_jobs(lock, p.stage_practice_starts_per_task())))
             if (summary["lock_sha256"] != lock["sha256"]
                     or summary["checkpoints"] != [self.v1, arm, self.bad_recap_arm(arm)]
-                    or summary["gates"][arm["arm"]] != gates.dense_practice(summary, arm["arm"])):
-                raise ValueError(f"Stage 2 RECAP-dense practice evidence changed for seed {seed}")
+                    or summary["gates"][arm["arm"]] != gates.dense_practice(summary, arm["arm"])
+                    or summary["gates"][arm["arm"]]["collapse"] is not True):
+                raise ValueError(f"{s.DENSE_LABEL} practice evidence changed for seed {seed}")
             arm.update(stage1_practice_sha256=summary["sha256"], practice_gates=summary["gates"][arm["arm"]])
         return arm
 
@@ -605,6 +678,7 @@ class Runner:
         return dict(arm, arm=arm["arm"] + ":bad", spec=arm["spec"].replace("recap:", "recap-bad:", 1))
 
     async def recap_dense(self, seed):
+        self.check_snapshot(self.stage1, self.args.stage1_run / "gate-decisions")
         out = RUN / "recap-dense" / f"seed-{seed}"
         await self.step(f"recap-dense-{seed}", "recap-dense", out, dict(seed=seed, base=str(self.base),
                         demos=str(self.demos), pool=str(self.args.stage1_run / f"pool-{seed}"),
@@ -618,11 +692,22 @@ class Runner:
                               lock=self.s1_locks()["practice"])
         return self.recap_arm(seed, with_practice=True)
 
-    async def seed_workflow(self, seed, selection):
+    async def prepare_seed(self, seed):
         await self.import_pool(seed)
         await self.collect_euler_round1(seed)
-        anchors = [await asyncio.to_thread(self.anchor, seed, method) for method in s.ANCHORS]
-        dense = await self.recap_dense(seed)
+        self.verify_round1(seed)
+        return [await asyncio.to_thread(self.anchor, seed, method) for method in s.ANCHORS]
+
+    def dense_smoke(self):
+        arm = self.recap_arm(0, with_practice=True)
+        return p.seal_manifest(seed=0, display_label=s.DENSE_LABEL, arm=arm, source_sha256=self.source)
+
+    async def seed_workflow(self, seed, selection, prepared=None):
+        if prepared is None:
+            anchors = await self.prepare_seed(seed)
+            dense = await self.recap_dense(seed)
+        else:
+            anchors, dense = prepared
         await self.workflows(seed, [(method, selection["learning_rates"][method]) for method in s.METHODS],
                              seed_slot=True)
         await self.evaluation(f"practice-{seed}", [self.v1, *anchors, dense, *(
@@ -631,12 +716,26 @@ class Runner:
 
     async def seeds(self):
         selection = self.selection()
-        await self.parallel(*(self.seed_workflow(seed, selection) for seed in s.SEEDS))
+        anchors = await self.prepare_seed(0)
+        dense = await self.recap_dense(0)
+        path = RUN / "recap-dense/smoke.json"
+        p.write_manifest(path, p.seal_manifest(seed=0, display_label=s.DENSE_LABEL, arm=dense,
+                                              source_sha256=self.source))
+        if s.read_sealed(path) != self.dense_smoke():
+            raise ValueError(f"{s.DENSE_LABEL} smoke evidence changed before batching")
+        self.artifacts.add(path)
+        await self.parallel(*(self.seed_workflow(seed, selection, (anchors, dense) if seed == 0 else None)
+                              for seed in s.SEEDS))
 
     def final_evidence(self):
+        snapshot = self.check_snapshot()
+        smoke = s.read_sealed(RUN / "recap-dense/smoke.json")
+        if smoke != self.dense_smoke():
+            raise ValueError(f"{s.DENSE_LABEL} smoke evidence changed before admission")
         selection = self.selection()
         arms = [self.v1]
         for seed in s.SEEDS:
+            self.verify_round1(seed)
             self.verify_trial_pairing(seed, [(method, selection["learning_rates"][method]) for method in s.METHODS])
             arms.extend(self.anchor(seed, method) for method in s.ANCHORS)
             arms.append(self.recap_arm(seed, with_practice=True))
@@ -644,6 +743,7 @@ class Runner:
         practices = {seed: self.summary(f"practice-{seed}") for seed in s.SEEDS}
         gates.final_admission(arms, practices)
         admission = p.seal_manifest(stage=2, arms=arms, selection_sha256=selection["sha256"],
+                                    stage1_inventory_sha256=snapshot, dense_smoke_sha256=smoke["sha256"],
                                     ppo_rate=gates.ppo_rate_evidence(selection),
                                     source_sha256=self.source, practice={str(seed): summary["sha256"]
                                                                         for seed, summary in practices.items()},

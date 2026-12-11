@@ -160,7 +160,9 @@ def test_dense_admission_checks_scoring_siblings_and_charged_shaping():
                      cumulative_gpu_seconds=1799., audit_decision_indices_sha256=sha, critic=critic,
                      initialization=dict(method=s.PPO_DENSE, reference_weights_sha256=sha,
                                          initialized_weights_sha256=sha, actions_bit_identical=True, gate_keys_sha256=sha),
-                     movement=dict(decisions=64, raw_mean_abs_action_delta_vs_v1=.1, ema_mean_abs_action_delta_vs_v1=.01),
+                     movement=dict(decisions=64, raw_mean_abs_action_delta_vs_v1=.1, ema_mean_abs_action_delta_vs_v1=.01,
+                                   finite_commands=True, raw=dict(v1_delta=.1, parent_delta=.1),
+                                   ema=dict(v1_delta=.01, parent_delta=.01)),
                      worker_source_sha256=sha, worker_sources={"methods.progress": s.PROGRESS_SHA256},
                      updates=[dict(step=i + 1, accepted=True, kl=.001) for i in range(200)])
 
@@ -252,10 +254,12 @@ def test_zero_step_a8_requires_integer_counts_and_accepts_discordance():
 
 
 def test_movement_and_collapse_boundary():
-    positive = dict(decisions=64, raw_mean_abs_action_delta_vs_v1=.01, ema_mean_abs_action_delta_vs_v1=.001)
+    positive = dict(decisions=64, raw_mean_abs_action_delta_vs_v1=.01, ema_mean_abs_action_delta_vs_v1=.001,
+                    finite_commands=True, raw=dict(v1_delta=.01, parent_delta=.01),
+                    ema=dict(v1_delta=.001, parent_delta=.001))
     gates.movement(positive)
     with pytest.raises(gates.GateError, match="zero movement"):
-        gates.movement(dict(positive, ema_mean_abs_action_delta_vs_v1=0.))
+        gates.movement(dict(positive, ema_mean_abs_action_delta_vs_v1=0., ema=dict(parent_delta=.001, v1_delta=0.)))
     zero = dict(decisions=64, raw_mean_abs_action_delta_vs_v1=0., ema_mean_abs_action_delta_vs_v1=0.,
                 zero_update_bit_identical=True, initial_weights_sha256="a" * 64, deployed_weights_sha256="a" * 64)
     gates.movement(zero, zero=True)
@@ -267,6 +271,25 @@ def test_movement_and_collapse_boundary():
     summary["arms"]["ppo"]["successes"] -= 1
     with pytest.raises(gates.GateError, match="collapse"):
         gates.collapse(summary, "ppo")
+
+
+def test_flow_parent_movement_and_finite_commands():
+    from methods.stage2_online import flow_movement
+
+    gate = SimpleNamespace(reference=torch.zeros(1), actions=lambda policy: (torch.tensor([policy]), torch.ones(1)))
+    motion = flow_movement(gate, 1., 3., 2.)
+    assert motion["raw"] == dict(v1_delta=3., parent_delta=2.)
+    assert motion["ema"] == dict(v1_delta=2., parent_delta=1.)
+    gates.movement(dict(motion, decisions=64))
+    with pytest.raises(gates.GateError, match="zero movement"):
+        gates.movement(dict(flow_movement(gate, 1., 3., 1.), decisions=64))
+    for variant in (dict(finite_commands=False), dict(raw=dict(v1_delta=3., parent_delta=float("nan")))):
+        with pytest.raises(gates.GateError, match="commands"):
+            gates.movement(dict(motion, decisions=64, **variant))
+    gate.actions = lambda policy: (torch.ones(1), torch.tensor([float("inf") if policy == 2 else 0.]))
+    for raw, ema in ((2., 3.), (3., 2.)):
+        with pytest.raises(gates.GateError, match="executable commands"):
+            flow_movement(gate, 1., raw, ema)
 
 
 def test_broken_group_is_rejected():
@@ -373,6 +396,7 @@ def test_all_46_arms_and_stage1_anchor_admission():
 
 def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch):
     """Exercise the runner, dispatcher, journal and video checks with a synthetic Modal response."""
+    from contextlib import nullcontext
     from hashlib import sha256
     from core import stage2_evaluate as ev
     from core.stage_test_evidence import source_tree_hash
@@ -408,13 +432,16 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch):
         assert out == smoke and "audit-videos/selection.json" in outputs
         stage2_jobs.execute(kind, out, parameters, 10, 1, source_files=manifest)
 
-    def collect(results, bundles, shard_size, **options):
+    def responses(calls, *, order_outputs):
+        (mounted, bundles, config, sources, entry), = calls
         bundle, = bundles
-        assert len(bundle) == 46 and shard_size == 1 and options["stage"] and options["original"]
-        assert options["config"] == modal_app.RolloutConfig(memory=12288)
-        assert options["expected_digests"] == {arm["spec"]: arm["sha256"] for arm in arms}
+        assert len(bundle) == 46 and sources == manifest and not order_outputs
+        assert config == modal_app.RolloutConfig(memory=12288)
+        assert entry[0] == "evaluation" and (smoke / "start-attempts" / f"{entry[2]}.json").is_file()
         submitted.append(len(bundle))
+        outputs = []
         for (spec, job), arm in zip(bundle, arms, strict=True):
+            assert mounted[spec][1:] == (arm["sha256"], arm["sha256"])
             assert job["init"] == practice["jobs"][0]["init"]
             assert job["video"] and job["_strict_success"] and job["_deployment_metrics"]
             video = spec.encode()
@@ -425,16 +452,28 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch):
             row = dict(job, arm=job["_arm"], method=job["_method"], policy=job["_method"], policy_spec=spec,
                        bundle_components=arm.get("bundle_components"), start=job["init"][1], device="cpu",
                        checkpoint_sha256=arm["sha256"], mounted_checkpoint_sha256=arm["sha256"],
-                       worker_source_sha256=source, modal_worker=modal_app._worker_signature(options["config"]),
-                       success=True, persistent_success=True, strict_success=True, policy_calls=1, wall_time_s=1.,
+                       worker_source_sha256=source, worker_arm_seconds=1.,
+                       success=True, persistent_success=True, strict_success=True, success_trace=[True] * 10,
+                       policy_calls=1, wall_time_s=1.,
                        deployment=deployment, shard_id="one", host_cpu="cpu", noise_sha256=["noise"],
                        settled_pose_sha256="pose", settled_obs_sha256="obs", first_frame_sha256="frame",
-                       worker_peak_rss_kib=8000000, worker_elapsed_s=46., modal_cost=.001,
-                       video_sha256=sha256(video).hexdigest())
-            results.commit(row, video=video)
+                       worker_peak_rss_kib=8000000, worker_elapsed_s=46.)
+            outputs.append((row, None, video))
+        yield outputs, 46., {}
+        assert len((smoke / "commits/results.jsonl").read_bytes().splitlines()) == 1
+
+    def build(app, root, checkpoint, config, **options):
+        assert options["worker"] is modal_app.evaluation_shard
+        assert options["timeout"] == modal_app.STAGE_EVALUATION_TIMEOUT
+        assert {path for path, _ in options["files"]} == {tmp_path / arm["arm"] for arm in arms}
+        return SimpleNamespace(starmap=responses)
 
     obj.step = step
-    monkeypatch.setattr(modal_app, "collect_evaluation_modal", collect)
+    monkeypatch.setattr(modal_app, "microvla_root", lambda: tmp_path)
+    monkeypatch.setattr(modal_app, "rollout_function", build)
+    monkeypatch.setattr(modal_app, "modal", SimpleNamespace(enable_output=nullcontext,
+                        App=lambda name: SimpleNamespace(name=name, run=nullcontext)))
+    monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext(lambda cost: None))
     options = dict(source_sha256=source, source_files=manifest, practices=practices, spend_cap=10, max_containers=1)
     with pytest.raises(ValueError, match="requires a passing evaluation smoke"):
         ev.evaluate(tmp_path / "final", final, arms, **options)
@@ -442,13 +481,26 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch):
         ev.evaluate(smoke, final, arms, gate=ev.EVALUATION_SMOKE, **options)
     assert not submitted
     asyncio.run(obj.admission())
+    asyncio.run(obj.admission())
     receipt = s.read_sealed(smoke / "summary.json")
     assert s.read_sealed(runner.ADMISSION)["evaluation_smoke_sha256"] == receipt["sha256"]
     gate = receipt["gates"][ev.EVALUATION_SMOKE]
-    assert gate["passed"] and gate["completed"] and gate["episodes"] == 46
+    assert gate["passed"] and gate["completed"] and gate["episodes"] == gate["scored_holds"] == 46
     assert gate["elapsed_s"] == 46 and gate["peak_rss_kib"] == 8000000
-    assert gate["estimated_cost_usd"] == pytest.approx(.046)
+    assert gate["estimated_cost_usd"] == pytest.approx(46 * modal_app.RolloutConfig(memory=12288).hourly_cost / 3600)
     assert len(list((smoke / "commits/videos").glob("*.mp4"))) == 46
+    audit = s.read_sealed(smoke / "audit-videos/selection.json")
+    flagged = [entry for entry in audit["episodes"] if entry["method"] == s.DENSE]
+    assert len(flagged) == len(s.SEEDS)
+    assert all(entry["display_label"] == s.DENSE_LABEL and entry["arm_label"] == s.display_arm(entry["arm"])
+               for entry in flagged)
+    assert receipt["arm_labels"]["recap-dense:0"] == f"{s.DENSE_LABEL}:0"
+    report = ev.stage_audit.audit_report(
+        smoke, [json.loads(line) for line in (smoke / "results.jsonl").read_bytes().splitlines()],
+        {ev.start_key(practice["jobs"][0])}, receipt["run_id"], receipt["results_sha256"],
+        ev.stage_audit.MAX_PER_METHOD, ev.stage_audit.DEFAULT_SEED, methods=ev.AUDIT_METHODS)
+    assert report["method_labels"][s.DENSE] == s.DENSE_LABEL
+    assert report["selected_per_method"][s.DENSE] == len(s.SEEDS)
     for changed, digest in ((arms[::-1], source), (arms, "different")):
         with pytest.raises(ValueError, match="stale"):
             ev.require_evaluation_smoke(smoke, practice, changed, digest)
@@ -463,17 +515,63 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch):
     assert submitted == [46] and not (tmp_path / "final").exists()
 
 
+def test_single_touch_return_repair_conflicts_and_ambiguity(tmp_path):
+    from core.rollout import Results, job_key
+    from core.stage2_collection import ExactStarts
+
+    job = dict(suite=p.SUITE, task_id=1, init=["random", 23], noise_seed=7, video=False)
+    bundle = [(arm, dict(job, _arm=arm)) for arm in ("v1", "rft:0", "sft:0")]
+    keys = {job_key(*item) for item in bundle}
+    outputs = [(dict(job, arm=spec, policy_spec=spec, checkpoint_sha256="a" * 64, success=True,
+                     shard_id="same", host_cpu="cpu"), None, None) for spec, _ in bundle]
+    exact = ExactStarts(tmp_path, "run", [bundle])
+    submitted, returned = exact.paths(keys)
+    exact.submit(keys)
+    with Results(tmp_path / "commits", unique=True) as results:
+        with pytest.raises(ValueError, match="Ambiguous"):
+            exact.recover(results)
+        assert submitted.exists() and not returned.exists()
+        exact.receive(results, outputs)
+        sealed = returned.read_bytes()
+        results.commit(outputs[0][0])
+    with Results(tmp_path / "commits", unique=True) as results:
+        digest = exact.recover(results)
+        assert set(results.rows) == keys and exact.recover(results, complete=True) == digest
+        assert len(results.path.read_bytes().splitlines()) == len(bundle)
+        original = results.path.read_bytes()
+        changed = dict(outputs[0][0], success=False)
+        with pytest.raises(ValueError, match="Duplicate"):
+            results.commit(changed)
+        journal = results.path
+    conflict = (json.dumps(changed) + "\n").encode()
+    journal.write_bytes(original + conflict)
+    with pytest.raises(ValueError, match="Duplicate"), Results(tmp_path / "commits", unique=True):
+        pytest.fail("Duplicate journal loaded")
+    journal.write_bytes(conflict)
+    with Results(tmp_path / "commits", unique=True) as results:
+        with pytest.raises(ValueError, match="Conflicting"):
+            exact.recover(results)
+        results.path.write_bytes(original)
+        with pytest.raises(ValueError, match="duplicate"):
+            exact.receive(results, outputs)
+        assert returned.read_bytes() == sealed
+        with pytest.raises(ValueError, match="reconciliation"):
+            exact.recover(results)
+
+
 def test_evaluation_smoke_requires_complete_measured_worker():
     from core import stage2_evaluate as ev
     from infra.modal_app import STAGE_EVALUATION_TIMEOUT
 
     job = dict(task_id=0, init=["random", 42], noise_seed=43)
     rows = [dict(job, arm=label, start=42, voided=False, strict_success=False, video_sha256="video",
+                 success=False, persistent_success=False, success_trace=[],
                  worker_peak_rss_kib=8000000, worker_elapsed_s=300., modal_cost=.01) for label in s.FINAL_ARMS]
     assert ev.smoke_measurements(rows, job)["passed"]
     assert not ev.smoke_measurements(rows[:-1], job)["passed"]
     for changes in (dict(worker_peak_rss_kib=12288 * 1024 + 1), dict(worker_elapsed_s=STAGE_EVALUATION_TIMEOUT + 1),
-                    dict(modal_cost=0), dict(voided=True), dict(video_sha256=None), dict(strict_success=None)):
+                    dict(modal_cost=0), dict(voided=True), dict(video_sha256=None), dict(strict_success=None),
+                    dict(success=True, success_trace=[True] * 9, persistent_success=True)):
         assert not ev.smoke_measurements([dict(row, **changes) for row in rows], job)["passed"]
 
 
@@ -562,6 +660,9 @@ def test_runner_smoke_trials_are_counted_before_other_rates(tmp_path, monkeypatc
     obj.demos = tmp_path
     obj.token = "fixture"
     obj.slots = asyncio.Semaphore(3)
+    obj.artifacts = set()
+    obj.verify_round1 = lambda seed: "paired"
+    obj.zero_timings = lambda: p.seal_manifest(timings="measured")
     calls = []
     obj.locks = lambda: {"practice": {}}
     obj.s1_selection = lambda: {"demo_pack_sha256": "a" * 64}
@@ -581,6 +682,7 @@ def test_runner_smoke_trials_are_counted_before_other_rates(tmp_path, monkeypatc
 
     async def review(name, *args):
         files = args[-1]
+        assert tmp_path / "zero-timings.json" in files
         assert tmp_path / "cross-worker-replay/replay.json" in files
         assert f"all {len(s.METHODS)} first fits" in args[0]
         assert {path.parent.parent.name for path in files if path.parts[-2:] == ("round-2", "training.json")} == {
@@ -607,6 +709,34 @@ def test_runner_smoke_trials_are_counted_before_other_rates(tmp_path, monkeypatc
     assert set(calls[:6]) == {(method, 100, s.METHOD_RATES[method][0]) for method in s.METHODS}
     assert calls[6] == ("review", "smoke")
     assert set(calls[7:]) == {(method, 100, lr) for method in s.METHODS for lr in s.METHOD_RATES[method][1:]}
+
+
+def test_zero_timings_require_measured_full_exports(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "RUN", tmp_path)
+    monkeypatch.setattr(runner, "STATE", tmp_path)
+    obj = runner.Runner.__new__(runner.Runner)
+    receipts = {}
+    for method in s.METHODS:
+        rate = s.METHOD_RATES[method][0]
+        phases = dict(setup=10., shard_verification=10., singleton_replay=60., demos=10., export_reload_gate=15.)
+        metrics = dict(gpu="L4", gpu_seconds=119., journal_seconds=1.)
+        if method in s.EULER_METHODS:
+            metrics["zero_seconds"] = phases
+        receipts[obj.trial_dir(method, s.PILOT, rate)] = p.seal_manifest(
+            inputs=dict(config=s.fit_config(method, s.PILOT, rate, 0)), metrics=metrics)
+    obj.round_receipt = lambda directory, number: receipts[directory]
+    report = obj.zero_timings()
+    assert report["methods"]["expo-ft"]["remaining_seconds"] == 1
+    (tmp_path / "smoke.reviewed.json").touch()
+    p.write_manifest(tmp_path / "zero-timings.json", report)
+    metrics["gpu_seconds"] = 121.
+    with pytest.raises(ValueError, match="zero-step timing"):
+        asyncio.run(obj.pilot())
+    metrics["gpu_seconds"] = 119.
+    phases.pop("singleton_replay")
+    with pytest.raises(ValueError, match="zero-step timing"):
+        obj.zero_timings()
+    assert s.ZERO_SECONDS == 120 and s.ROUND_SECONDS == 1800 and s.SETTINGS["full_seconds"] == 3600
 
 
 def test_runner_failure_seals_seed_config_and_source(tmp_path, monkeypatch, stage_failure_path):
@@ -697,6 +827,21 @@ def test_stage1_argument_errors_still_record_failure(tmp_path, monkeypatch):
         with pytest.raises(SystemExit) as failure:
             launch()
         assert failure.value.code == 2 and json.loads(marker.read_bytes())["status"] == 2
+
+
+def test_managed_stage1_parse_errors_record_before_dispatch(tmp_path, monkeypatch):
+    from core import evaluate
+    from scripts import collect_pool
+    from infra import modal_posttrain
+
+    monkeypatch.setenv("MICROVLA_STAGE1_STEP", "managed")
+    for module in (evaluate, collect_pool, modal_posttrain):
+        marker = tmp_path / f"{module.__name__}.json"
+        monkeypatch.setenv("MICROVLA_STAGE1_FAILURE", str(marker))
+        with pytest.raises(SystemExit) as error:
+            module.main(["--spend-cap", "invalid"])
+        record = json.loads(marker.read_bytes())
+        assert record["status"] == error.value.code == 2 and record["step"] == "managed"
 
 
 def test_dense_fit_refuses_to_write_to_stage1(tmp_path, monkeypatch):
@@ -841,12 +986,47 @@ def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, m
     monkeypatch.setattr(fit, "training_image_for", lambda *_: None)
     inputs = dict(config=s.fit_config("ppo", s.PILOT, s.RATES[0], 1), behavior_sha256=p.V1_SHA256,
                   actor_sha256=p.V1_SHA256, recording={"behavior_sha256": p.V1_SHA256, "sampler": "flow-sde"})
+    with monkeypatch.context() as patch:
+        def refuse():
+            assert (tmp_path / "started.json").exists()
+            raise spend.SpendRefused("sibling failed")
+
+        patch.setattr(spend, "assert_no_failure", refuse)
+        with pytest.raises(spend.SpendRefused, match="sibling failed"):
+            fit.fit(tmp_path, inputs, {}, parent=None, spend_cap=1, source_files={})
+        archived, = (tmp_path / "unsent").glob("*/started.json")
+        assert s.read_sealed(archived)["inputs"] == inputs and not (tmp_path / "started.json").exists()
+        remote.assert_not_called()
+        reservations.clear()
     with pytest.raises(RuntimeError, match="unreconciled"):
         fit.fit(tmp_path, inputs, {}, parent=None, spend_cap=1, source_files={})
     with pytest.raises(gates.GateError, match="full allowance stays charged"):
         fit.fit(tmp_path, inputs, {}, parent=None, spend_cap=1, source_files={})
     assert len(reservations) == remote.call_count == 1
     charge.assert_not_called()
+
+
+def test_dense_final_guard_only_archives_provably_unsent_fit(tmp_path, stage_failure_path):
+    from unittest.mock import Mock
+    from infra.modal_app import submit_stage2_fit
+
+    worker = Mock()
+    started = tmp_path / "recap-dense/seed-0/started.json"
+    attempt = p.seal_manifest(worker_entry=[s.DENSE, "key"], inputs={}, allocation_seconds=3600)
+    p.write_manifest(started, attempt)
+    stage_failure_path.parent.mkdir(parents=True, exist_ok=True)
+    stage_failure_path.touch()
+    with pytest.raises(spend.SpendRefused):
+        submit_stage2_fit(worker, started, {}, "seed-0", "L4", True, True)
+    worker.remote.assert_not_called()
+    archived, = (started.parent / "unsent").glob("*/started.json")
+    assert not started.exists() and s.read_sealed(archived) == attempt
+    stage_failure_path.unlink()
+    p.write_manifest(started, attempt)
+    worker.remote.side_effect = spend.SpendRefused("remote exception")
+    with pytest.raises(spend.SpendRefused, match="remote exception"):
+        submit_stage2_fit(worker, started, {}, "seed-0", "L4", True, True)
+    assert s.read_sealed(started) == attempt
 
 
 def test_stop_during_journaling_archives_unsent_wave(tmp_path, monkeypatch, stage_failure_path):
@@ -1003,6 +1183,108 @@ def test_snapshot_checks_recording_and_each_seed_lineage(tmp_path, monkeypatch):
     data.verify_stage1_snapshot(tmp_path, locks, dict(gate_recording_sha256="gate"))
     assert pools == [s.PILOT, *s.SEEDS]
     assert anchors == [(seed, seed, method) for seed in s.SEEDS for method in s.ANCHORS]
+
+
+def test_stage1_inventory_refuses_coherent_replacement_and_changed_bytes(tmp_path, monkeypatch):
+    from core import stage2_data as data
+
+    registry = tmp_path / "registry"
+    root = tmp_path / "snapshot"
+    monkeypatch.setattr(s, "SEEDS", (0,))
+    paths = [registry / "locks/locks.sha256", *(registry / "locks" / f"{key}.json" for key in p.STAGE_RNG),
+             root / "practice-0/summary.json", *(root / f"{recipe}-0" / name for recipe in s.ANCHORS.values()
+                                                for name in ("training.json", "latest.pt"))]
+    for folder in (root / "gate-decisions", root / "pool-100", root / "pool-0"):
+        shard = folder / "shards/x.npz"
+        p.write_manifest(shard, {"episode": 1})
+        p.write_manifest(folder / "collection-manifest.json", p.seal_manifest(shard_sha256={shard.name: s.digest(shard)}))
+        paths.extend(folder / name for name in ("manifest.json", "collection.json", "results.jsonl"))
+    for path in paths:
+        p.write_manifest(path, {})
+    selection = registry / "selection.json"
+    s.pin(selection, p.seal_manifest(stage=1))
+    inventory = data.stage1_inventory(root, registry)
+    data.recheck_inventory(inventory)
+    for path in [*paths, root / "gate-decisions/shards/x.npz", root / "pool-0/shards/x.npz"]:
+        before = path.read_bytes()
+        path.write_bytes(b"replacement")
+        with pytest.raises(ValueError, match="snapshot changed"):
+            data.recheck_inventory(inventory, path.parent)
+        path.write_bytes(before)
+    selection.write_bytes(p.manifest_bytes(p.seal_manifest(stage=1, replaced=True)))
+    selection.with_suffix(".sha256").write_text(s.digest(selection) + "\n")
+    assert s.read_pin(selection)["replaced"]
+    with pytest.raises(ValueError, match="snapshot changed"):
+        data.recheck_inventory(inventory)
+
+
+def test_stage1_frozen_selection_refuses_other_grid_rate(tmp_path, monkeypatch):
+    from core import stage_evidence
+
+    obj = runner.Runner.__new__(runner.Runner)
+    obj.stage1 = tmp_path
+    locks = dict(practice={"sha256": "p"})
+    monkeypatch.setattr(p, "stage_lock_file_digests", lambda _: {})
+    for rate in (3e-5, 1e-4):
+        selection = p.seal_manifest(stage=1, pilot_seed=s.PILOT, practice_lock_sha256="p", lock_file_sha256={},
+                                    learning_rates={"rft": rate, "sft-continue": 1e-4},
+                                    **dict.fromkeys(stage_evidence.COMMON_DIGESTS, "a" * 64))
+        monkeypatch.setattr(s, "read_pin", lambda _: selection)
+        if rate == 3e-5:
+            assert obj.s1_selection(locks) == selection
+        else:
+            with pytest.raises(ValueError, match="frozen Stage 1"):
+                obj.s1_selection(locks)
+
+
+def test_round1_cross_sampler_realized_pairing(monkeypatch):
+    from core.rollout import chunk_seed
+    from core.stage2_data import round1_pairing
+
+    monkeypatch.setattr(s, "EPISODES", 4)
+    jobs = [dict(suite=p.SUITE, group_id="selected", task_id=0, reset_seed=42, init=["random", 42],
+                 replica_id=i, noise_seed=i) for i in range(4)]
+    lock = p.seal_manifest(seed=0, jobs=jobs, round_one_group_ids=["selected"])
+    rows = [dict(task=0, group="selected", reset=42, replica=i, noise_seed=i, settled_obs_sha256="a" * 64,
+                 settled_pose_sha256="b" * 64, chunks=[chunk_seed(job, j) for j in range(2)])
+            for i, job in enumerate(jobs)]
+    flow = p.seal_manifest(manifest_sha256=lock["sha256"], sampler="flow-sde", behavior_sha256=p.V1_SHA256,
+                           pairing=rows, decisions=8)
+    euler = p.seal_manifest(manifest_sha256=s.euler_round1(lock)["sha256"], sampler="euler", producer="v1",
+                            behavior_sha256=p.V1_SHA256, decisions=4,
+                            pairing=[dict(row, chunks=row["chunks"][:1]) for row in rows])
+    report = round1_pairing(flow, euler, lock)
+    assert report["common_chunks"] == report["replicas"] == 4
+    with pytest.raises(ValueError, match="Round-one"):
+        round1_pairing(p.seal_manifest(**dict(flow, pairing=euler["pairing"])), euler, lock)
+    for change in (dict(replica=1), dict(group="other"), dict(noise_seed=5), dict(chunks=[1]),
+                   dict(settled_pose_sha256="d" * 64), dict(settled_obs_sha256="c" * 64)):
+        altered = [dict(euler["pairing"][0], **change), *euler["pairing"][1:]]
+        with pytest.raises(ValueError, match="Round-one"):
+            round1_pairing(flow, p.seal_manifest(**dict(euler, pairing=altered)), lock)
+
+
+def test_edit_golden_vectors_refuse_host_or_worker_drift(tmp_path, monkeypatch):
+    from infra import modal_stage2_replay as replay
+
+    runtime = dict(env={"cpu": "fixture"}, threads=2, precision="highest", torch="fixture")
+    monkeypatch.setattr(replay, "stage2_cpu_runtime", lambda: runtime)
+    host = replay.edit_vectors()
+    assert len(host["hashes"]) == 64
+    receipt = tmp_path / "agreement.json"
+    worker = dict(source_sha256="approved", vectors=host)
+    p.write_manifest(receipt, p.seal_manifest(host=host, worker=worker))
+    replay.require_edit_agreement(receipt, "approved")
+    altered = dict(host, hashes=[*host["hashes"][:-1], "0" * 64])
+    with monkeypatch.context() as patch:
+        patch.setattr(replay, "edit_vectors", lambda: altered)
+        with pytest.raises(ValueError, match="edit noise"):
+            replay.require_edit_agreement(receipt, "approved")
+    for change in (dict(vectors=altered), dict(source_sha256="stale"),
+                   dict(vectors=dict(host, runtime=dict(runtime, threads=1)))):
+        receipt.write_bytes(p.manifest_bytes(p.seal_manifest(host=host, worker=worker | change)))
+        with pytest.raises(ValueError, match="edit noise"):
+            replay.require_edit_agreement(receipt, "approved")
 
 
 def test_dense_and_rollout_workers_reject_late_source_and_lock_edits(tmp_path, monkeypatch):
@@ -1368,7 +1650,8 @@ def test_sft_anchor_verifies_stage1_lineage_and_practice(tmp_path, monkeypatch):
     checkpoint.write_bytes(b"selected Stage 1 SFT")
     digest = s.digest(checkpoint)
     training = dict(checkpoint_sha256=digest, base_sha256=p.V1_SHA256, pool_sampler="flow-sde",
-                    config=dict(OFFLINE_SETTINGS, mode="sft-continue", seed=0, demo_frac=1., lr=1e-4),
+                    config=dict(OFFLINE_SETTINGS, mode="sft-continue", seed=0, demo_frac=1., lr=1e-4,
+                                precision="bf16", gpu_seconds_cap=3600),
                     recipe="sft-continue", qualifying=True, demo_cache_admission="content", completed_steps=400,
                     progress_sha256=version_sha256(), practice_lock_sha256=practice_lock["sha256"],
                     pool_lock_sha256="b" * 64, pool_sha256="e" * 64, selection_sha256=selection["sha256"],
@@ -1400,6 +1683,123 @@ def test_sft_anchor_verifies_stage1_lineage_and_practice(tmp_path, monkeypatch):
     checkpoint.write_bytes(b"changed checkpoint")
     with pytest.raises(ValueError, match="checkpoint|Checkpoint"):
         stage2_data.import_anchor(tmp_path, locks, selection, 0, index, "sft")
+
+    # Recompute both the training and practice digests for each independent recipe drift.
+    for method, recipe in s.ANCHORS.items():
+        rate = 3e-5 if method == "rft" else 1e-4
+        selection["learning_rates"][recipe] = rate
+        checkpoint = tmp_path / f"{recipe}-0/latest.pt"
+        checkpoint.parent.mkdir(exist_ok=True)
+        checkpoint.write_bytes(b"selected Stage 1 SFT")
+        receipt = checkpoint.with_name("training.json")
+        training["recipe"] = recipe
+        config = dict(training["config"], mode=recipe, demo_frac=.25 if method == "rft" else 1., lr=rate)
+        spec = f"tiny:{checkpoint}"
+        summary["arms"] = {spec: dict(episodes=100, successes=70), "tiny:v1.pt": dict(episodes=100, successes=80)}
+        for change in ({}, dict(batch_size=32), dict(demo_frac=.5), dict(freeze="vision"), dict(ema=.99),
+                       dict(precision="fp32"), dict(gpu_seconds_cap=3601), dict(lr=1e-5)):
+            training["config"] = config | change
+            receipt.write_bytes(p.manifest_bytes(training))
+            checkpoints[1].update(arm=f"{recipe}:0", spec=spec, training_receipt_sha256=s.digest(receipt),
+                                  training={key: training.get(key) for key in stage_evidence.LINEAGE_FIELDS})
+            practice.write_bytes(p.manifest_bytes(p.seal_manifest(**summary)))
+            if change:
+                with pytest.raises(ValueError, match="recipe|grid"):
+                    stage2_data.import_anchor(tmp_path, locks, selection, 0, index, method)
+            else:
+                assert stage2_data.import_anchor(tmp_path, locks, selection, 0, index, method)["arm"] == f"{method}:0"
+
+
+def test_dense_seed_zero_fit_and_practice_block_batch_until_verified(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "RUN", tmp_path)
+    obj = runner.Runner.__new__(runner.Runner)
+    obj.source, obj.artifacts, obj.slots = "approved", set(), asyncio.Semaphore(3)
+    obj.args = SimpleNamespace(stage1_run=tmp_path)
+    obj.stage1 = obj.base = obj.demos = tmp_path
+    obj.v1 = dict(arm="v1")
+    obj.selection = lambda: dict(learning_rates={method: s.METHOD_RATES[method][0] for method in s.METHODS})
+    obj.check_snapshot = lambda *_: None
+    obj.s1_locks = lambda: dict(practice={"sha256": "practice"})
+    obj.recap_inputs = lambda seed: {}
+    obj.online_arm = lambda method, seed, rate: dict(arm=f"{method}:{seed}")
+    monkeypatch.setattr(p, "stage_practice_starts_per_task", lambda: 10)
+    events = []
+    smoke = tmp_path / "recap-dense/smoke.json"
+
+    async def prepare(seed):
+        if seed:
+            assert s.read_sealed(smoke)["arm"]["stage1_practice_sha256"] == "verified"
+        return []
+
+    async def step(name, kind, out, args, *_, **kwargs):
+        assert kind == s.DENSE
+        events.append(("fit", args["seed"]))
+
+    async def evaluate(name, arms, **kwargs):
+        if kwargs.get("gate") == "dense":
+            assert kwargs["lock"] == obj.s1_locks()["practice"] and arms[2]["arm"].endswith(":bad")
+            events.append(("practice", int(name.rsplit("-", 1)[1])))
+
+    def arm(seed, *, with_practice=False):
+        result = dict(arm=f"{s.DENSE}:{seed}", spec="recap:path")
+        if with_practice:
+            assert ("practice", seed) in events
+            events.append(("verify", seed))
+            result.update(stage1_practice_sha256="verified")
+        return result
+
+    async def workflows(*args, **kwargs):
+        assert smoke.is_file()
+
+    obj.prepare_seed, obj.step, obj.evaluation, obj.workflows, obj.recap_arm = prepare, step, evaluate, workflows, arm
+    with monkeypatch.context() as patch:
+        patch.setattr(obj, "dense_smoke", lambda: {})
+        with pytest.raises(ValueError, match="before batching"):
+            asyncio.run(obj.seeds())
+        assert events == [("fit", 0), ("practice", 0), ("verify", 0)]
+    events.clear()
+    asyncio.run(obj.seeds())
+    assert events[:4] == [("fit", 0), ("practice", 0), ("verify", 0), ("verify", 0)]
+    for kind in ("fit", "practice"):
+        assert sorted(seed for event, seed in events if event == kind) == list(s.SEEDS)
+
+
+def test_failed_dense_payload_survives_exit_and_recovery(tmp_path, monkeypatch):
+    from core import stage_wandb
+    from infra import modal_posttrain
+    from scripts import stage2_jobs
+
+    out = tmp_path / s.DENSE / "seed-0"
+    state = tmp_path / "state"
+    monkeypatch.setattr(stage2_jobs, "STATE", state)
+    step = state / "steps/recap-dense-0"
+    monkeypatch.setenv("MICROVLA_STAGE2_STATE", str(step))
+    p.write_manifest(step / "fit-telemetry.json", dict(events=[{"step": 1}]))
+    metadata = dict(config=dict(seed=0, mode=s.DENSE), gates=dict(passed=False, reason="zero parity",
+                                                                 zero_update_bit_identical=False))
+
+    def fail(settings, **kwargs):
+        modal_posttrain.publish_training_result(settings.out, metadata, "interrupted", None)
+
+    monkeypatch.setattr(modal_posttrain, "run_modal_posttrain", fail)
+    local = []
+    monkeypatch.setattr(stage_wandb, "publish", lambda *a, **kw: local.append(kw["local_only"]))
+    args = {key: str(tmp_path / key) for key in ("base", "demos", "pool", "locks", "gate")}
+    with pytest.raises(SystemExit, match="zero parity"):
+        stage2_jobs.execute(s.DENSE, out, dict(args, seed=0, expected={}), 1, 1)
+    path = out / "wandb-payload.json"
+    payload = s.read_sealed(path)
+    assert local == [True] and payload["config"]["failed"] and payload["config"]["method"] == s.DENSE_LABEL
+    assert payload["events"][0] == {"step": 1} and payload["events"][-1]["action_gate/reason"] == "zero parity"
+    assert s.DENSE_LABEL in payload["identity"]["name"]
+    assert s.DENSE_LABEL in stage2_jobs.telemetry_payload(tmp_path / "recap-dense-practice-0", [], {})["identity"]["name"]
+    path.unlink()
+    uploaded = []
+    monkeypatch.setattr(stage_wandb, "upload", lambda record, *args: uploaded.append(record))
+    stage2_jobs.upload_saved(tmp_path)
+    assert uploaded == [payload]
+    (step / "fit-telemetry.json").write_text("{}")
+    assert stage2_jobs.dense_publication(step, metadata)[0] == payload["events"][-1:]
 
 
 def test_dense_uses_pinned_recipe_and_records_nonqualifying_gates(tmp_path, monkeypatch):
@@ -1521,7 +1921,8 @@ def test_fractional_component_journal_through_round_admission():
     totals = gates.component_totals(events, config["components"])
     assert totals["twin_q"] == math.fsum([.0023] * 200)
     motion = dict(decisions=64, ema_mean_abs_action_delta_vs_v1=.01, raw_mean_abs_action_delta_vs_v1=.02,
-                  frozen_base_tensors_identical=True, ema=dict(parent_delta=.01))
+                  frozen_base_tensors_identical=True, finite_commands=True, raw=dict(parent_delta=.02, v1_delta=.02),
+                  ema=dict(parent_delta=.01, v1_delta=.01))
     metrics = budget(**demos, initialization=init, replay=replay, deployment_components=components,
                      worker_source_sha256=digest,
                      decisions=13000, unique_decisions=9600, effective_passes=9600/13000, unique_demo_frames=900,

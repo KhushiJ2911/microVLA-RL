@@ -262,8 +262,13 @@ def train(args):
                 if gates is not None and step == steps:
                     descriptive_dense = conditioned and getattr(args, "stage2_dense", False)
                     gate_options = {"require_finite_commands": True} if descriptive_dense else {}
-                    state["gates"] = gates.measure(deployment(policy, ema, "cpu"), conditioned=conditioned,
-                                                   **gate_options)
+                    try:
+                        state["gates"] = gates.measure(deployment(policy, ema, "cpu"), conditioned=conditioned,
+                                                       **gate_options)
+                    except ValueError as exc:
+                        if not descriptive_dense:
+                            raise
+                        raise GateFailure(out, str(exc), dict(zero_update_bit_identical=gates.zero_update), step) from exc
                     if descriptive_dense:
                         deltas = [state["gates"].get(key) for key in ("mean_abs_action_delta_vs_v1",
                                   "mean_abs_good_bad_action_delta", "mean_abs_good_null_action_delta")]

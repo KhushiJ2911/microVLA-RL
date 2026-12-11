@@ -318,8 +318,23 @@ def claim_stage2_entry(key):
     return attempts
 
 
-def evaluation_shard(arms, bundles, config, source_files=None):
+def submit_stage2_fit(worker, started, *args):
+    from core.stage2_collection import archive_unsent_fit
+    from infra.spend import SpendRefused, assert_no_failure
+
+    try:
+        assert_no_failure()
+    except SpendRefused:
+        archive_unsent_fit(started)
+        raise
+    else:
+        return worker.remote(*args)
+
+
+def evaluation_shard(arms, bundles, config, source_files=None, entry_key=None):
     start = time.perf_counter()
+    if entry_key is not None:
+        claim_stage2_entry(entry_key)
     if source_files is not None:
         from core.stage_test_evidence import verify_worker_source
         verified = verify_worker_source(source_files)
@@ -445,11 +460,12 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                     raise
                 try:
                     assert_no_failure()
-                    responses = remote.starmap(calls, order_outputs=False)
                 except SpendRefused:
                     if journaled:
                         exact.unsent(journaled)
                     raise
+                else:
+                    responses = remote.starmap(calls, order_outputs=False)
                 for outputs, duration, renderer in responses:
                     if not outputs:
                         if exact is not None:
@@ -482,9 +498,11 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                             row["deployment"]["allocated_worker_seconds"] = duration * row["worker_arm_seconds"] / arm_seconds
                     if exact is not None:
                         exact.receive(results, outputs)
-                    for row, trajectory, video in outputs:
+                    for index, (row, trajectory, video) in enumerate(outputs):
                         if exact is not None:
-                            results.commit(row)
+                            # Exercise interrupted publication in the production smoke.
+                            if not getattr(exact, "smoke", False) or index == 0:
+                                results.commit(row)
                         else:
                             results.commit(row, trajectory, video)
                         episodes += 1
@@ -574,7 +592,7 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
 
 def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConfig(),
                              spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS, stage=False,
-                             original=False, expected_digests=None, source_files=None):
+                             original=False, expected_digests=None, source_files=None, exact=None):
     from core.rollout import job_key, pending_evaluation
     from core.stage_test_evidence import source_tree_hash
 
@@ -590,6 +608,8 @@ def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConf
                                          for row in results.rows.values()):
         raise ValueError("Cached Stage 2 evaluation source disagrees with preflight")
     pending = list(pending_evaluation(results, bundles, _worker_signature(config)))
+    if exact is not None and any(job_key(spec, job) in results.rows for bundle in pending for spec, job in bundle):
+        raise ValueError("Cannot resubmit a committed Stage 2 evaluation start")
     if not pending:
         return
     with tempfile.TemporaryDirectory(prefix="microvla-modal-") as folder:
@@ -606,11 +626,13 @@ def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConf
         extra = (source_files,) if source_files is not None else ()
         shards = [((arms, chunk, config, *extra), {job_key(spec, job) for bundle in chunk for spec, job in bundle})
                   for chunk in itertools.batched(pending, shard_size)]
+        if exact is not None:
+            shards = [((*call, exact.entry(keys)), keys) for call, keys in shards]
         audit_video_keys = {job_key(spec, job) for bundle in pending for spec, job in bundle
                             if stage and job.get("video")}
         _collect_waves(results, shards, build, {spec: (spec, digest) for spec, digest in digests.items()},
                        config, False, spend_cap, max_containers, timeout, audit_video_keys=audit_video_keys,
-                       source_sha256=source_sha256)
+                       source_sha256=source_sha256, exact=exact)
 
 
 @app.local_entrypoint()
