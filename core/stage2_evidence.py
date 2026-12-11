@@ -1,0 +1,251 @@
+"""Fail-closed Stage 2 fit, practice and final admission rules."""
+from collections import Counter, defaultdict
+from math import isfinite
+from pathlib import Path
+
+from core import protocols as p, stage2_protocol as s, stage_evidence
+
+
+class GateError(ValueError):
+    def __init__(self, reason, **measurements):
+        super().__init__(reason)
+        self.measurements = measurements
+
+
+def integer(value, *, minimum=0):
+    return type(value) is int and value >= minimum
+
+
+def measured(value):
+    return type(value) in (int, float) and isfinite(value)
+
+
+def check_replay_gate(evidence):
+    bins = evidence["replay_by_time"]
+    coverage = evidence["audit_task_time_counts"]
+    n = evidence["checked_decisions"]
+    if (not integer(n, minimum=512) or set(bins) != {f"{i / 10:g}" for i in range(1, 10)}
+            or set(coverage) != set(map(str, p.TASKS))
+            or any(not integer(count, minimum=1) for times in coverage.values() for count in times.values())
+            or any(not integer(b["decisions"], minimum=1) or not measured(b["ratio_max_error"])
+                   or not measured(b["kl_max"]) or not 0 <= b["ratio_max_error"] <= 1e-3
+                   or not 0 <= b["kl_max"] <= 1e-6 for b in bins.values())
+            or any(sum(times.get(t, 0) for times in coverage.values()) != b["decisions"] for t, b in bins.items())
+            or sum(b["decisions"] for b in bins.values()) != n
+            or evidence["ratio_max_error"] != max(b["ratio_max_error"] for b in bins.values())
+            or evidence["kl_max"] != max(b["kl_max"] for b in bins.values())):
+        raise GateError("Stage 2 old-policy replay gate failed", replay=evidence)
+
+
+def behavior_identity(config, behavior_sha, actor_sha, recording, parent):
+    round_number = config["round"]
+    if round_number == 2 and not isinstance(parent, dict):
+        raise GateError("Round 2 requires an admitted round-1 EMA receipt")
+    expected = p.V1_SHA256 if round_number < 2 else parent["checkpoint_sha256"]
+    if (actor_sha != expected or behavior_sha != expected
+            or recording.get("behavior_sha256") != expected
+            or round_number == 2 and parent["inputs"]["config"] != dict(config, round=1)):
+        raise GateError("Stage 2 behavior and initialization identity disagree",
+                        actor_sha256=actor_sha, behavior_sha256=behavior_sha, expected_sha256=expected)
+
+
+def exact_budget(metrics, *, previous_seconds=0.):
+    attempted, accepted = metrics.get("attempted_steps"), metrics.get("accepted_steps")
+    seconds = metrics.get("gpu_seconds")
+    if (not measured(seconds) or not 0 < seconds <= s.ROUND_SECONDS or not measured(previous_seconds)
+            or not 0 <= previous_seconds <= s.ROUND_SECONDS or seconds + previous_seconds > 2 * s.ROUND_SECONDS
+            or metrics.get("gpu") != "L4"):
+        raise GateError("Stage 2 L4 budget exceeded or missing", gpu_seconds=seconds, previous_seconds=previous_seconds)
+    if (not integer(attempted) or not integer(accepted) or (attempted, accepted) != (s.STEPS, s.STEPS)
+            or metrics.get("rollout_draws") != s.STEPS * s.ROLLOUT_BATCH
+            or metrics.get("demo_draws") != s.STEPS * s.DEMO_BATCH):
+        raise GateError("Stage 2 requires exactly 200 accepted updates and full draws per round",
+                        attempted_steps=attempted, accepted_steps=accepted, stop_reason=metrics.get("stop_reason"))
+    if metrics.get("stop_reason") not in ("complete", "kl_target_reached"):
+        raise GateError("Stage 2 round did not complete", stop_reason=metrics.get("stop_reason"))
+
+
+def movement(values, *, zero=False):
+    delta = values.get("ema_mean_abs_action_delta_vs_v1")
+    raw = values.get("raw_mean_abs_action_delta_vs_v1")
+    if values.get("decisions") != 64 or not measured(delta) or not measured(raw):
+        raise GateError("Missing or nonfinite Stage 2 movement evidence", movement=values)
+    if zero:
+        if (delta != 0 or raw != 0 or values.get("zero_update_bit_identical") is not True
+                or values.get("initial_weights_sha256") != values.get("deployed_weights_sha256")
+                or not stage_evidence.is_digest(values.get("initial_weights_sha256"))):
+            raise GateError("Stage 2 zero-step weights, actions or commands differ", movement=values)
+    elif delta <= 0 or raw < 0:
+        raise GateError("Stage 2 deployed EMA has zero movement", movement=values)
+
+
+def admitted_round(receipt, expected, *, parent=None):
+    if receipt.get("inputs") != expected or receipt.get("status") != "admitted":
+        raise GateError("Stage 2 fit receipt is uncommitted, failed or has changed inputs")
+    config, metrics = expected["config"], receipt["metrics"]
+    behavior_identity(config, expected["behavior_sha256"], expected["actor_sha256"], expected["recording"], parent)
+    if parent and expected["parent_sha256"] != parent["sha256"]:
+        raise GateError("Stage 2 round-1 compute receipt changed")
+    movement(metrics["movement"], zero=config["round"] == 0)
+    initialization = metrics.get("initialization", {})
+    check_initialization(initialization, config["method"])
+    stage_evidence.require_demo_cache_admission(metrics)
+    if (metrics["demo_pack_sha256"] != expected["demos"]["demo_pack_sha256"]
+            or metrics["demo_episode_ids"] != expected["demos"]["demo_episode_ids"]
+            or metrics["demo_cache_admission"] != expected["demos"]["demo_cache_admission"]
+            or not stage_evidence.is_digest(receipt.get("checkpoint_sha256"))
+            or not stage_evidence.is_digest(expected["gate_pack_sha256"])):
+        raise GateError("Stage 2 checkpoint, demo or gate pack lineage disagrees")
+    if expected["recording"]["episodes"] != s.EPISODES:
+        raise GateError("Stage 2 requires all 800 complete training episodes")
+    check_replay_gate(metrics["replay"])
+    if (not stage_evidence.is_digest(metrics.get("audit_decision_indices_sha256"))
+            or metrics["decisions"] != expected["recording"]["decisions"]):
+        raise GateError("Stage 2 round audit is missing decision lineage")
+    if config["method"] == "grpo" and (metrics["mixed_groups"] < 50 or metrics["mixed_tasks"] < 6):
+        raise GateError("GRPO requires at least 50 mixed groups across six tasks", mixed_groups=metrics["mixed_groups"],
+                        mixed_tasks=metrics["mixed_tasks"])
+    if config["method"] == "ppo":
+        critic = metrics["critic"]
+        assignment = defaultdict(set)
+        for item in critic["episode_folds"]:
+            assignment[item["task"], item["reset"]].add(item["fold"])
+        group_counts = Counter((item["task"], item["reset"]) for item in critic["episode_folds"])
+        fold_counts = Counter((task, fold) for (task, _), folds in assignment.items() for fold in folds)
+        if (len(critic["episode_folds"]) != s.EPISODES or len(assignment) != s.EPISODES // 4
+                or any(len(folds) != 1 for folds in assignment.values())
+                or set(group_counts.values()) != {4}
+                or fold_counts != {(task, fold): 4 for task in p.TASKS for fold in range(5)}
+                or {f["fold"] for f in critic["folds"]} != set(range(5))
+                or len(critic["folds"]) != 5 or critic["feature_passes"] != 1 or critic["solves"] != 5
+                or critic["features"] != critic["predictions"] or critic["predictions"] != metrics["decisions"]
+                or sum(f["held_out"] for f in critic["folds"]) != critic["predictions"]
+                or any(f["held_out"] <= 0 or f["train"] + f["held_out"] != critic["predictions"]
+                       or not stage_evidence.is_digest(f["head_sha256"]) for f in critic["folds"])
+                or not integer(critic["dimensions"], minimum=1)
+                or any(not stage_evidence.is_digest(critic[key]) for key in ("feature_sha256", "prediction_sha256"))
+                or any(not measured(critic[key]) or not 0 <= critic[key] <= 1 for key in ("brier", "prevalence_brier"))
+                or not measured(critic["raw_advantage_sd"]) or critic["raw_advantage_sd"] <= 0):
+            raise GateError("PPO critic has incomplete or invalid held-out evidence", critic=critic)
+    if not config["round"]:
+        if (metrics.get("accepted_steps") != 0 or metrics.get("attempted_steps") != 0
+                or metrics.get("gpu") != "L4" or not measured(metrics.get("gpu_seconds"))
+                or not 0 < metrics["gpu_seconds"] <= s.ZERO_SECONDS
+                or initialization["initialized_weights_sha256"] != metrics["movement"]["deployed_weights_sha256"]):
+            raise GateError("Stage 2 zero-step export differs from the initialized actor or its compute budget")
+        return
+    previous_seconds = 0. if parent is None else parent["metrics"]["gpu_seconds"]
+    exact_budget(metrics, previous_seconds=previous_seconds)
+    if metrics["cumulative_gpu_seconds"] != previous_seconds + metrics["gpu_seconds"]:
+        raise GateError("Stage 2 cumulative worker time disagrees with its linked round receipts")
+    events = metrics["updates"]
+    if (len(events) != s.STEPS or any(
+            ev["step"] != i or ev.get("accepted") is not True or not measured(ev.get("kl"))
+            or not 0 <= ev["kl"] <= s.SETTINGS["kl_ceiling"]
+            or (i < s.STEPS and ev["kl"] >= s.SETTINGS["kl_target"])
+            for i, ev in enumerate(events, 1))):
+        raise GateError("Stage 2 candidate audit evidence disagrees with the admitted step count")
+
+
+def check_initialization(evidence, method):
+    before, after = (evidence.get(key) for key in ("reference_weights_sha256", "initialized_weights_sha256"))
+    if (evidence.get("method") != method or not stage_evidence.is_digest(before) or before != after
+            or evidence.get("actions_bit_identical") is not True):
+        raise GateError("Stage 2 method initialization changed the actor weights, actions or commands",
+                        initialization=evidence)
+
+
+def zero_parity(summary, reference, candidate):
+    n = summary.get("planned_starts")
+    pair = summary["paired"].get(f"{reference} vs {candidate}")
+    labels = (reference, candidate)
+    if pair is None:
+        labels = (candidate, reference)
+        pair = summary["paired"].get(f"{candidate} vs {reference}", {})
+    table = pair.get("table", {})
+    both, a, b, neither = (table.get(key) for key in ("both_succeed", "only_a", "only_b", "both_fail"))
+    counts = [summary["arms"][arm] for arm in labels]
+    if (not integer(n, minimum=1) or not integer(summary.get("valid_starts"))
+            or summary["valid_starts"] != n or not integer(summary.get("voided_starts"))
+            or summary["voided_starts"] != 0 or not integer(pair.get("complete_pairs"))
+            or pair["complete_pairs"] != n or not integer(pair.get("incomplete_pairs"))
+            or pair["incomplete_pairs"] != 0
+            or any(not integer(item.get("successes")) or not integer(item.get("episodes"))
+                   or item["episodes"] != n for item in counts)
+            or not all(integer(cell) for cell in (both, a, b, neither))
+            or both + a + b + neither != n or counts[0]["successes"] != both + a
+            or counts[1]["successes"] != both + b or counts[0]["successes"] != counts[1]["successes"]):
+        raise GateError(f"Stage 2 A8 parity failed for {candidate}", comparison=pair, counts=counts)
+    return dict(passed=True, successes=both + a, discordant_starts=a + b, complete_pairs=n, table=table)
+
+
+def complete_practice(summary, expected_count):
+    if (summary.get("planned_starts") != expected_count or summary.get("valid_starts") != expected_count
+            or summary.get("voided_starts") != 0 or any(
+                not integer(item["episodes"]) or item["episodes"] != expected_count
+                or not integer(item["successes"]) or item["successes"] > expected_count
+                for item in summary["arms"].values())):
+        raise GateError("Stage 2 practice needs all locked starts and complete pairs")
+
+
+def collapse(summary, arm):
+    counts = summary["arms"]
+    n = summary["planned_starts"]
+    complete_practice(summary, n)
+    ref, wins = counts["v1"]["successes"], counts[arm]["successes"]
+    if 10 * (ref - wins) > n:
+        raise GateError(f"Stage 2 practice collapse gate failed for {arm}", v1_successes=ref, successes=wins, starts=n)
+    return dict(passed=True, successes=wins, v1_successes=ref, starts=n)
+
+
+def repeated_baseline(waves, summaries, expected=200):
+    first, second = waves
+    if first.keys() != second.keys() or len(first) != expected or any(
+            type(value) is not bool for wave in waves for value in wave.values()):
+        raise GateError("Stage 2 pilot v1 repetition is incomplete")
+    table = dict(both_succeed=0, only_a=0, only_b=0, both_fail=0)
+    cells = {(True, True): "both_succeed", (True, False): "only_a",
+             (False, True): "only_b", (False, False): "both_fail"}
+    for key in first:
+        table[cells[first[key], second[key]]] += 1
+    totals = [sum(wave.values()) for wave in waves]
+    if totals != [summary["arms"]["v1"]["successes"] for summary in summaries] or totals[0] != totals[1]:
+        raise GateError("Stage 2 repeated v1 totals disagree across pilot waves. Review before freezing rates.",
+                        successes=totals, table=table)
+    return dict(starts=expected, successes=totals, discordant_starts=table["only_a"] + table["only_b"], table=table)
+
+
+def dense_practice(summary, arm):
+    ref, good, bad = (summary["arms"][key]["successes"] for key in ("v1", arm, arm + ":bad"))
+    n = summary["planned_starts"]
+    return dict(collapse=10 * (ref - good) <= n, good_beats_bad=good > bad,
+                v1_successes=ref, good_successes=good, bad_successes=bad, starts=n)
+
+
+def final_admission(arms, practices):
+    by_arm = {arm["arm"]: arm for arm in arms}
+    if len(by_arm) != len(arms) or set(by_arm) != set(s.FINAL_ARMS) or by_arm["v1"]["sha256"] != p.V1_SHA256:
+        raise GateError("Stage 2 final requires v1 and all 25 seeded arms, including all Stage 1 anchors")
+    if set(practices or {}) != set(s.SEEDS):
+        raise GateError("Stage 2 final requires every analysis practice receipt")
+    for seed, summary in practices.items():
+        complete_practice(summary, 100)
+        scoped = {key: by_arm[key] for key in ("v1", *(f"{method}:{seed}" for method in s.SEEDED_METHODS))}
+        if {item["arm"]: item for item in summary["checkpoints"]} != scoped:
+            raise GateError("Stage 2 final practice must match the exact admitted checkpoints", seed=seed)
+        for label, arm in scoped.items():
+            if label == "v1":
+                continue
+            if not stage_evidence.is_digest(arm["sha256"]) or not stage_evidence.is_digest(arm["training_sha256"]):
+                raise GateError("Stage 2 final arm is missing checkpoint or training evidence", arm=label)
+            if label.partition(":")[0] in s.ANCHORS and (
+                    not arm.get("stage1") or any(not stage_evidence.is_digest(arm["stage1"].get(key)) for key in (
+                        "selection_sha256", "pool_sha256", "demo_pack_sha256", "practice_sha256", "gate_sha256"))):
+                raise GateError("Stage 2 final anchor is missing Stage 1 admission", arm=label)
+            if label.startswith(s.DENSE + ":") and (
+                    arm.get("display_label") != s.DENSE_LABEL
+                    or not stage_evidence.is_digest(arm.get("stage1_practice_sha256"))
+                    or arm.get("practice_gates", {}).get("collapse") is not True
+                    or arm.get("action_gate", {}).get("zero_update_bit_identical") is not True):
+                raise GateError("Stage 2 final RECAP-dense arm lacks verified descriptive practice evidence", arm=label)
+            collapse(summary, label)

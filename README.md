@@ -25,6 +25,22 @@ Every post-training method lands **1–4 points above v1**, and they agree in di
 No single difference is statistically conclusive: at this success rate, about 600 paired starts are needed to detect a
 5-point change. The gains concentrate on the three hardest tasks.
 
+## Stage 2 official comparison
+
+The user stopped the Stage 1 400-start final before completion and read no outcomes. The Stage 2 final will
+evaluate 26 arms on one common lock of 1,600 starts. Every arm of a start shares one container and its paired noise.
+
+| Arm | Checkpoints | Role |
+|---|---:|---|
+| v1 | 1 | Shared reference |
+| RFT | 5 | Admitted Stage 1 anchors |
+| SFT-continue | 5 | Admitted Stage 1 anchors at 1e-4, descriptive |
+| recap-dense (failed pre-registered gates) | 5 | Stage 2 fits at 1e-4, descriptive |
+| Flow-SDE GRPO | 5 | Stage 2 fits, confirmatory comparisons with v1 and RFT |
+| Flow-SDE PPO | 5 | Stage 2 fits, confirmatory comparisons with v1, RFT and GRPO |
+
+The full protocol, descriptive contrasts and cost estimates are in the [Stage 2 plan](experiments/05_comparison/PLAN.md#6-stage-2-flow-sde-grpo-and-ppo-with-a-cross-fitted-critic).
+
 ## Methods
 
 | File | Method | Idea in one line | Experiments |

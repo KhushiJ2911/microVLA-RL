@@ -236,6 +236,9 @@ def shared_source(config):
 
 
 def run_loop(args, *, collect=None, train=None):
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
     dsrl = args.mode == "dsrl"
     if train is None:
         train = run_modal_dsrl if dsrl else run_modal_posttrain

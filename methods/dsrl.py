@@ -279,6 +279,9 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--fixed-std", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args(argv)
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
     if args.out.exists():
         parser.error(f"{args.out} already exists")
     initialize(args.base, args.out, args.seed, fixed_std=args.fixed_std)

@@ -46,8 +46,8 @@ def group_advantages(rewards):
 class GroupedReplay(RolloutReplay):
     """Index complete four-replica groups and assign one advantage per episode."""
 
-    def __init__(self, directories, behavior_sha256, fields):
-        super().__init__(directories, "all")
+    def __init__(self, directories, behavior_sha256, fields, *, shard_order=None):
+        super().__init__(directories, "all", shard_order=shard_order)
         groups, mixed = defaultdict(list), Counter()
         self.advantages = np.zeros(len(self.shards), dtype=np.float32)
         for episode, path in enumerate(self.shards):
@@ -94,8 +94,8 @@ class GroupedReplay(RolloutReplay):
 class GroupReplay(GroupedReplay):
     cache_limit = 512 * 2**20
 
-    def __init__(self, directories, behavior_sha256):
-        super().__init__(directories, behavior_sha256, PACK_FIELDS)
+    def __init__(self, directories, behavior_sha256, *, shard_order=None):
+        super().__init__(directories, behavior_sha256, PACK_FIELDS, shard_order=shard_order)
         self.fields = ("images", "state", "tokens", *SDE_FIELDS, "chunk_seed")
         self.times = []
         for path in self.shards:
@@ -128,6 +128,7 @@ class FlowAudit:
             raise ValueError(f"Flow-SDE replay requires injection indices {sorted(expected)}. Found {sorted(observed)}.")
         tasks = np.repeat(replay.tasks, np.diff(replay.ends, prepend=0))
         indices = stratified_indices(zip(tasks, replay.times, strict=True), seed, require_minimum=not check_only)
+        self.indices = indices
         sampled = Counter(zip(tasks[indices], replay.times[indices], strict=True))
         self.coverage = {str(task): {f"{(policy.flow_steps - step) / policy.flow_steps:g}": count
                                     for (t, step), count in sorted(sampled.items()) if t == task}
@@ -173,7 +174,7 @@ class FlowAudit:
                 for i in sorted(indices.unique().tolist(), reverse=True)}
 
     @torch.no_grad()
-    def candidate(self, clip):
+    def candidate(self, clip, *, ratio_quantiles=False):
         log_ratio, kl, times, advantage = self.likelihoods()
         ratio = log_ratio.exp()
         s2 = torch.cat([record["s2"] for _, record, _, _, _ in self.batches])
@@ -183,6 +184,9 @@ class FlowAudit:
         metrics = dict(kl=kl.mean().item(), kl_by_time=self.by_time(kl, times, lambda x: x.mean().item()),
                        mean_displacement_sq_by_time=self.by_time(displacement_sq, times, lambda x: x.mean().item()),
                        **likelihood_stats(log_ratio, ratio, advantage, clip))
+        if ratio_quantiles:
+            p05, p50, p95 = ratio.quantile(ratio.new_tensor([.05, .50, .95])).tolist()
+            metrics.update(ratio_p05=p05, ratio_p50=p50, ratio_p95=p95)
         # Record action change even for a finite KL overshoot so the rejected step is diagnosable.
         squared, flips, counts = [], [], []
         for prefix, record, _, perturbation, (old_actions, old_gripper) in self.batches:
@@ -200,7 +204,7 @@ class FlowAudit:
         return metrics
 
 
-def check_replay(audit):
+def check_replay(audit, *, enforce=True):
     log_ratio, kl, times, _ = audit.likelihoods()
     error = log_ratio.expm1().abs()
     if not finite(log_ratio, error, kl):
@@ -212,7 +216,7 @@ def check_replay(audit):
                for time, count in counts.items()}
     metrics = dict(ratio_max_error=error.max().item(), kl_max=kl.max().item(), replay_kl_max=kl.max().item(),
                    checked_decisions=len(kl), replay_by_time=by_time, audit_task_time_counts=audit.coverage)
-    if not (metrics["ratio_max_error"] <= 1e-3 and metrics["replay_kl_max"] <= 1e-6):
+    if enforce and not (metrics["ratio_max_error"] <= 1e-3 and metrics["replay_kl_max"] <= 1e-6):
         raise ValueError(f"Flow-SDE replay gate failed: {metrics}")
     print(json.dumps(metrics), flush=True)
     return metrics

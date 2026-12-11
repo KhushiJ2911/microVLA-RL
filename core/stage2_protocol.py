@@ -1,0 +1,165 @@
+"""Canonical Stage 2 jobs, fit identities, and frozen evidence."""
+from hashlib import file_digest, sha256
+import json
+from pathlib import Path
+import random
+
+from core import protocols as p
+from core.stage2_layout import input_path
+from core.rollout import atomic_bytes
+
+
+METHODS = ("grpo", "ppo")
+ANCHORS = {"rft": "rft", "sft": "sft-continue"}
+DENSE = "recap-dense"
+DENSE_LABEL = "recap-dense (failed pre-registered gates)"
+SEEDED_METHODS = (*ANCHORS, DENSE, *METHODS)
+PILOT = 100
+SEEDS = p.ANALYSIS_SEEDS
+RATES = (1e-6, 3e-7, 3e-6)
+STEPS, ROLLOUT_BATCH, DEMO_BATCH, ROUND_SECONDS = 200, 48, 16, 1800
+ZERO_SECONDS = 120
+EPISODES = 800
+GENERATOR = dict(practice=2026121201, round2=2026121202, final=2026121203)
+SETTINGS = dict(steps=STEPS, max_attempts=STEPS, gpu="L4", round_seconds=ROUND_SECONDS,
+                full_seconds=2 * ROUND_SECONDS, rollout_batch=ROLLOUT_BATCH, demo_batch=DEMO_BATCH,
+                demo_weight=.25, clip=.10, kl_target=.01, kl_ceiling=.02, freeze="vision+prefix",
+                actor_precision="bf16-fm/fp32-likelihood", ema=.999, adamw="torch-defaults",
+                grad_norm=1., gamma=1., gae_lambda=.95, ridge=.001, folds=5,
+                rollout_sampler=p.stage_sde_settings(), deployment_sampler="euler")
+FINAL_ARMS = ("v1", *(f"{method}:{seed}" for seed in SEEDS for method in SEEDED_METHODS))
+
+
+def display_arm(arm):
+    method, sep, seed = arm.partition(":")
+    return DENSE_LABEL + sep + seed if method == DENSE else arm
+
+
+def digest(path):
+    with Path(path).open("rb") as file:
+        return file_digest(file, "sha256").hexdigest()
+
+
+def read_sealed(path):
+    path = Path(path)
+    raw = path.read_bytes()
+    record = json.loads(raw)
+    if raw != p.manifest_bytes(record) or record.get("sha256") != p.manifest_sha256(record):
+        raise ValueError(f"Invalid sealed receipt {path}")
+    return record
+
+
+def pin(path, record):
+    p.write_manifest(path, record)
+    sidecar = path.with_suffix(".sha256")
+    if not sidecar.exists():
+        atomic_bytes(sidecar, (digest(path) + "\n").encode())
+    read_pin(path)
+
+
+def read_pin(path):
+    record = read_sealed(path)
+    if path.with_suffix(".sha256").read_text().strip() != digest(path):
+        raise ValueError(f"Sidecar disagrees with {path}")
+    return record
+
+
+def prior_exclusions(stage1, phase_one, fresh_600, fresh_75):
+    stage1 = input_path(stage1)
+    phase_one, fresh_600, fresh_75 = map(input_path, (phase_one, fresh_600, fresh_75))
+    for path in phase_one.glob("**/manifest.json"):
+        input_path(path)
+    for name in json.loads(fresh_600.read_bytes()).get("source_manifests", {}):
+        input_path(phase_one / name)
+    historical = p.stage_exclusions(phase_one, fresh_600, fresh_75)
+    for name in (*p.STAGE_RNG, "locks.sha256"):
+        input_path(stage1 / (f"{name}.json" if name != "locks.sha256" else name))
+    first = p.read_stage_locks(stage1, exclusions=historical)
+    jobs = [*first["practice"]["jobs"], *first["final"]["jobs"],
+            *(job for pool in first["pools"]["pools"].values() for job in pool["jobs"])]
+    all_resets = sorted(set(historical[0]) | {job["init"][1] for job in jobs})
+    return p.seal_manifest(stage=2, amendment="A9", excluded_resets=all_resets, approved_removals=[],
+                           historical_resets=historical[0], historical_sources=historical[1],
+                           stage1_locks=p.stage_lock_file_digests(first))
+
+
+def generate_locks(exclusions):
+    used = set(exclusions["excluded_resets"])
+    noise_used = set()
+    common = dict(stage=2, exclusions_sha256=exclusions["sha256"], base_sha256=p.V1_SHA256,
+                  generator_sha256=digest(__file__))
+
+    def generate(rng, per_task, seed=None):
+        jobs = []
+        for task in p.TASKS:
+            for _ in range(per_task):
+                reset = rng.randrange(p.DEV_START, 2**32)
+                while reset in used:
+                    reset = rng.randrange(p.DEV_START, 2**32)
+                used.add(reset)
+                for replica in range(1 if seed is None else 4):
+                    noise = rng.getrandbits(64)
+                    while noise in noise_used:
+                        noise = rng.getrandbits(64)
+                    noise_used.add(noise)
+                    job = dict(suite=p.SUITE, task_id=task, init=["random", reset], noise_seed=noise,
+                               verify_reset=True, max_steps=p.EPISODE_LIMIT)
+                    if seed is not None:
+                        job.update(group_id=f"stage2:{seed}:{task}:{reset}", reset_seed=reset, replica_id=replica)
+                    jobs.append(job)
+        return jobs
+
+    rng = random.Random(GENERATOR["practice"])
+    practice = p.seal_manifest(**common, protocol="stage2-practice-v1", generator_seed=GENERATOR["practice"],
+                               jobs=generate(rng, 20))
+    rng = random.Random(GENERATOR["round2"])
+    pools = {str(seed): p.seal_manifest(**common, protocol="stage2-round2-v1", seed=seed, jobs=generate(rng, 20, seed))
+             for seed in (PILOT, *SEEDS)}
+    round2 = p.seal_manifest(**common, protocol="stage2-round2-pools-v1", generator_seed=GENERATOR["round2"],
+                             pools=pools)
+    prior_resets = sorted(used)
+    rng = random.Random(GENERATOR["final"])
+    jobs = generate(rng, 160)
+    audit_starts = [[task, reset] for task in p.TASKS for reset in rng.sample(
+        [job["init"][1] for job in jobs if job["task_id"] == task], p.STAGE_AUDIT_PER_TASK)]
+    final = p.seal_manifest(**common, protocol="stage2-final-v1", generator_seed=GENERATOR["final"],
+                            excluded_resets=prior_resets, jobs=jobs, audit_starts=audit_starts)
+    return dict(practice=practice, round2=round2, final=final)
+
+
+def lock_digests(locks):
+    return {f"{name}.json": sha256(p.manifest_bytes(locks[name])).hexdigest() for name in GENERATOR}
+
+
+def write_locks(directory, exclusions):
+    locks = generate_locks(exclusions)
+    for name, value in locks.items():
+        p.write_manifest(directory / f"{name}.json", value)
+    sidecar = directory / "locks.sha256"
+    data = p.stage_lock_sidecar(lock_digests(locks))
+    if not sidecar.exists():
+        atomic_bytes(sidecar, data)
+    elif sidecar.read_bytes() != data:
+        raise ValueError("Stage 2 locks disagree with their sidecar")
+    return locks
+
+
+def read_locks(directory, exclusions):
+    locks = {name: read_sealed(directory / f"{name}.json") for name in GENERATOR}
+    if (locks != generate_locks(exclusions)
+            or (directory / "locks.sha256").read_bytes() != p.stage_lock_sidecar(lock_digests(locks))):
+        raise ValueError("Stage 2 locks disagree with their exclusions, generator or sidecar")
+    return locks
+
+
+def fit_config(method, seed, lr, round_number):
+    if (method not in METHODS or type(seed) is not int or seed not in (PILOT, *SEEDS)
+            or lr not in RATES or type(round_number) is not int or round_number not in (0, 1, 2)
+            or (round_number == 0 and (seed, lr) != (PILOT, RATES[0]))):
+        raise ValueError("Invalid Stage 2 fit identity")
+    budget = {} if round_number else dict(steps=0, max_attempts=0, round_seconds=ZERO_SECONDS)
+    return dict(SETTINGS | budget, method=method, seed=seed, lr=lr, round=round_number)
+
+
+def fit_name(method, seed, lr):
+    return f"{method}-{seed}-{lr:.0e}"

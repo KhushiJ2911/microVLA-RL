@@ -211,6 +211,9 @@ def main(argv=None):
     parser.add_argument("--spend-cap", type=float, default=DEFAULT_CAP)
     argv = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(argv)
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
     args._stage_cli_argv = argv
     if args.practice:
         rows = [json.loads(line) for line in args.results.read_bytes().splitlines()]

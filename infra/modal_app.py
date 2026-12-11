@@ -245,21 +245,25 @@ def _rollout_runtime(config, folder):
     return "cpu", None, software_renderer
 
 
-def rollout_shard(policy_spec, jobs, record, success_only=False, config=RolloutConfig(), behavior_sha256=None):
+def rollout_shard(policy_spec, jobs, record, success_only=False, config=RolloutConfig(), behavior_sha256=None,
+                  mounted_sha256=None, entry_key=None):
     start = time.perf_counter()
     from core.rollout import Runner, VectorRunner, rollout_groups, shard_metadata
 
     if any("group_id" in job for job in jobs):
         rollout_groups(jobs)
+    if entry_key is not None:
+        claim_stage2_entry(entry_key)
     metadata = shard_metadata()
     with tempfile.TemporaryDirectory(prefix="rollout-egl-") as folder:
         device, settings, renderer = _rollout_runtime(config, folder)
         if config.gpu or config.num_envs > 1:
             runner = VectorRunner(policy_spec, device, config.num_envs, render_on_demand=config.render_on_demand,
-                                  render_env=settings, base_sha256=behavior_sha256)
+                                  render_env=settings, base_sha256=behavior_sha256, mounted_sha256=mounted_sha256)
             outputs = list(runner.run_many(jobs, record, success_only))
         else:
-            runner = Runner(policy_spec, device, render_on_demand=config.render_on_demand, base_sha256=behavior_sha256)
+            runner = Runner(policy_spec, device, render_on_demand=config.render_on_demand,
+                            base_sha256=behavior_sha256, mounted_sha256=mounted_sha256)
             try:
                 outputs = [runner.run(job, record, success_only) for job in jobs]
             finally:
@@ -267,6 +271,17 @@ def rollout_shard(policy_spec, jobs, record, success_only=False, config=RolloutC
     for row, _, _ in outputs:
         row.update(metadata)
     return outputs, time.perf_counter() - start, renderer
+
+
+def stage2_attempts(*, create=False):
+    return modal.Dict.from_name("microvla-stage2-attempts", create_if_missing=create)
+
+
+def claim_stage2_entry(key):
+    attempts = stage2_attempts(create=True)
+    if not attempts.put((key, "entry"), True, skip_if_exists=True):
+        raise RuntimeError("Unreconciled Stage 2 worker re-entry. The original reservation stays charged.")
+    return attempts
 
 
 def evaluation_shard(arms, bundles, config):
@@ -306,7 +321,7 @@ def _worker_signature(config):
     return dict(asdict(config), mujoco_gl="egl" if config.gpu else os.environ.get("MUJOCO_GL", "egl"))
 
 
-def _mount_policies(specs, folder):
+def _mount_policies(specs, folder, *, original=False):
     from core.policies import TINY_SPECS, checkpoint_digest, dsrl_digest, dsrl_paths, tiny_policy_spec, tiny_spec_parts
 
     arms, digests, bases, files = {}, {}, {}, []
@@ -322,9 +337,13 @@ def _mount_policies(specs, folder):
         if source not in bases:
             name = f"tiny-{len(bases)}.pt"
             target, mounted = folder / name, f"/checkpoints/{name}"
-            bases[source] = mounted, slim_checkpoint(source, target)
+            if original:
+                target, digest = source, checkpoint_digest(source)
+            else:
+                digest = slim_checkpoint(source, target)
+            bases[source] = mounted, digest, digest if original else checkpoint_digest(target)
             files.append((target, mounted))
-        mounted, base_digest = bases[source]
+        mounted, base_digest, mounted_digest = bases[source]
         worker_spec, digest = tiny_policy_spec(kind, mounted, beta), base_digest
         if noise_source is not None:
             name = f"noise-{len(arms)}.pt"
@@ -333,12 +352,15 @@ def _mount_policies(specs, folder):
             files.append((target, mounted))
             worker_spec = f"dsrl:{worker_spec}@{mounted}"
             digest = dsrl_digest(base_digest, checkpoint_digest(target))
-        arms[spec], digests[spec] = (worker_spec, base_digest), digest
+        if original and noise_source is not None:
+            raise ValueError("Stage 2 original mounts require one checkpoint per policy")
+        arms[spec], digests[spec] = (worker_spec, base_digest, mounted_digest), digest
     return arms, digests, files
 
 
 def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, max_containers,
-                   timeout=ROLLOUT_TIMEOUT, *, audit_video_keys=frozenset(), failure_video_keys=frozenset()):
+                   timeout=ROLLOUT_TIMEOUT, *, audit_video_keys=frozenset(), failure_video_keys=frozenset(),
+                   exact=None):
     from core.rollout import job_key
     from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name, stage_step
 
@@ -359,8 +381,13 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
         with reserve(spend_cap, estimated, app_name=remote_app.name) as receipt:
             with (nullcontext() if quiet else modal.enable_output()), remote_app.run(), stage_step():
                 assert_no_failure()
+                if exact is not None:
+                    for group_keys in keys:
+                        exact.submit(group_keys)
                 for outputs, duration, renderer in remote.starmap(calls, order_outputs=False):
                     if not outputs:
+                        if exact is not None:
+                            exact.invalidate("Empty training worker return")
                         raise RuntimeError("Modal returned an empty rollout shard")
                     durations.append(duration)
                     seconds += duration
@@ -371,6 +398,8 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                             raise ValueError("Rollout worker checkpoint disagrees with the submitted policy")
                         key = job_key(spec, row)
                         if key not in pending:
+                            if exact is not None:
+                                exact.invalidate("Unexpected or duplicate training worker return")
                             raise RuntimeError(f"Unexpected or duplicate Modal rollout result for {key}")
                         if key in audit_video_keys or (key in failure_video_keys and not row["success"]):
                             if not video:
@@ -380,7 +409,13 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                         prior = results.rows.get(key, {})
                         row.update(policy_spec=spec, modal_renderer=renderer, modal_worker=signature,
                                    modal_cost=prior.get("modal_cost", 0.) + share)
-                        results.commit(row, trajectory, video)
+                    if exact is not None:
+                        exact.receive(results, outputs)
+                    for row, trajectory, video in outputs:
+                        if exact is not None:
+                            results.commit(row)
+                        else:
+                            results.commit(row, trajectory, video)
                         episodes += 1
                         if not quiet:
                             print(f"{episodes}/{total} episodes", flush=True)
@@ -394,7 +429,8 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
 
 
 def collect_modal(results, spec, jobs, record=False, success_only=False, shard_size=10, *, quiet=False,
-                  config=RolloutConfig(), spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS):
+                  config=RolloutConfig(), spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS,
+                  original=False, expected_sha256=None, exact=None):
     from core.policies import RECAP_SPECS, TINY_SPECS, tiny_policy_spec, tiny_spec_parts
     from core.rollout import job_key, rollout_groups, same_shard
 
@@ -405,6 +441,8 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
     if min(shard_size, max_containers) < 1:
         raise ValueError("Shard size and maximum containers must be positive")
     signature = _worker_signature(config)
+    if exact is not None:
+        exact.recover(results)
     for job in jobs:
         row = results.rows.get(job_key(spec, job))
         if row is not None:
@@ -428,21 +466,33 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
     if not chunks:
         return
     with tempfile.TemporaryDirectory(prefix="microvla-modal-") as folder:
-        arms, digests, files = _mount_policies([spec], Path(folder))
-        worker_spec, base_digest = arms[spec]
+        arms, digests, files = (_mount_policies([spec], Path(folder), original=True) if original
+                                else _mount_policies([spec], Path(folder)))
+        worker_spec, base_digest, mounted_digest = arms[spec]
+        if original and base_digest != expected_sha256:
+            raise ValueError("Stage 2 collection mount disagrees with the admitted checkpoint")
 
         def build(remote_app):
             return rollout_function(remote_app, microvla_root(), None, config, max_containers=max_containers, files=files)
 
-        shards = [((worker_spec, chunk, record, success_only, config, base_digest),
-                   {job_key(spec, job) for job in chunk}) for chunk in chunks]
+        shards = []
+        for chunk in chunks:
+            keys = {job_key(spec, job) for job in chunk}
+            call = (worker_spec, chunk, record, success_only, config, base_digest, mounted_digest)
+            if exact is not None:
+                if len(keys) != 4:
+                    raise ValueError("Stage 2 training submits exactly one four-episode group per call")
+                submitted, _ = exact.paths(keys)
+                call += (("collection", str(submitted)),)
+            shards.append((call, keys))
         failure_video_keys = {job_key(spec, job) for job in jobs if job.get("_failure_video")}
         _collect_waves(results, shards, build, {worker_spec: (spec, digests[spec])},
-                       config, quiet, spend_cap, max_containers, failure_video_keys=failure_video_keys)
+                       config, quiet, spend_cap, max_containers, failure_video_keys=failure_video_keys, exact=exact)
 
 
 def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConfig(),
-                             spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS, stage=False):
+                             spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS, stage=False,
+                             original=False, expected_digests=None):
     from core.rollout import job_key, pending_evaluation
 
     if min(shard_size, max_containers) < 1:
@@ -455,7 +505,11 @@ def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConf
     if not pending:
         return
     with tempfile.TemporaryDirectory(prefix="microvla-modal-") as folder:
-        arms, digests, files = _mount_policies(dict.fromkeys(spec for spec, _ in pending[0]), Path(folder))
+        specs = dict.fromkeys(spec for spec, _ in pending[0])
+        arms, digests, files = (_mount_policies(specs, Path(folder), original=True) if original
+                                else _mount_policies(specs, Path(folder)))
+        if original and digests != expected_digests:
+            raise ValueError("Stage 2 evaluation mounts disagree with the admitted checkpoints")
 
         def build(remote_app):
             return rollout_function(remote_app, microvla_root(), None, config, max_containers=max_containers,
@@ -477,6 +531,9 @@ def main(policy: str, out: str, suite: str = "libero_spatial", tasks: str = "0-9
          render_every_step: bool = False, grpo_pilot: bool = False, record_images: bool = False,
          spend_cap: float = DEFAULT_CAP, max_containers: int = DEFAULT_MAX_CONTAINERS,
          sde_sigma_scale: float = .3, sde_times: str = "0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9"):
+    from core.stage2_layout import check_destination
+
+    check_destination(out)
     record = record or record_images
     if success_only_record and not record:
         raise ValueError("Combine --success-only-record with --record")

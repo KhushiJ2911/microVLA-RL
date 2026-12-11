@@ -313,6 +313,7 @@ def stage_collection_jobs(manifest, sampler):
     pilot = pool and manifest["seed"] == STAGE_SEEDS[0]
     return [dict(job, _stage_record=True, **settings[sampler],
                  **({"_progress": True} if pool else {}),
+                 **({"_verify_noise": True} if manifest.get("protocol") == "stage2-round2-v1" else {}),
                  **({"_failure_video": True, "video": True} if pilot else {})) for job in manifest["jobs"]]
 
 
@@ -382,6 +383,10 @@ def stage_cli(argv):
     sub.choices["stage-lock"].add_argument("--final-per-task", type=int, choices=(FINAL_PER_TASK,),
                                           default=FINAL_PER_TASK)
     args = parser.parse_args(argv)
+    if args.command == "stage-lock":
+        from core.stage2_layout import check_destination
+
+        check_destination(args.out)
     exclusions = stage_exclusions(args.recap_run, args.fresh_600, args.fresh_75)
     if args.command == "verify":
         locks = read_stage_locks(args.locks, exclusions=exclusions)
@@ -407,6 +412,9 @@ def main(argv=None):
     parser.add_argument("--recap-run", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
     lock = fresh_test_lock(args.recap_run)
     write_manifest(args.out, lock)
     print(f"Locked {len(lock['jobs'])} fresh starts in {args.out}")

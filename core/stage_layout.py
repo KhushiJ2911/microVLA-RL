@@ -13,6 +13,9 @@ def run_directory():
 
 
 def require_runner_output(out):
+    from core.stage2_layout import check_destination
+
+    check_destination(out)
     if (not os.environ.get("MICROVLA_STAGE1_STEP")
             and Path(out).expanduser().resolve().is_relative_to(protocols.REPO_ROOT / "runs/stage1")):
         raise ValueError("Stage 1 trial destinations require scripts/stage1_run.sh.")

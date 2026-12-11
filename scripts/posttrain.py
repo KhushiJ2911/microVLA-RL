@@ -260,9 +260,19 @@ def train(args):
                         logger.summary["recap"] = recap_metrics
                     state["recap"] = recap_metrics
                 if gates is not None and step == steps:
-                    state["gates"] = gates.measure(deployment(policy, ema, "cpu"), conditioned=conditioned)
+                    descriptive_dense = conditioned and getattr(args, "stage2_dense", False)
+                    gate_options = {"require_finite_commands": True} if descriptive_dense else {}
+                    state["gates"] = gates.measure(deployment(policy, ema, "cpu"), conditioned=conditioned,
+                                                   **gate_options)
+                    if descriptive_dense:
+                        deltas = [state["gates"].get(key) for key in ("mean_abs_action_delta_vs_v1",
+                                  "mean_abs_good_bad_action_delta", "mean_abs_good_null_action_delta")]
+                        if any(value is None or not math.isfinite(value) for value in deltas):
+                            raise GateFailure(out, "Nonfinite Stage 2 RECAP-dense action gate", state["gates"], step)
                     if conditioned and not state["gates"]["label_flip_passed"]:
-                        raise GateFailure(out, f"RECAP label flip is nonfinite or below {FLIP_THRESHOLD}", state["gates"], step)
+                        if not descriptive_dense:
+                            raise GateFailure(out, f"RECAP label flip is nonfinite or below {FLIP_THRESHOLD}",
+                                              state["gates"], step)
                     state["gates"]["passed"] = True
                     print(json.dumps(state["gates"], allow_nan=False), flush=True)
                 policy.save(path, state)
@@ -343,6 +353,9 @@ def main(argv=None):
                         default="disabled")
     parser.add_argument("--group", default="posttrain")
     args = parser.parse_args(argv)
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
     validate_training_args(parser, args)
     from core import stage_exclusions
     from methods.sft import output_lock

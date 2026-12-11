@@ -30,6 +30,9 @@ def compute():
 
 @stage_step("power")
 def write_report(out: str, spend_cap: float):
+    from core.stage2_layout import check_destination
+
+    check_destination(out)
     with reserve(spend_cap, TIMEOUT * RATE_PER_SECOND * MARGIN, app_name=APP_NAME) as receipt:
         with modal.enable_output(), app.run(), stage_step():
             assert_no_failure()

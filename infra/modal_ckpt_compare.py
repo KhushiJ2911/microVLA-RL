@@ -162,6 +162,9 @@ def pack_gate(path):
 
 
 def output_path(parser, requested):
+    from core.stage2_layout import check_destination
+
+    check_destination(requested)
     runs = ROOT / "runs"
     stage = ROOT / "runs/stage1"
     if ".." in requested.parts:

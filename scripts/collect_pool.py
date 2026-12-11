@@ -11,7 +11,6 @@ from infra.spend import DEFAULT_CAP, DEFAULT_MAX_CONTAINERS, stage_step
 from methods.recap import stage_recording
 
 
-@stage_step("collect-pool")
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     split = parser.add_mutually_exclusive_group(required=True)
@@ -29,7 +28,15 @@ def main(argv=None):
     stage_wandb.add_args(parser)
     argv = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(argv)
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
     args._stage_cli_argv = argv
+    with stage_step("collect-pool"):
+        return collect(args, parser)
+
+
+def collect(args, parser):
     args.sampler = args.sampler or ("euler" if args.practice else "flow-sde")
     if args.practice and args.sampler != "euler":
         parser.error("--practice requires Euler")

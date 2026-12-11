@@ -1,0 +1,51 @@
+"""Submit the Stage 2 power and cost table to one small CPU worker."""
+from math import isfinite
+from pathlib import Path
+
+from core import protocols as p
+from core.stage2_protocol import FINAL_ARMS
+from infra.modal_app import modal
+from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name
+
+
+TIMEOUT = 120
+RATE = (.0473 + .008 / 2) / 3600
+POWER_SOURCE = p.REPO_ROOT / "experiments/05_comparison/stage2_power.py"
+
+
+def validate(report):
+    rows = report["power"]
+    expected = {(n, q, tau, shared) for n in (400, 800, 1600) for q in (.10, .20, .30)
+                for tau in (0, 1, 2, 3.8, 5) for shared in (0., .5, 1.)}
+    if ((report["seeds"], report["df"], report["alpha"]) != (5, 4, .01)
+            or len(rows) != len(expected)
+            or {(row["n"], row["q"], row["tau_pp"], row["shared_fraction"]) for row in rows} != expected
+            or any(not 0 <= row[key] <= 1 for row in rows for key in ("null_rejection", "power_at_4pp"))
+            or any(not isfinite(row["mde_80_pp"]) or row["mde_80_pp"] < 0 for row in rows)
+            or len(report["cost"]) != 6
+            or any(row["final_episodes"] != len(FINAL_ARMS) * row["starts"] for row in report["cost"])):
+        raise ValueError("Invalid Stage 2 power report")
+
+
+def write_report(out, cap):
+    def compute():
+        from runpy import run_path
+        import time
+
+        start = time.perf_counter()
+        report = run_path("/opt/stage2_power.py")["report"]()
+        return report, time.perf_counter() - start
+
+    app = modal.App(stage_app_name("microvla-stage2-power"))
+    image = (modal.Image.debian_slim(python_version="3.12").pip_install("scipy==1.18.1")
+             .add_local_file(POWER_SOURCE, "/opt/stage2_power.py"))
+    worker = app.function(image=image, timeout=TIMEOUT, cpu=1, memory=512, retries=0,
+                          serialized=True, include_source=False)(compute)
+    with reserve(cap, TIMEOUT * RATE * MARGIN, app_name=app.name) as receipt:
+        with modal.enable_output(), app.run():
+            assert_no_failure()
+            report, seconds = worker.remote()
+        receipt(seconds * RATE)
+    validate(report)
+    p.write_manifest(Path(out), p.seal_manifest(**report, modal_compute=dict(worker_seconds=seconds,
+                                                                            estimated_usd=seconds * RATE)))

@@ -364,3 +364,80 @@ This runs one bench and one reserved random dev job for each arm. Check that the
 ```bash
 "$PY" -m pytest -q tests/test_policies.py tests/test_rollout.py tests/test_posttrain.py
 ```
+
+## Stage 2 comparison
+
+Run from the root of the `phase2-stage2` worktree. Supply a read-only Stage 1 artifact snapshot containing
+`pool-100`, `pool-0` through `pool-4` (including shard files and pilot failure videos), `rft-0` through
+`rft-4`, and `practice-0` through `practice-4`. The runner reads Stage 1's pinned locks and selection from the
+registry in this worktree by default. Use `--stage1-registry` for an independent snapshot of those files. Set
+`--recap-run`, `--fresh-600` and `--fresh-75` to the original phase-1 source manifests and locks if the
+defaults are unavailable. Paths into the live Stage 1 checkout are refused.
+
+```bash
+export PY=/absolute/path/to/project/.venv/bin/python
+export V1=/absolute/path/to/preregistered/v1.pt
+export DEMOS=/absolute/path/to/libero_cache_96
+export CAP=<approved-cumulative-USD-cap>
+bash scripts/stage2_run.sh all --max-parallel 3 --max-containers 64 \
+  --stage1-run /absolute/path/to/stage1-snapshot/runs/stage1 \
+  --recap-run /absolute/path/to/phase1-run \
+  --fresh-600 /absolute/path/to/fresh_lock_600.json \
+  --fresh-75 /absolute/path/to/fresh-lock-75-unused.json
+```
+
+Replace the cap placeholder with a number before running. `CAP` applies to cumulative workspace Modal compute.
+Each submission prints its reservation and the projected workspace total. Large waves reserve against the full
+per-container timeout, so projected spend may temporarily exceed the run's expected measured cost. Lower
+`--max-containers` if a smaller rollout wave fits under the approved cap. This does not affect start assignment.
+W&B uses the same credentials and Modal CPU uploader as Stage 1.
+
+Use `all` in an interactive terminal, or run each phase in order with the same input paths.
+
+1. `preflight` runs a Modal CPU power and cost calculation and `tests/test_stage2.py`. Review the reports in
+   `runs/stage2/preflight/` and enter `reviewed`.
+2. `locks` verifies the phase-1 and Stage 1 reset exclusions, then seals the new practice, round-2 and final jobs.
+3. `smoke` verifies the pilot pool and demos, records the Euler action-gate inputs, evaluates sampler parity,
+   exports the two zero-step checkpoints, and evaluates A8. It runs both 1e-6 trials through their own
+   round-2 collection, L4 fit and 200-start paired practice gate. Review `practice-smoke/summary.json`,
+   `zero-parity/summary.json`, the two trial directories under `fits/` and their `training.json` and
+   `operation.json` receipts. `smoke-resources.json` gives sampled aggregate runner process-tree RSS,
+   minimum free space on the run and temporary filesystems, bytes retained per collection and the disk
+   projection for the remaining 14 collections. Enter `reviewed` to release the rest of the pilot.
+4. `pilot` runs the four remaining trials and pairs them with v1 on the same practice lock.
+5. `freeze` checks the 200 paired v1 outcomes for equal totals before selecting rates and seals all six
+   scored trials and the paired v1 table. It publishes the trial table to W&B.
+6. `seeds` imports the RFT and SFT-continue anchors. It trains `recap-dense (failed pre-registered gates)`
+   through the Stage 1 trainer at 1e-4 in `runs/stage2/recap-dense/` and records v1, good and bad deployment
+   results on the Stage 1 seed practice starts. Then it runs the online recipes and evaluates all six arms
+   per seed on 100 Stage 2 practice starts. `--max-parallel` bounds concurrent seed workflows.
+7. `admission` rechecks exact-budget receipts, anchors, practice and frozen selection for all 26 final arms.
+8. `final` evaluates all 26 arms of each locked start on one 12 GiB Modal CPU worker. It verifies pairing
+   across all arms and publishes the 41,600 paired results,
+   void counts and preselected video audit under `runs/stage2/final/`.
+9. `analysis` writes `runs/stage2/analysis/analysis.json` and publishes the five-contrast Holm family,
+   descriptive contrasts for the offline anchors and RECAP-dense, online-vs-SFT estimates, and A2 metrics to W&B.
+
+The laptop keeps compressed rollout shards, recoverable group receipts and canonical evidence. Online
+fit clients mount the selected shards directly. Demo admission reproduces and verifies the frozen Stage 1 pack
+digest. Online L4 workers build and verify the same pack from mounted cache files and remove it after unpacking.
+RECAP-dense uses the existing Stage 1 packer and trainer with temporary packs and Stage 2 output paths.
+
+If a phase fails, wait for its active jobs to drain, then inspect `runs/stage2/failure.json`, its cited source
+receipt and `runs/stage2/logs/`. After resolving a recoverable problem, archive the failure record under the
+same run directory and rerun that phase with the same input paths. A cap increase or smaller concurrency
+setting can be supplied at re-entry. The runner reuses only hash-verified receipts and resumes incomplete
+final bundles under their original admission. Round-2 collection commits returned four-episode groups from
+durable receipts that bind the four shard hashes. Submitted groups with no return evidence block admission.
+Internal worker retries also require
+an unused atomic worker claim. An unreconciled fit or collection retains its spend reservation.
+
+W&B payloads are saved independently of upload status. With W&B credentials available to the local SDK, run
+`bash scripts/stage2_run.sh telemetry` to upload offline or journaled payloads and any available update events
+from interrupted online fits under their existing run IDs. This command can run while a Stage 2 failure record
+is present. It submits no training or evaluation jobs.
+
+```bash
+mv runs/stage2/failure.json "runs/stage2/failure-$(date -u +%Y%m%dT%H%M%SZ).json"
+bash scripts/stage2_run.sh <failed-phase> --max-parallel 3 --max-containers 64 <same-input-flags>
+```

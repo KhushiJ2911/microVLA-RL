@@ -34,12 +34,12 @@ class SpendBusy(SpendRefused):
 
 
 def stage_app_name(default, suffix=""):
-    name = os.environ.get("MICROVLA_STAGE1_STEP")
+    name = os.environ.get("MICROVLA_STAGE2_STEP") or os.environ.get("MICROVLA_STAGE1_STEP")
     return f"{name}{suffix}" if name else default
 
 
 def stage_failure_path():
-    value = os.environ.get("MICROVLA_STAGE1_FAILURE")
+    value = os.environ.get("MICROVLA_STAGE2_FAILURE") or os.environ.get("MICROVLA_STAGE1_FAILURE")
     return Path(value) if value else DEFAULT_STAGE_FAILURE
 
 
@@ -54,7 +54,7 @@ def stage_failure_record():
 
 def assert_no_failure():
     if failure := stage_failure_record():
-        raise SpendRefused(f"Stage 1 submission blocked by {failure}")
+        raise SpendRefused(f"Stage {2 if os.environ.get('MICROVLA_STAGE2_FAILURE') else 1} submission blocked by {failure}")
 
 
 def record_failure(error, *, phase=None, step=None, status=1):
@@ -63,13 +63,33 @@ def record_failure(error, *, phase=None, step=None, status=1):
     if stage_failure_record() is not None:
         return
     path = stage_failure_path()
-    phase = phase or os.environ.get("MICROVLA_STAGE1_PHASE")
-    state = os.environ.get("MICROVLA_STAGE1_STATE")
+    stage2 = os.environ.get("MICROVLA_STAGE2_FAILURE")
+    phase = phase or os.environ.get("MICROVLA_STAGE2_PHASE" if stage2 else "MICROVLA_STAGE1_PHASE")
+    state = os.environ.get("MICROVLA_STAGE2_STATE" if stage2 else "MICROVLA_STAGE1_STATE")
     step = Path(state).name if state else step or _stage_step.get()
+    evidence = {}
+    if stage2 and hasattr(error, "measurements"):
+        evidence["gate_measurements"] = error.measurements
+    if stage2 and state:
+        from hashlib import sha256
+
+        context = Path(state) / "failure-context.json"
+        if context.is_file():
+            evidence.update(json.loads(context.read_bytes()))
+            source = Path(evidence["source_receipt"])
+            if not source.is_file() and source.name == "training.json" and source.with_name("started.json").is_file():
+                source = source.with_name("started.json")
+                evidence["source_receipt"] = str(source)
+            if not source.is_file() and (state_path := Path(state) / "request.json").is_file():
+                source = state_path
+                evidence["source_receipt"] = str(source)
+            if source.is_file():
+                data = source.read_bytes()
+                evidence.update(source_receipt_sha256=sha256(data).hexdigest(), measurements=json.loads(data))
     try:
         with atomic_write(path, "w", overwrite=False) as file:
             json.dump(dict(phase=phase, step=step, status=status, error=str(error),
-                           time=datetime.now(timezone.utc).isoformat()), file, indent=2)
+                           time=datetime.now(timezone.utc).isoformat(), **evidence), file, indent=2)
             file.write("\n")
     except FileExistsError:
         pass  # Keep the first failure when children and the runner report concurrently.
@@ -78,7 +98,7 @@ def record_failure(error, *, phase=None, step=None, status=1):
 @contextmanager
 def stage_step(step=None, *, enabled=True):
     """Record errors at the Stage 1 command boundary or before a resource is released."""
-    name = step or _stage_step.get() or os.environ.get("MICROVLA_STAGE1_STEP")
+    name = step or _stage_step.get() or os.environ.get("MICROVLA_STAGE2_STEP") or os.environ.get("MICROVLA_STAGE1_STEP")
     if not enabled or name is None:
         yield
         return
@@ -355,7 +375,7 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
                                            pid=os.getpid(), app_name=app_name)
     if projected > cap:
         without_running = actual + completed_cost + (group_remainder(group) if group else 0) + estimate
-        if os.environ.get("MICROVLA_STAGE1_STEP") and running and without_running <= cap:
+        if (os.environ.get("MICROVLA_STAGE1_STEP") or os.environ.get("MICROVLA_STAGE2_STEP")) and running and without_running <= cap:
             raise SpendBusy("Waiting for active Modal reservations to clear")
         raise SpendRefused(f"Modal projected spend ${projected:.4f} exceeds cap ${cap:.2f} "
                            f"(compute ${actual:.4f}, next submission ${estimate:.4f})")
@@ -372,7 +392,10 @@ def reserve(cap, estimate, *, app_name=None):
     while True:
         assert_no_failure()
         try:
-            check(cap, estimate, reservation_id=key, app_name=app_name)
+            projected = check(cap, estimate, reservation_id=key, app_name=app_name)
+            if os.environ.get("MICROVLA_STAGE2_STEP"):
+                print(f"spend: {app_name}: reserve ${dollars(estimate):.4f}, "
+                      f"projected cumulative compute ${projected:.4f} of ${dollars(cap):.2f}", flush=True)
             break
         except SpendBusy as exc:
             print(f"spend: {exc}", file=sys.stderr, flush=True)
@@ -415,4 +438,4 @@ def reserve(cap, estimate, *, app_name=None):
                 audit_receipt(state, key, "shrunk" if charge < estimate else "increased", now, estimate, charge)
             close_group(state, now)
     if failure is not None:
-        raise SpendRefused(f"Stage 1 submission blocked by {failure}")
+        raise SpendRefused(f"Stage {2 if os.environ.get('MICROVLA_STAGE2_FAILURE') else 1} submission blocked by {failure}")

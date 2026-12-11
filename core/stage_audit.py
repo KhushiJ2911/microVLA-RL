@@ -33,12 +33,12 @@ def check_recordings(out, rows, audit_starts):
     return recorded
 
 
-def select_audit_episodes(rows, audit_starts, count, seed):
+def select_audit_episodes(rows, audit_starts, count, seed, *, methods=None):
     """Draw from the final result rows without reading the recorded clips."""
     if type(count) is not int or not 1 <= count <= MAX_PER_METHOD or type(seed) is not int:
         raise ValueError(f"Audit selection requires 1–{MAX_PER_METHOD} clips per method and an integer seed")
     tuned = sorted({row["method"] for row in rows if row["method"].endswith("-tuned")})
-    by_method = {method: [] for method in (*STAGE_METHODS, *tuned)}
+    by_method = {method: [] for method in ((*STAGE_METHODS, *tuned) if methods is None else methods)}
     for row in rows:
         if (row["method"] in by_method and row["success"] and not row["voided"]
                 and (row["task_id"], row["start"]) in audit_starts):
@@ -49,8 +49,8 @@ def select_audit_episodes(rows, audit_starts, count, seed):
                                   min(count, len(episodes)))]
 
 
-def selection_manifest(rows, audit_starts, run_id, results_sha256, count, seed):
-    selected = select_audit_episodes(rows, audit_starts, count, seed)
+def selection_manifest(rows, audit_starts, run_id, results_sha256, count, seed, *, methods=None):
+    selected = select_audit_episodes(rows, audit_starts, count, seed, methods=methods)
     episodes = [dict(method=row["method"], arm=row["arm"], seed=int(row["arm"].split(":")[1]),
                      task_id=row["task_id"], start=row["start"], recorded_video=row["video"],
                      video=f"episode-{i:04d}.mp4", video_sha256=row["video_sha256"])
@@ -69,7 +69,7 @@ def _has_clip(path, digest):
     return False
 
 
-def publish_audit_videos(out, rows, audit_starts, run_id, results_sha256, count, seed):
+def publish_audit_videos(out, rows, audit_starts, run_id, results_sha256, count, seed, *, methods=None):
     """The final evaluator holds the commits lock through selection and publication."""
     path = out / SELECTION_PATH
     if path.exists():
@@ -78,7 +78,7 @@ def publish_audit_videos(out, rows, audit_starts, run_id, results_sha256, count,
             raise ValueError(f"Audit selection is already frozen with different parameters: {path}")
     elif any(path.parent.glob("episode-*.mp4")):
         raise ValueError(f"Published audit clips already exist without their frozen selection: {path}")
-    manifest = selection_manifest(rows, audit_starts, run_id, results_sha256, count, seed)
+    manifest = selection_manifest(rows, audit_starts, run_id, results_sha256, count, seed, methods=methods)
     write_manifest(path, manifest)
     sync_directory(path.parent)
     sync_directory(out)
@@ -94,18 +94,19 @@ def publish_audit_videos(out, rows, audit_starts, run_id, results_sha256, count,
     return path
 
 
-def audit_report(out, rows, audit_starts, run_id, results_sha256, count, seed):
+def audit_report(out, rows, audit_starts, run_id, results_sha256, count, seed, *, methods=None):
     recorded = check_recordings(out, rows, audit_starts)
     path = out / SELECTION_PATH
     data = path.read_bytes()
     manifest = json.loads(data)
-    expected = selection_manifest(rows, audit_starts, run_id, results_sha256, count, seed)
+    expected = selection_manifest(rows, audit_starts, run_id, results_sha256, count, seed, methods=methods)
     if data != manifest_bytes(expected):
         raise ValueError(f"Audit selection disagrees with the final results: {path}")
     episodes = manifest["episodes"]
     if any(not _has_clip(path.parent / entry["video"], entry["video_sha256"]) for entry in episodes):
         raise ValueError(f"Missing or damaged published audit clips: {path.parent}")
     counts = Counter(entry["method"] for entry in episodes)
-    methods = (*STAGE_METHODS, *sorted({row["method"] for row in rows if row["method"].endswith("-tuned")}))
+    if methods is None:
+        methods = (*STAGE_METHODS, *sorted({row["method"] for row in rows if row["method"].endswith("-tuned")}))
     return dict(selection=str(SELECTION_PATH), selection_sha256=manifest["sha256"], starts=len(audit_starts),
                 recorded_episodes=recorded, selected_per_method={method: counts[method] for method in methods})

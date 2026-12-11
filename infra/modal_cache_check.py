@@ -201,6 +201,9 @@ def main(argv=None):
     parser.add_argument("--out", required=True, type=Path, help="JSON report outside runs/stage1")
     parser.add_argument("--spend-cap", required=True, type=float, help="cumulative Modal compute cap in USD")
     args = parser.parse_args(argv)
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
     v1 = args.v1.expanduser().resolve()
     manifest = (args.demo_cache.expanduser() / "manifest.json").resolve()
     out = args.out.expanduser().resolve()
