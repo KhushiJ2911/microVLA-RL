@@ -1,6 +1,7 @@
 """Policy adapters. Stored observations are CPU arrays; targets are in policy action units."""
 from collections import deque
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import asdict
 from hashlib import file_digest, sha256
 from inspect import signature
@@ -23,6 +24,19 @@ FLOW_SDE = dict(sigma_scale=0.3, times=tuple(i / 10 for i in range(1, 10)))
 SDE_FIELDS = ("x", "y", "mu_old", "s2", "logp_old", "t_index")
 RECAP_SPECS = ("recap:", "recap-bad:")
 TINY_SPECS = ("tiny:", *RECAP_SPECS, "recap-legacy:", "stage2-euler:")
+
+_feature_counts = ContextVar("feature_counts", default=None)
+
+
+@contextmanager
+def count_feature_rows(metrics):
+    """Count extractions across all CPU and CUDA policy reloads within one timed fit."""
+    counts = metrics["fit_feature_rows"] = dict(cpu=0, cuda=0)
+    token = _feature_counts.set(counts)
+    try:
+        yield
+    finally:
+        _feature_counts.reset(token)
 
 
 def tiny_spec_parts(spec):
@@ -242,7 +256,7 @@ class TinyVLA(Policy):
                            generator=generator, device=generator.device if generator else "cpu")
 
     @torch.inference_mode()
-    def act(self, batch, noise=None, generator=None, *, sde=None):
+    def act(self, batch, noise=None, generator=None, *, sde=None, record_features=False):
         from train import autocast
 
         if sde is not None:
@@ -252,6 +266,11 @@ class TinyVLA(Policy):
             return proposal, actions.cpu().numpy(), record
         if noise is None:
             noise = self.sample_noise(len(batch["state"]), generator)
+        if record_features:
+            with torch.autocast(self.device.type, enabled=False), self._sde_precision():
+                features, cache = self.feature_cache(batch)
+                proposal = self.euler_from_cache(noise, cache)
+                return proposal, self.commands(proposal).cpu().numpy(), dict(features=features)
         inputs = batch["images"], batch["state"], batch["tokens"]
         with autocast(self.device) if self._inference_amp else torch.autocast(self.device.type, enabled=False):
             proposal = self.adapter.predict_action_chunk({"tiny_inputs": inputs}, noise=noise.to(self.device),
@@ -327,6 +346,8 @@ class TinyVLA(Policy):
 
     @torch.no_grad()
     def feature_cache(self, batch):
+        if (counts := _feature_counts.get()) is not None:
+            counts[self.device.type] += len(batch["state"])
         inputs = batch["images"], batch["state"], batch["tokens"]
         if not self.model.layers:
             hidden, valid = self.model.embed_prefix(*inputs)

@@ -529,3 +529,14 @@ within ~0.3% (0.00789 vs 0.00789; 0.01019 vs 0.01017; 0.02026 vs 0.02027; GPU no
 - Freeze stopped on `zero-step rollout parity failed for sft-continue`: v1 vs the bit-identical 0-step export gave 147/1/1/51 on 200 pilot starts (148 vs 148 successes). S2g showed 0 differing tensors and bitwise-equal gate actions; rollout evaluation itself is not bitwise repeatable (181/200 identical action sequences on the same worker; v1 vs its own earlier run differed on 1 outcome).
 - User approved A8: pass = complete pairs, equal success counts, consistent table, bit-identical weights/gate actions still required. Discordant starts are recorded in selection.json and W&B (2 per method here: sft, rft, dense).
 - Sol S2h; Astra round 1 MUST-FIX (Modal .git stub in a test; int type checks on pair counters), round 2 PASS.
+
+## 2026-12-12 — S3h corrections before pilot
+
+Static review in `notes/briefs/astra_s3d_review_out.md` identified mistakes in the Euler update journal,
+timing totals, edit verification, feature accounting, nonfinite selection and editor movement measurement.
+The fixes separate minibatch and audit fields, derive totals from the journal, verify every recorded edit,
+reuse the action prefix pass, check all critic outputs and compare editors on fixed v1 inputs.
+The runner also checks the Stage 1 snapshot before paid work and schedules a guarded cross-worker replay
+of actual zero-step exports before training. The fixture suite exercises real policy calls and update transactions.
+No project code or Modal work ran during this edit. Independent review and Modal verification remain pending.
+The registered design in `experiments/05_comparison/PLAN.md` is unchanged.

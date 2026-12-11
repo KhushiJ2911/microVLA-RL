@@ -407,6 +407,7 @@ def test_runner_smoke_trials_are_counted_before_other_rates(tmp_path, monkeypatc
         pass
 
     async def workflows(seed, trials, *, earlier=()):
+        assert replay_checked
         calls.extend((method, seed, lr) for method, lr in trials)
         for method, lr in trials:
             p.write_manifest(obj.trial_dir(method, seed, lr) / "collection/storage.json",
@@ -418,6 +419,12 @@ def test_runner_smoke_trials_are_counted_before_other_rates(tmp_path, monkeypatc
         calls.append(("review", name))
         (tmp_path / "smoke.reviewed.json").touch()
 
+    replay_checked = []
+
+    async def replay():
+        replay_checked.append(True)
+
+    obj.cross_worker_replay = replay
     obj.step = obj.import_pool = obj.fit = obj.evaluation = obj.collect_euler_round1 = noop
     obj.workflows, obj.review = workflows, review
     p.write_manifest(tmp_path / "recordings/v1-euler-100/storage.json", p.seal_manifest(retained_bytes=100))
@@ -505,6 +512,21 @@ def test_stage1_work_still_records_failure(tmp_path, monkeypatch, stage_failure_
     assert json.loads(stage_failure_path.read_bytes())["error"] == "broken exclusions"
 
 
+def test_stage1_argument_errors_still_record_failure(tmp_path, monkeypatch):
+    from infra import modal_power, modal_progress, modal_tests
+
+    for i, launch in enumerate((lambda: p.main(["verify", "--stage", "1"]),
+                                lambda: p.main(["stage-lock", "--stage", "2", "--out", "unused"]),
+                                lambda: modal_power.main(["--out", "unused"]),
+                                lambda: modal_progress.main(["--spend-cap", "bad"]),
+                                lambda: modal_tests.cli(["--stage1-report", "unused", "--spend-cap", "bad"]))):
+        marker = tmp_path / f"failure-{i}.json"
+        monkeypatch.setattr(spend, "DEFAULT_STAGE_FAILURE", marker)
+        with pytest.raises(SystemExit) as failure:
+            launch()
+        assert failure.value.code == 2 and json.loads(marker.read_bytes())["status"] == 2
+
+
 def test_dense_fit_refuses_to_write_to_stage1(tmp_path, monkeypatch):
     from infra.modal_posttrain import run_modal_posttrain
 
@@ -578,9 +600,13 @@ def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch):
     monkeypatch.setattr(modal_stage2, "JOURNALS", SimpleNamespace(
         commit=lambda: commits.append(s.read_sealed(tmp_path / "fixture.json"))))
     monkeypatch.setattr(modal_stage2, "worker_sources", lambda: {})
+    monkeypatch.setattr(modal_stage2, "approved_worker_sources", lambda _: {})
+    monkeypatch.setattr(modal_stage2, "verify_worker_source", lambda _: "approved")
+    monkeypatch.setattr(modal_stage2, "stage2_cpu_runtime", lambda: {})
     monkeypatch.setattr(stage2_online, "train_round", train)
     key = ("fit", "fixture")
-    assert modal_stage2.fit_worker({}, 120, {}, key)[1] == b"checkpoint"
+    metrics, data = modal_stage2.fit_worker({"source_sha256": "approved"}, 120, {}, key)
+    assert data == b"checkpoint" and metrics["worker_source_sha256"] == "approved"
     with pytest.raises(RuntimeError, match="reservation stays charged"):
         modal_stage2.fit_worker({}, 120, {}, key)
     assert calls == [1] and [record["complete"] for record in commits] == [False, False, True]
@@ -676,6 +702,45 @@ def test_stop_during_journaling_archives_unsent_wave(tmp_path, monkeypatch, stag
             exact.recover(results)
 
 
+def test_partial_journal_is_unsent_but_remote_error_stays_unresolved(tmp_path, monkeypatch, stage_failure_path):
+    from contextlib import nullcontext
+    from core.rollout import Results
+    from core.stage2_collection import ExactGroups
+    from infra import modal_app
+
+    exact = ExactGroups(tmp_path)
+    original = exact.submit
+    groups = [{(i, replica) for replica in range(4)} for i in range(2)]
+    monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(modal_app, "modal", SimpleNamespace(
+        App=lambda name: SimpleNamespace(name=name, run=nullcontext)))
+
+    def submit(keys):
+        if keys == groups[1]:
+            raise OSError("journal unavailable")
+        original(keys)
+
+    def remote(*args, **kwargs):
+        raise RuntimeError("unknown submission outcome")
+
+    with Results(tmp_path) as results:
+        def wave():
+            modal_app._collect_waves(results, [((), keys) for keys in groups],
+                                     lambda _: SimpleNamespace(starmap=remote), {},
+                                     modal_app.RolloutConfig(), True, 1, 2, exact=exact)
+
+        monkeypatch.setattr(exact, "submit", submit)
+        with pytest.raises(OSError, match="journal unavailable"):
+            wave()
+        assert len(list((exact.directory / "unsent").glob("*/*.json"))) == 1
+        exact.recover(results)
+        monkeypatch.setattr(exact, "submit", original)
+        with pytest.raises(RuntimeError, match="unknown submission outcome"):
+            wave()
+        with pytest.raises(ValueError, match="Unaccounted"):
+            exact.recover(results)
+
+
 def test_exact_group_recovers_partial_commit_and_rejects_uncounted_attempt(tmp_path):
     from core.rollout import Results, job_key
     from core.stage2_collection import ExactGroups
@@ -715,8 +780,11 @@ def test_rollout_mounted_hash_checked_before_episode(monkeypatch):
 def test_preflight_requires_sft_and_every_gate_shard_before_submission(tmp_path):
     from core.stage2_data import check_stage1_snapshot
 
-    files = [tmp_path / f"sft-continue-{seed}" / name for seed in range(5)
+    files = [tmp_path / f"{recipe}-{seed}" / name for seed in s.SEEDS for recipe in s.ANCHORS.values()
              for name in ("latest.pt", "training.json")]
+    files.extend(tmp_path / f"practice-{seed}/summary.json" for seed in s.SEEDS)
+    files.extend(tmp_path / f"pool-{seed}" / name for seed in (s.PILOT, *s.SEEDS)
+                 for name in ("manifest.json", "collection.json", "results.jsonl", "collection-manifest.json"))
     gate = tmp_path / "gate-decisions"
     files.extend(gate / name for name in ("manifest.json", "collection.json", "results.jsonl",
                                           "shards/first.npz", "shards/last.npz"))
@@ -734,6 +802,28 @@ def test_preflight_requires_sft_and_every_gate_shard_before_submission(tmp_path)
         with pytest.raises(ValueError, match="Missing Stage 1 snapshot"):
             asyncio.run(obj.preflight())
         saved.rename(path)
+
+
+def test_snapshot_checks_recording_and_each_seed_lineage(tmp_path, monkeypatch):
+    from core import stage2_data as data
+
+    locks = dict(practice={}, pools=dict(pools={str(seed): seed for seed in (s.PILOT, *s.SEEDS)}))
+    monkeypatch.setattr(data, "stage_recording", lambda *args: ([], {"sha256": "gate"}))
+    pools, anchors = [], []
+
+    def pool(directory, seed):
+        assert directory == tmp_path / f"pool-{seed}"
+        pools.append(seed)
+        return seed
+
+    monkeypatch.setattr(data, "round1_index", pool)
+    monkeypatch.setattr(data, "import_anchor", lambda root, locks, selection, seed, index, method:
+                        anchors.append((seed, index, method)))
+    with pytest.raises(ValueError, match="gate recording"):
+        data.verify_stage1_snapshot(tmp_path, locks, dict(gate_recording_sha256="other"))
+    data.verify_stage1_snapshot(tmp_path, locks, dict(gate_recording_sha256="gate"))
+    assert pools == [s.PILOT, *s.SEEDS]
+    assert anchors == [(seed, seed, method) for seed in s.SEEDS for method in s.ANCHORS]
 
 
 def test_dense_and_rollout_workers_reject_late_source_and_lock_edits(tmp_path, monkeypatch):
@@ -808,6 +898,21 @@ def test_round2_pairing_and_replay_are_independent_of_checkpoint_filenames(tmp_p
 
     trials = [receipt("a"), receipt("a", "b", "c"), receipt("a", "b")]
     verify_collection_pairing(trials)
+    from core.rollout import chunk_seed
+    from core.stage2_euler_data import edit_hashes
+
+    job = dict(suite=p.SUITE, task_id=0, init=["random", 42], noise_seed=3)
+    for trial, producer in zip(trials[1:], ("expo", "expo-ft"), strict=True):
+        trial["producer"] = producer
+        row, = trial["pairing"]
+        row["edit_noise_sha256"] = edit_hashes(chunk_seed(job, i) for i in range(len(row["noise_sha256"])))
+    verify_collection_pairing(trials)
+    edits = trials[1]["pairing"][0]["edit_noise_sha256"]
+    for index in (1, 2):
+        saved, edits[index] = edits[index], "0" * 64
+        with pytest.raises(ValueError, match="edit noise"):
+            verify_collection_pairing(trials)
+        edits[index] = saved
     with pytest.raises(ValueError, match="settled hashes or noise"):
         verify_collection_pairing([*trials, receipt("a", "d")])
     with pytest.raises(ValueError, match="settled hashes or noise"):
@@ -910,6 +1015,8 @@ def test_fixture_attempts_adopt_only_success_bound_to_request(tmp_path):
                   source_tree_sha256="fixture", pytest_args=invocation["pytest_args"],
                   executed_tests=invocation["required_tests"])
     assert "tests/test_expo.py::test_real_zero_step_production_reload_and_task_keys[expo-ft]" in values["executed_tests"]
+    for method in s.EULER_METHODS:
+        assert f"tests/test_expo.py::test_run_updates_accept_journal_and_reject[{method}]" in values["executed_tests"]
     for i, change in enumerate((dict(executed_tests=[]), dict(executed_tests=values["executed_tests"][:-1]),
                                 dict(pytest_args=["--collect-only"]), dict(pytest_args=["-k", "ppo"]))):
         report = p.seal_manifest(**(values | change), exit_code=0)
@@ -1185,6 +1292,45 @@ def test_exact_component_counts_and_no_dsrl_resampling():
                     dict(component_seconds={"noise_head": 1801.})):
         with pytest.raises(gates.GateError, match="one-pass budget"):
             gates.euler_component_budget(values | changes, config)
+
+
+def test_fractional_component_journal_through_round_admission():
+    import math
+
+    config = s.fit_config("expo", 0, 1e-4, 1)
+    digest = "a" * 64
+    components = dict.fromkeys(("base", "actor", "twin_q", "target_q"), digest)
+    recording = dict(behavior_sha256=p.V1_SHA256, recording_sha256=digest, sampler="euler", producer="v1",
+                     episodes=800, decisions=13000)
+    demos = dict(demo_episode_ids=[1], demo_pack_sha256=digest, demo_cache_admission="content")
+    inputs = dict(config=config, recording=recording, source_sha256=digest,
+                  actor_sha256=p.V1_SHA256, behavior_sha256=p.V1_SHA256,
+                  demos=demos, gate_pack_sha256=digest, gate_keys_sha256=digest)
+    init = dict(method="expo", initialized_components=components, reference_components=components,
+                initialized_weights_sha256=digest, reference_weights_sha256=digest,
+                actions_bit_identical=True, gate_keys_sha256=digest)
+    replay = p.seal_manifest(method="expo", components=components, checked_decisions=512,
+                             task_counts={str(i): 51 + (i < 2) for i in p.TASKS},
+                             actions_and_commands_replayed=True, ratio_max_error=0., kl_max=0., **recording)
+    events = [dict(step=i, accepted=True, accepted_steps=i, kl=.001,
+                   component_seconds=dict(editor=.0012345 + i * 1e-8, twin_q=.0023),
+                   component_grad_norm=dict(editor=.5, twin_q=.8)) for i in range(1, 201)]
+    totals = gates.component_totals(events, config["components"])
+    assert totals["twin_q"] == math.fsum([.0023] * 200)
+    motion = dict(decisions=64, ema_mean_abs_action_delta_vs_v1=.01, raw_mean_abs_action_delta_vs_v1=.02,
+                  frozen_base_tensors_identical=True, ema=dict(parent_delta=.01))
+    metrics = budget(**demos, initialization=init, replay=replay, deployment_components=components,
+                     worker_source_sha256=digest,
+                     decisions=13000, unique_decisions=9600, effective_passes=9600/13000, unique_demo_frames=900,
+                     audit_decision_indices_sha256=digest, movement=motion, updates=events,
+                     component_steps=dict(editor=200, twin_q=200), component_seconds=totals, cumulative_gpu_seconds=1799.)
+    receipt = json.loads(json.dumps(dict(status="admitted", inputs=inputs, metrics=metrics, checkpoint_sha256=digest)))
+    gates.admitted_round(receipt, inputs)
+    with pytest.raises(gates.GateError, match="approved worker source"):
+        gates.admitted_round(dict(receipt, metrics=dict(metrics, worker_source_sha256="b" * 64)), inputs)
+    receipt["metrics"]["component_seconds"]["editor"] = math.nextafter(totals["editor"], math.inf)
+    with pytest.raises(gates.GateError, match="component timings"):
+        gates.admitted_round(receipt, inputs)
 
 
 def test_800_start_power_and_cost_register_shared_collection_only_once():

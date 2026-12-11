@@ -1,6 +1,6 @@
 """Fail-closed Stage 2 fit, practice and final admission rules."""
 from collections import Counter, defaultdict
-from math import isfinite
+from math import fsum, isfinite
 from pathlib import Path
 
 from core import protocols as p, stage2_protocol as s, stage_evidence
@@ -102,6 +102,9 @@ def admitted_round(receipt, expected, *, parent=None):
     if receipt.get("inputs") != expected or receipt.get("status") != "admitted":
         raise GateError("Stage 2 fit receipt is uncommitted, failed or has changed inputs")
     config, metrics = expected["config"], receipt["metrics"]
+    if (not stage_evidence.is_digest(expected.get("source_sha256"))
+            or metrics.get("worker_source_sha256") != expected["source_sha256"]):
+        raise GateError("Stage 2 fit source differs from the approved worker source")
     behavior_identity(config, expected["behavior_sha256"], expected["actor_sha256"], expected["recording"], parent)
     if parent and expected["parent_sha256"] != parent["sha256"]:
         raise GateError("Stage 2 round-1 compute receipt changed")
@@ -196,9 +199,14 @@ def admitted_round(receipt, expected, *, parent=None):
                or any(not measured(value) or value < 0 for field in ("component_seconds", "component_grad_norm")
                       for value in event[field].values()) for event in events):
             raise GateError("Stage 2 Euler transaction journal is missing component evidence")
-        if any(metrics["component_seconds"][name] != sum(event["component_seconds"][name] for event in events)
-               for name in components):
+        if metrics["component_seconds"] != component_totals(events, components):
             raise GateError("Stage 2 Euler component timings disagree with the transaction journal")
+
+
+def component_totals(events, components):
+    # A rejected step can stop before any backward pass. Admission requires complete events above.
+    return {name: fsum(event.get("component_seconds", {}).get(name, 0.) for event in events)
+            for name in components}
 
 
 def euler_component_budget(metrics, config):

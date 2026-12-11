@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 
 from core import protocols as p, stage2_protocol as s, stage_evidence
 from core.policies import read_tiny, tiny_policy_spec
-from core.rollout import Results
+from core.rollout import Results, chunk_seed
+from core.stage2_euler_data import edit_hashes
 from core.stage2_layout import input_path
 from methods.recap import pack_gate_decisions, stage_recording
 from methods.sft import pack_subset
@@ -17,14 +18,19 @@ S1_DEMOS_PER_TASK = 5
 
 
 def check_stage1_snapshot(root):
-    """Check the SFT anchors and dense gate recording before launching preflight workers."""
+    """Refuse missing Stage 1 inputs before reading any checkpoint or submitting a worker."""
     def require(path):
         if not input_path(path).is_file():
             raise ValueError(f"Missing Stage 1 snapshot file {path}")
 
     for seed in s.SEEDS:
-        for name in ("latest.pt", "training.json"):
-            require(root / f"sft-continue-{seed}" / name)
+        for recipe in s.ANCHORS.values():
+            for name in ("latest.pt", "training.json"):
+                require(root / f"{recipe}-{seed}" / name)
+        require(root / f"practice-{seed}/summary.json")
+    for seed in (s.PILOT, *s.SEEDS):
+        for name in ("manifest.json", "collection.json", "results.jsonl", "collection-manifest.json"):
+            require(root / f"pool-{seed}" / name)
     gate = root / "gate-decisions"
     for name in ("manifest.json", "collection.json", "results.jsonl", "collection-manifest.json"):
         require(gate / name)
@@ -36,6 +42,19 @@ def check_stage1_snapshot(root):
         if Path(name).name != name or not name.endswith(".npz"):
             raise ValueError("Invalid Stage 1 gate-decisions shard path")
         require(gate / "shards" / name)
+
+
+def verify_stage1_snapshot(root, locks, selection):
+    """Use the same Stage 1 recording and anchor admissions as the later imports."""
+    gate = root / "gate-decisions"
+    _, receipt = stage_recording(gate, locks["practice"])
+    if receipt["sha256"] != selection["gate_recording_sha256"]:
+        raise ValueError("Stage 1 gate recording differs from the frozen selection")
+    for seed in (s.PILOT, *s.SEEDS):
+        pool = round1_index(root / f"pool-{seed}", locks["pools"]["pools"][str(seed)])
+        if seed in s.SEEDS:
+            for method in s.ANCHORS:
+                import_anchor(root, locks, selection, seed, pool, method)
 
 
 def recording_index(episodes, receipt, lock):
@@ -119,7 +138,15 @@ def verify_collection_pairing(receipts):
             key = row["task"], row["reset"], row["replica"]
             metadata = dict(row)
             noise = metadata.pop("noise_sha256", None)
+            edits = metadata.pop("edit_noise_sha256", None)
             if key in trial or not isinstance(noise, list) or not noise or not all(map(stage_evidence.is_digest, noise)):
+                raise ValueError(error)
+            if receipt.get("producer") in ("expo", "expo-ft", "v1"):
+                job = dict(suite=p.SUITE, task_id=row["task"], init=["random", row["reset"]],
+                           noise_seed=row["noise_seed"])
+                if edits != edit_hashes(chunk_seed(job, i) for i in range(len(noise))):
+                    raise ValueError("Stage 2 edit noise disagrees with the registered stream")
+            elif edits is not None:
                 raise ValueError(error)
             trial[key] = metadata, noise
         if len(trial) != s.EPISODES or (trials and trial.keys() != trials[0].keys()):

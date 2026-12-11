@@ -9,6 +9,16 @@ from torch.nn import functional as F
 EDIT_BOUND = .05
 
 
+class NonfiniteCandidate(ValueError):
+    pass
+
+
+def checked(*values):
+    if not torch.stack([torch.isfinite(value).all() for value in values]).all().item():
+        raise NonfiniteCandidate("Nonfinite EXPO candidate or critic output")
+    return values[0]
+
+
 def head(features, outputs):
     model = nn.Sequential(nn.Linear(features + 35, 128), nn.SiLU(),
                           nn.Linear(128, 128), nn.SiLU(), nn.Linear(128, outputs))
@@ -52,9 +62,10 @@ class TwinQ(nn.Module):
 
 
 def select_action(editor, critics, features, base, eta):
-    edit, _, unit = editor.sample(features, base, eta)
+    edit, density, unit = editor.sample(features, base, eta)
+    checked(base, edit, unit, density)
     scores = critics(torch.cat((features, features)), torch.cat((base, edit)))
-    twin_scores = torch.stack(scores.chunk(2), dim=1)
+    twin_scores = torch.stack(checked(scores).chunk(2), dim=1)
     conservative = twin_scores.amin(dim=-1)
     winner = conservative[:, 1] > conservative[:, 0]
     selected = torch.where(winner[:, None, None], edit, base)

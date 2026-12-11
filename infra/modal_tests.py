@@ -100,7 +100,10 @@ def cli(argv=None):
     parser.add_argument("--spend-cap", type=float, required=True, help="cumulative Modal compute cap in USD")
     parser.add_argument("--stage1-report", type=Path, help="require Stage 1 passes and write preflight evidence")
     parser.add_argument("--stage2-report", type=Path, help="write isolated Stage 2 fixture evidence")
-    args, pytest_args = parser.parse_known_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    reporting = any(arg.partition("=")[0] in ("--stage1-report", "--stage2-report") for arg in argv)
+    with stage_step("tests" if reporting else None):
+        args, pytest_args = parser.parse_known_args(argv)
     from core.stage2_layout import check_destination
 
     if args.stage1_report is not None:

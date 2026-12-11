@@ -1,0 +1,3 @@
+# Review S3f (commit 1efe34d): fixes for notes/briefs/astra_s3b_review_out.md
+Read-only reviewer. You MAY read files with cat/sed/rg/ls/git show/git diff; do NOT execute project code (python, pytest, modal). Non-interactive: don't ask questions. Other coders are editing the working tree right now, so review the COMMITTED state: `git show 1efe34d:<path>`, `git diff bd006be..1efe34d`. Follow notes/INTEGRITY.md.
+Check each S3b must-fix is truly fixed and tested, no regressions to Stage 1 behaviour/tests, no Modal crash risks, fairness intact. Rank must-fix with file:line and concrete fix. End with exactly one line: VERDICT: PASS or VERDICT: MUST-FIX.

@@ -1,7 +1,9 @@
 """Validation for the FP32 Euler rollout records."""
+from hashlib import sha256
+
 import numpy as np
 
-from core.rollout import GROUP_FIELDS, SETTLED_FIELDS, chunk_seed, edit_seed
+from core.rollout import GROUP_FIELDS, SETTLED_FIELDS, chunk_seed, edit_draw, edit_seed
 
 
 OBS = ("images", "state", "tokens")
@@ -10,6 +12,10 @@ COMMON = (*OBS, "task_id", "features", "base_prefix", "selected_prefix", "execut
 LATENT = ("z", "mean_old", "log_std_old", "logp_old")
 EDIT_KEYS = ("edit_seed", "edit_noise_sha256")
 EDIT = ("edited_prefix", "twin_scores", "winner", "unit_edit")
+
+
+def edit_hashes(seeds):
+    return [sha256(edit_draw(edit_seed(seed)).numpy().tobytes()).hexdigest() for seed in seeds]
 
 
 def validate_shard(data, job, row, producer):
@@ -62,6 +68,10 @@ def validate_shard(data, job, row, producer):
         if (not np.array_equal(winner, conservative[:, 1] > conservative[:, 0])
                 or not np.array_equal(selected, data["selected_prefix"])):
             raise ValueError("EXPO recording disagrees with its candidate selection")
-    if producer != "dsrl" and not np.array_equal(
-            data["edit_seed"], np.asarray([edit_seed(seed) for seed in seeds], dtype=np.uint64)):
-        raise ValueError("Euler edit keys disagree with the locked base stream")
+    if producer != "dsrl":
+        if not np.array_equal(data["edit_seed"], np.asarray([edit_seed(seed) for seed in seeds], dtype=np.uint64)):
+            raise ValueError("Euler edit keys disagree with the locked base stream")
+        realized = data["edit_noise_sha256"].tolist()
+        if realized != edit_hashes(seeds):
+            raise ValueError("Euler edit noise hashes disagree with their registered keys")
+        return realized

@@ -10,8 +10,9 @@ from core import protocols as p, stage2_evidence as gates, stage2_protocol as s
 from core.common import MICROVLA_REFERENCE_SOURCES, microvla_root
 from core.rollout import atomic_bytes
 from core.stage2_layout import input_path
-from infra.modal_app import claim_stage2_entry, modal
-from infra.modal_sft import CPU, CPU_RATE, MEMORY_MIB, MEMORY_RATE, GPU_RATES, training_image
+from core.stage_test_evidence import verify_worker_source
+from infra.modal_app import claim_stage2_entry, image_for, modal, stage2_cpu_runtime
+from infra.modal_sft import CPU, CPU_RATE, MEMORY_MIB, MEMORY_RATE, GPU_RATES
 from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name
 from methods.sft import output_lock
 
@@ -54,15 +55,17 @@ def fit_worker(inputs, limit, source_files, entry_key):
     started = time.perf_counter()
     claim_stage2_entry(entry_key)
     metrics = dict(gpu="L4")
-    from methods.stage2_online import train_round
-
     with TemporaryDirectory(prefix="stage2-worker-") as folder:
         path = Path(folder) / "latest.pt"
         checkpoint = None
         try:
-            if worker_sources() != source_files:
+            verified = verify_worker_source(source_files)
+            sources = worker_sources()
+            if verified != inputs["source_sha256"] or sources != approved_worker_sources(source_files):
                 raise gates.GateError("Stage 2 L4 worker source digest mismatch")
-            metrics["worker_sources"] = source_files
+            from methods.stage2_online import train_round
+
+            metrics.update(worker_sources=sources, worker_source_sha256=verified)
             events = []
             commit_events(entry_key, events)
 
@@ -72,6 +75,7 @@ def fit_worker(inputs, limit, source_files, entry_key):
                 events.append(event)
                 commit_events(entry_key, events)
 
+            metrics["cpu_inference"] = stage2_cpu_runtime()
             train_round(inputs, ASSETS, path, started, limit, metrics, record_event=record_event)
             commit_events(entry_key, events, complete=True)
             checkpoint = path.read_bytes()
@@ -91,14 +95,7 @@ def fit_worker(inputs, limit, source_files, entry_key):
 
 
 def training_image_for(inputs, assets, source_files):
-    root = microvla_root()
-    image = (training_image(root, ("torchvision", "lerobot", "gymnasium", "opencv-python-headless", "scipy"),
-                            source_files=source_files)
-             .apt_install("libglib2.0-0")
-             .env({"OPENBLAS_NUM_THREADS": "2", "OMP_NUM_THREADS": "2"})
-             .add_local_python_source(*MODULES))
-    for path in MICROVLA_REFERENCE_SOURCES:
-        image = image.add_local_file(root / path, f"/opt/microvla/{path}")
+    image = image_for(microvla_root(), None, source_files=source_files)
     for key in ("v1.pt", "actor.pt", "gate.npz", "gate-keys.json"):
         image = image.add_local_file(assets[key], str(ASSETS / key))
     if inputs["recording"]:
@@ -174,7 +171,7 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                                                               app=app.name, worker_sources=sources,
                                                               worker_entry=list(entry)))
                 assert_no_failure()
-                metrics, checkpoint = worker.remote(inputs, limit, sources, entry)
+                metrics, checkpoint = worker.remote(inputs, limit, source_files, entry)
             charge(metrics["gpu_seconds"] * RATE)
 
         metrics["cumulative_gpu_seconds"] = metrics["gpu_seconds"] + (parent["metrics"]["gpu_seconds"] if parent else 0.)
@@ -184,7 +181,7 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
         try:
             if checkpoint is None:
                 raise gates.GateError(metrics.get("error", "Stage 2 worker returned no checkpoint"))
-            if metrics.get("worker_sources") != sources:
+            if metrics.get("worker_sources") != sources or metrics.get("worker_source_sha256") != inputs["source_sha256"]:
                 raise gates.GateError("Stage 2 worker result has different source identity")
             gates.admitted_round(result, inputs, parent=parent)
         except gates.GateError as exc:

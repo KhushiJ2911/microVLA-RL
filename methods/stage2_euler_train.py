@@ -118,12 +118,10 @@ class DeploymentGate:
         # Match the original ActionGates noise and batch shape.
         self.noise = v1.sample_noise(64, torch.Generator().manual_seed(GATE_SEED))
         self.reference = self.measure(v1)
-        self.v1_features = None
-        self.v1 = v1
 
     @torch.inference_mode()
     def measure(self, policy, *, zero=False):
-        proposals, commands, actor_values, bases, winners = [], [], [], [], []
+        proposals, commands, actor_values, bases, winners, features = [], [], [], [], [], []
         for start in range(0, 64, 8):
             rows = slice(start, start + 8)
             obs = {name: data[rows] for name, data in self.obs.items()}
@@ -132,20 +130,17 @@ class DeploymentGate:
                 tasks, eta = self.tasks[rows], self.eta[rows]
                 proposal, action, values = policy.act(obs, noise=noise, task_ids=tasks, edit_noise=eta, record=True)
                 bases.append(values["base_prefix"])
-                if policy.name == "expo-ft":
-                    if self.v1_features is None:
-                        self.v1_features = torch.cat([self.v1.features({key: value[i:i + 8]
-                                                                       for key, value in self.obs.items()})
-                                                       for i in range(0, 64, 8)])
-                    if not bitwise(values["features"], self.v1_features[rows]):
-                        raise gates.GateError("EXPO-FT changed the frozen v1 prefix representation")
+                if policy.name == "expo-ft" and not bitwise(values["features"], self.v1_features[rows]):
+                    raise gates.GateError("EXPO-FT changed the frozen v1 prefix representation")
                 if policy.name == "dsrl":
                     actor_values.append(values["mean_old"])
                     if zero and (torch.count_nonzero(values["mean_old"]) or torch.count_nonzero(values["log_std_old"])
                                  or not bitwise(values["z"], noise)):
                         raise gates.GateError("DSRL zero-step latent is not the unmodified unit Gaussian draw")
                 else:
-                    actor_values.append(values["unit_edit"])
+                    # Hold all editor inputs fixed even when the FT expert moves.
+                    fixed = policy.conditioning(self.v1_features[rows], tasks)
+                    actor_values.append(policy.actor.sample(fixed, self.v1_prefix[rows], eta)[2])
                     winners.append(values["winner"])
                     if zero and (values["twin_scores"].shape != (8, 2, 2)
                                  or torch.count_nonzero(values["twin_scores"]) or values["winner"].any()
@@ -153,8 +148,11 @@ class DeploymentGate:
                         raise gates.GateError("EXPO zero-step candidate scores or base tie selection changed")
             else:
                 proposal, action = policy.act(obs, noise=noise)
+                features.append(policy.features(obs))
             proposals.append(proposal[:, :5])
             commands.append(torch.from_numpy(action[:, :5]))
+        if features:
+            self.v1_features, self.v1_prefix = torch.cat(features), torch.cat(proposals)
         acted = torch.cat(proposals)[self.mask], torch.cat(commands)[self.mask]
         state = dict(actor=torch.cat(actor_values) if actor_values else None,
                      base=torch.cat(bases)[self.mask] if bases else acted[0],
@@ -232,12 +230,10 @@ def targets_for(policy, values, next_pair, target_parameters=None):
     next_q = torch.zeros_like(reward)
     if next_pair is not None:
         rows, features, base, eta = next_pair
-        selected, selection = expo.select_action(policy.actor, policy.critics, features, base, eta)
+        selected, _ = expo.select_action(policy.actor, policy.critics, features, base, eta)
         evaluated = (policy.target(features, selected) if target_parameters is None else
                      functional_call(policy.target, target_parameters, (features, selected)))
-        next_q[rows] = evaluated.amin(dim=-1)
-        if not finite(selection["twin_scores"]):
-            raise gates.GateError("Nonfinite EXPO TD candidate scores")
+        next_q[rows] = expo.checked(evaluated).amin(dim=-1)
     return expo.td_target(reward, values["done"], values["m"], next_q)
 
 
@@ -245,13 +241,14 @@ def expo_losses(policy, obs, values, demos, next_pair, eps, eta, rollout_flow_se
     demo_obs, actions, tasks, counts, _ = demos
     features = policy.conditioning(values["features"], values["task_id"])
     target = targets_for(policy, values, next_pair)
-    td_error = policy.critics(features, values["selected_prefix"]) - target[:, None]
+    td_error = expo.checked(policy.critics(features, values["selected_prefix"])) - target[:, None]
     critic_loss = td_error.square().mean()
     edited, log_density, unit = policy.actor.sample(features, values["base_prefix"], eta)
+    expo.checked(edited, log_density, unit)
     # Preserve the derivative through input actions without sending editor gradients into either Q.
     policy.critics.requires_grad_(False)
     try:
-        editor_loss = (.01 * log_density - policy.critics(features, edited).amin(dim=-1)).mean()
+        editor_loss = (.01 * log_density - expo.checked(policy.critics(features, edited)).amin(dim=-1)).mean()
     finally:
         policy.critics.requires_grad_(True)
     with torch.no_grad():
@@ -393,7 +390,10 @@ def candidate_update(optimizer, groups, losses, audit, *, check_candidate=lambda
     times.update({name: begin.elapsed_time(end) / 1000 for name, (begin, end) in cuda_events.items()})
 
     def verify():
-        return audit() if check_candidate() else None
+        try:
+            return audit() if check_candidate() else None
+        except expo.NonfiniteCandidate:
+            return None  # optimizer_candidate rolls back before the rejection is journaled.
 
     diagnostics, reason = optimizer_candidate(optimizer, params, .02, verify)
     return dict(diagnostics, component_seconds=times, component_grad_norm={key: norm.item() for key, norm in norms.items()},
@@ -433,9 +433,15 @@ def run_updates(policy, replay, demo, config, optimizer, groups, audit, started,
             with torch.autocast(policy.device.type, enabled=False), policy.base._sde_precision():
                 next_pair = next_candidates(policy, replay, indices, values["done"], next_noise_rng, next_edit_rng)
                 eta = training_draws(policy, actor_edit_rng, len(indices), edit=True)
-                losses, diagnostics = expo_losses(policy, obs, values, demos, next_pair, eps, eta,
-                                                  int(rollout_flow_rng.integers(0, 2**63)))
-        if not finite(*diagnostics.values()):
+                try:
+                    losses, diagnostics = expo_losses(policy, obs, values, demos, next_pair, eps, eta,
+                                                      int(rollout_flow_rng.integers(0, 2**63)))
+                except expo.NonfiniteCandidate:
+                    # Preserve the failed attempt in the same journal as a post-step rejection.
+                    losses, diagnostics = None, {}
+        if losses is None:
+            update, reason = {}, "nonfinite_expo_candidate"
+        elif not finite(*diagnostics.values()):
             update, reason = {}, "nonfinite_loss"
         else:
             pending = {}
@@ -464,11 +470,9 @@ def run_updates(policy, replay, demo, config, optimizer, groups, audit, started,
             if update["kl"] >= .01:
                 reason = "kl_target_reached"
         elapsed = time.perf_counter() - tick
-        for name, seconds in update.get("component_seconds", {}).items():
-            metrics["component_seconds"][name] += seconds
         event = dict(step=step, accepted=accepted, accepted_steps=metrics["accepted_steps"], stop_reason=reason,
                      elapsed_gpu_seconds=time.perf_counter() - started, transaction_seconds=elapsed,
-                     **{name: value.item() for name, value in diagnostics.items() if finite(value)}, **update)
+                     minibatch={name: value.item() for name, value in diagnostics.items() if finite(value)}, **update)
         if record_event is not None:
             record_event(event)
         metrics["updates"].append(event)
@@ -479,7 +483,8 @@ def run_updates(policy, replay, demo, config, optimizer, groups, audit, started,
         if step == s.STEPS:
             stop = "complete"
             break
-    metrics.update(stop_reason=stop, unique_decisions=len(unique), unique_demo_frames=len(unique_demos),
+    metrics.update(component_seconds=gates.component_totals(metrics["updates"], groups),
+                   stop_reason=stop, unique_decisions=len(unique), unique_demo_frames=len(unique_demos),
                    effective_passes=metrics["rollout_draws"] / metrics["decisions"])
     gates.exact_budget(dict(metrics, gpu_seconds=time.perf_counter() - started))
     return params, ema
