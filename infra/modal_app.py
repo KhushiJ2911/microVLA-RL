@@ -560,6 +560,8 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
         raise ValueError("Shard size and maximum containers must be positive")
     signature = _worker_signature(config)
     if exact is not None:
+        if not source_files:
+            raise ValueError("Stage 2 collection claims require the approved source manifest")
         exact.recover(results)
     for job in jobs:
         row = results.rows.get(job_key(spec, job))
@@ -604,7 +606,7 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
                 if len(keys) != 4:
                     raise ValueError("Stage 2 training submits exactly one four-episode group per call")
                 submitted, _ = exact.paths(keys)
-                call += (("collection", str(submitted)),)
+                call += (("collection", source_sha256, str(submitted)),)
             if source_files is not None:
                 if exact is None:
                     call += (None,)

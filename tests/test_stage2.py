@@ -362,6 +362,54 @@ def test_final_lock_excludes_all_stage1_and_phase1_resets(tmp_path):
         s.read_locks(out, exclusions)
 
 
+def test_locks_phase_reseals_only_source_changes(tmp_path, monkeypatch):
+    exclusions = p.seal_manifest(excluded_resets=[])
+    directory = tmp_path / "locks"
+    before = s.write_locks(directory, exclusions)
+    source = tmp_path / "generator.py"
+    source.write_bytes(Path(s.__file__).read_bytes() + b"\n# source-only edit\n")
+    monkeypatch.setattr(s, "__file__", str(source))
+    monkeypatch.setattr(s, "prior_exclusions", lambda *args: exclusions)
+    monkeypatch.setattr(runner, "LOCKS", directory)
+    monkeypatch.setattr(runner, "EXCLUSIONS", tmp_path / "exclusions.json")
+    obj = runner.Runner.__new__(runner.Runner)
+    obj.stage1 = tmp_path
+    obj.args = SimpleNamespace(recap_run=None, fresh_600=None, fresh_75=None)
+    obj.artifacts = set()
+    with pytest.raises(ValueError, match="generator"):
+        s.read_locks(directory, exclusions)
+    asyncio.run(obj.make_locks())
+    after = obj.locks()
+
+    def jobs(locks):
+        pools = {seed: pool["jobs"] for seed, pool in locks["round2"]["pools"].items()}
+        return p.manifest_bytes([locks["practice"]["jobs"], pools, locks["final"]["jobs"]])
+
+    assert jobs(before) == jobs(after)
+    assert before["final"]["audit_starts"] == after["final"]["audit_starts"]
+    for record in (*after.values(), *after["round2"]["pools"].values()):
+        assert record["generator_sha256"] == s.digest(source)
+        assert record["sha256"] == p.manifest_sha256(record)
+
+
+def test_lock_reseal_refuses_changed_jobs_metadata_or_sidecar_before_writing(tmp_path, monkeypatch):
+    exclusions = p.seal_manifest(excluded_resets=[])
+    s.write_locks(tmp_path, exclusions)
+    original = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    monkeypatch.setattr(s, "__file__", __file__)
+    for module, name, value in ((s, "SEEDS", tuple(reversed(s.SEEDS))),
+                                (s, "FINAL_PER_TASK", s.FINAL_PER_TASK - 1),
+                                (p, "STAGE_AUDIT_PER_TASK", p.STAGE_AUDIT_PER_TASK - 1)):
+        with monkeypatch.context() as change:
+            change.setattr(module, name, value)
+            with pytest.raises(ValueError, match="jobs or lock metadata"):
+                s.write_locks(tmp_path, exclusions)
+        assert {path: path.read_bytes() for path in tmp_path.iterdir()} == original
+    (tmp_path / "locks.sha256").write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="sidecar"):
+        s.write_locks(tmp_path, exclusions)
+
+
 def final_fixture():
     sha = "a" * 64
     arms = [dict(arm=label, sha256=p.V1_SHA256 if label == "v1" else sha, spec=f"tiny:{label}",
@@ -1219,6 +1267,50 @@ def test_dense_final_guard_only_archives_provably_unsent_fit(tmp_path, stage_fai
     with pytest.raises(spend.SpendRefused, match="remote exception"):
         submit_stage2_fit(worker, started, {}, "seed-0", "L4", True, True)
     assert s.read_sealed(started) == attempt
+
+
+def test_collection_claims_bind_approved_source_and_submission_path(tmp_path, monkeypatch):
+    from core.rollout import Results
+    from core.stage2_collection import ExactGroups
+    from core.stage_test_evidence import source_tree_hash
+    from infra import modal_app
+
+    spec = "tiny:mock"
+    jobs = [dict(suite=p.SUITE, task_id=0, init=["random", 23], noise_seed=i, group_id="g", replica_id=i)
+            for i in range(4)]
+    claims = set()
+
+    def put(key, value, *, skip_if_exists):
+        assert skip_if_exists and value
+        if key in claims:
+            return False
+        claims.add(key)
+        return True
+
+    def submit(results, shards, *args, exact, **kwargs):
+        (call, keys), = shards
+        entry, manifest = call[-2:]
+        assert entry == ("collection", source_tree_hash(manifest=manifest), str(exact.paths(keys)[0]))
+        modal_app.claim_stage2_entry(entry)
+
+    monkeypatch.setattr(modal_app, "stage2_attempts", lambda **kwargs: SimpleNamespace(put=put))
+    monkeypatch.setattr(modal_app, "_collect_waves", submit)
+    monkeypatch.setattr(modal_app, "_mount_policies", lambda *args: (
+        {spec: (spec, p.V1_SHA256, p.V1_SHA256)}, {spec: p.V1_SHA256}, []))
+
+    def collect(out, manifest):
+        with Results(out) as results:
+            modal_app.collect_modal(results, spec, jobs, shard_size=4, exact=ExactGroups(out), source_files=manifest)
+
+    first = {"core/stage2_protocol.py": s.digest(s.__file__)}
+    second = {**first, "tests/test_stage2.py": s.digest(__file__)}
+    collect(tmp_path, first)
+    collect(tmp_path, second)
+    collect(tmp_path / "other", second)
+    with pytest.raises(RuntimeError, match="re-entry"):
+        collect(tmp_path, second)
+    with pytest.raises(ValueError, match="approved source"):
+        collect(tmp_path, None)
 
 
 def test_stop_during_journaling_archives_unsent_wave(tmp_path, monkeypatch, stage_failure_path):
