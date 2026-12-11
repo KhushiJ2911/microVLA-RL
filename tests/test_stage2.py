@@ -3,7 +3,9 @@ import asyncio
 from collections import Counter
 from importlib import import_module
 import json
+import os
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -465,6 +467,7 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch, su
         with monkeypatch.context() as worker:
             worker.setattr(modal_app, "claim_stage2_entry", lambda key: None)
             worker.setattr(modal_app, "_rollout_runtime", lambda *_: ("cpu", None, {}))
+            worker.setattr(modal_app, "pin_stage2_cpu_env", lambda: None)
             worker.setattr(modal_app, "stage2_cpu_runtime", lambda: {})
             worker.setattr(stage_test_evidence, "verify_worker_source", lambda files: source_tree_hash(manifest=files))
             worker.setattr(rollout, "evaluation_runner", lambda *a, **kw: nullcontext(lambda _: outputs))
@@ -1028,6 +1031,7 @@ def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch):
     monkeypatch.setattr(modal_stage2, "worker_sources", lambda: {})
     monkeypatch.setattr(modal_stage2, "approved_worker_sources", lambda _: {})
     monkeypatch.setattr(modal_stage2, "verify_worker_source", lambda _: "approved")
+    monkeypatch.setattr(modal_stage2, "pin_stage2_cpu_env", lambda: None)
     monkeypatch.setattr(modal_stage2, "stage2_cpu_runtime", lambda: {})
     monkeypatch.setattr(stage2_online, "train_round", train)
     key = ("fit", "fixture")
@@ -1060,6 +1064,7 @@ def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monk
     monkeypatch.setattr(fit, "worker_sources", dict)
     monkeypatch.setattr(fit, "approved_worker_sources", lambda _: {})
     monkeypatch.setattr(fit, "training_image_for", lambda *_: None)
+    monkeypatch.setattr(fit, "pin_stage2_cpu_env", lambda: None)
     monkeypatch.setattr(fit, "stage2_cpu_runtime", dict)
     monkeypatch.setattr(fit, "reserve", lambda *a, **kw: nullcontext(lambda _: pytest.fail("released")))
 
@@ -1428,6 +1433,70 @@ def test_round1_cross_sampler_realized_pairing(monkeypatch):
             round1_pairing(flow, p.seal_manifest(**dict(euler, pairing=altered)), lock)
 
 
+def test_stage2_worker_modules_defer_torch_and_numpy():
+    import subprocess
+
+    # This pytest module already imported both libraries. Check worker startup in a fresh interpreter.
+    probe = """
+import sys
+from infra import modal_app, modal_stage2, modal_stage2_replay
+loaded = {"torch", "numpy"}.intersection(sys.modules)
+if loaded:
+    raise RuntimeError(f"Imported before Stage 2 CPU pin: {sorted(loaded)}")
+"""
+    subprocess.run([sys.executable, "-c", probe], cwd=Path(__file__).resolve().parents[1], check=True)
+
+
+def test_pin_stage2_cpu_env_restores_overrides_and_missing_keys(monkeypatch):
+    from infra.modal_app import STAGE2_CPU_ENV, pin_stage2_cpu_env
+
+    for key in STAGE2_CPU_ENV:
+        monkeypatch.setenv(key, "overridden")
+    monkeypatch.delenv("MKL_NUM_THREADS")
+    monkeypatch.delitem(sys.modules, "torch")
+    pin_stage2_cpu_env()
+    assert {key: os.environ[key] for key in STAGE2_CPU_ENV} == STAGE2_CPU_ENV
+    assert "torch" not in sys.modules
+
+
+def test_pin_stage2_cpu_env_refuses_loaded_torch_before_mutation(monkeypatch):
+    from infra.modal_app import pin_stage2_cpu_env
+
+    monkeypatch.setitem(sys.modules, "torch", object())
+    monkeypatch.setenv("OMP_NUM_THREADS", "8")
+    with pytest.raises(RuntimeError, match="torch is already imported"):
+        pin_stage2_cpu_env()
+    assert os.environ["OMP_NUM_THREADS"] == "8"
+
+
+def test_stage2_cpu_runtime_reports_all_mismatches(monkeypatch):
+    from infra.modal_app import STAGE2_CPU_ENV, stage2_cpu_runtime
+
+    for key, value in STAGE2_CPU_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("OMP_NUM_THREADS", "8")
+    monkeypatch.delenv("OPENBLAS_NUM_THREADS")
+    with pytest.raises(RuntimeError, match="differs from the pinned image") as exc:
+        stage2_cpu_runtime()
+    message = str(exc.value)
+    assert "OMP_NUM_THREADS expected='2' actual='8'" in message
+    assert "OPENBLAS_NUM_THREADS expected='1' actual=None" in message
+    assert "MKL_NUM_THREADS" not in message
+
+
+def test_stage2_workers_refuse_preloaded_torch_at_entry(monkeypatch):
+    from infra import modal_app, modal_stage2, modal_stage2_replay
+
+    monkeypatch.setattr(modal_stage2, "claim_stage2_entry", lambda _: pytest.fail("claimed before pin"))
+    for worker in (lambda: modal_stage2_replay.edit_worker({}),
+                   lambda: modal_stage2_replay.replay_worker({}, {}),
+                   lambda: modal_stage2.fit_worker({}, 120, {}, None),
+                   lambda: modal_app.rollout_shard("tiny:actor", [], False, source_files={}),
+                   lambda: modal_app.evaluation_shard({}, [], None, source_files={})):
+        with pytest.raises(RuntimeError, match="torch is already imported"):
+            worker()
+
+
 def test_edit_golden_vectors_refuse_host_or_worker_drift(tmp_path, monkeypatch):
     from infra import modal_stage2_replay as replay
 
@@ -1456,6 +1525,7 @@ def test_dense_and_rollout_workers_reject_late_source_and_lock_edits(tmp_path, m
     from infra import modal_app, modal_posttrain
 
     root, reference = tmp_path / "project", tmp_path / "upstream"
+    monkeypatch.setattr(modal_app, "pin_stage2_cpu_env", lambda: None)
     monkeypatch.setattr(evidence, "ROOT", root)
     monkeypatch.setattr(common, "MICROVLA_ROOT", reference)
     for path in (root / "pyproject.toml", root / "scripts/posttrain.py", root / "infra/modal_app.py",

@@ -2,11 +2,11 @@
 from pathlib import Path
 import time
 
-from core import protocols as p, stage2_protocol as s, stage_evidence
+# The protocol and evidence modules transitively import Torch. Load them only on use.
 from core.common import microvla_root
 from core.stage2_layout import input_path
 from core.stage_test_evidence import source_tree_hash, verify_worker_source
-from infra.modal_app import RolloutConfig, image_for, modal, stage2_cpu_runtime
+from infra.modal_app import RolloutConfig, image_for, modal, pin_stage2_cpu_env, stage2_cpu_runtime
 from infra.modal_stage2 import CPU, MEMORY_MIB, RATE
 from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name
 
@@ -24,12 +24,15 @@ def edit_vectors():
 
 
 def edit_worker(source_files):
+    pin_stage2_cpu_env()
     started = time.perf_counter()
     source = verify_worker_source(source_files)
     return dict(source_sha256=source, vectors=edit_vectors(), seconds=time.perf_counter() - started)
 
 
 def require_edit_agreement(path, source):
+    from core import stage2_protocol as s
+
     receipt = s.read_sealed(path)
     host, worker = receipt["host"], receipt["worker"]
     if (worker["source_sha256"] != source or host != edit_vectors()
@@ -40,6 +43,8 @@ def require_edit_agreement(path, source):
 
 
 def check_host_edits(out, cap, source_files):
+    from core import protocols as p
+
     path = out / "agreement.json"
     if not path.exists():
         host = edit_vectors()
@@ -61,6 +66,7 @@ def check_host_edits(out, cap, source_files):
 def singleton_hashes(root, digests):
     import numpy as np
     import torch
+    from core import stage2_protocol as s
     from core.policies import load_policy
     from core.rollout import edit_draw, edit_seed
     from core.stage2_euler_data import OBS
@@ -94,6 +100,7 @@ def singleton_hashes(root, digests):
 
 
 def replay_worker(digests, source_files):
+    pin_stage2_cpu_env()
     start = time.perf_counter()
     source = verify_worker_source(source_files)
     import torch
@@ -110,6 +117,8 @@ def replay_worker(digests, source_files):
 
 
 def check_replay(results, digests, source):
+    from core import stage2_protocol as s, stage_evidence
+
     cpu, l4 = results["collector"], results["l4"]
     if (cpu["role"] != "collector" or l4["role"] != "l4"
             or any(worker["source_sha256"] != source or worker["artifacts"] != digests for worker in (cpu, l4))
@@ -121,6 +130,8 @@ def check_replay(results, digests, source):
 
 
 def cross_worker_replay(out, args, cap, source_files):
+    from core import protocols as p, stage2_protocol as s
+
     digests = args["digests"]
     names = {"gate.npz", "gate-keys.json", *(method + ".pt" for method in s.EULER_METHODS)}
     if names != digests.keys() or names != args["paths"].keys():
