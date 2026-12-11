@@ -540,12 +540,12 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                             exact.invalidate("Empty training worker return")
                         raise RuntimeError("Modal returned an empty rollout shard")
                     # Only the returning entry is timed. Estimate each delivery at that
-                    # duration without changing measured latencies or reducing the reservation.
+                    # duration without changing measured latencies.
                     estimated_seconds = duration * (stage2_shard_entries(outputs) if exact is not None else 1)
                     returned += 1
                     wave_seconds += estimated_seconds
                     if exact is not None:
-                        # The ledger only increases. Retain overruns even if a later input fails.
+                        # Record cumulative cost so an interrupted wave retains any overrun.
                         receipt(wave_seconds * config.hourly_cost / 3600)
                     seconds += estimated_seconds
                     share = estimated_seconds * config.hourly_cost / (3600 * len(outputs))

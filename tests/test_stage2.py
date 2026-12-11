@@ -588,7 +588,7 @@ def test_collection_restart_retains_reservation_and_overruns(tmp_path, monkeypat
     monkeypatch.setattr(modal_app, "stage2_cpu_runtime", lambda: {})
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.delenv("MICROVLA_ROLLOUT_COST_FLOOR", raising=False)
-    monkeypatch.setattr(spend, "metered_cost", lambda: Decimal(5))
+    monkeypatch.setattr(spend, "metered_cost", lambda *, per_app: (Decimal(5), {}))
     monkeypatch.setattr(modal_app.modal, "App", lambda name: SimpleNamespace(name=name, run=nullcontext))
     monkeypatch.setattr(modal_app, "_rollout_runtime", lambda *_: ("cpu", None, {}))
     monkeypatch.setattr(rollout, "Runner", lambda *a, **kw: SimpleNamespace(run=run, close=lambda: None))
@@ -603,6 +603,7 @@ def test_collection_restart_retains_reservation_and_overruns(tmp_path, monkeypat
     assert sum(row["modal_cost"] for row in rows) == pytest.approx(cost)
     reservation, = json.loads(spend.ledger_path().read_bytes())["pending"].values()
     assert reservation["complete"] is not interrupted
+    assert float(reservation["measured"]) == cost
     assert float(reservation["dollars"]) == max(cost, modal_app.rollout_reservation(config, 1))
 
 
