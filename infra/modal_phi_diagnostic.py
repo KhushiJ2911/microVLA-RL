@@ -197,6 +197,9 @@ def main(argv=None):
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--spend-cap", required=True, type=float, help="cumulative Modal compute cap in USD")
     args = parser.parse_args(argv)
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
     out = args.out.expanduser().resolve()
     stage_runs = Path("runs/stage1")
     repo = Path(__file__).resolve().parents[1]

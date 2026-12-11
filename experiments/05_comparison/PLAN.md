@@ -543,3 +543,155 @@ The zero-step rollout gate passes only when all of the following hold.
 Freeze and final admission apply the same rule. The sealed selection records each zero-step arm's parity
 verdict and the number of discordant starts (`only_a + only_b`). Bit-identical weights and gate actions
 remain required through `zero_update_bit_identical: true` on every training receipt.
+
+## 6. Stage 2: Flow-SDE GRPO and PPO with a cross-fitted critic
+
+The unit of analysis is the seed. Use analysis seeds 0–4, seed 100 for the pilot and keep seeds 5–6 reserved.
+Initialize both actors and their EMA from pinned v1. LIBERO-Spatial has ten tasks, a 220-step limit, replanning
+every five steps and a sparse binary success reward on the terminal decision. Reuse exactly the preselected
+`round_one_group_ids` from each seed's verified Stage 1 recording. Each round contains 20 starts per task,
+four replicas per start and 800 complete episodes. Both arms use all outcomes. The shared round 1 counts as
+800 episodes for each actor and has zero new collection spend. For round 2, lock a fresh reset, replica and
+noise schedule per seed and use it for every arm and pilot rate of that seed. Collect separately with each
+trial's round-1 EMA. Load those exact weights as both actor and EMA for round 2, with fresh AdamW moments.
+Each actor and the PPO critic use their own current-round data.
+
+For each replanning decision, start from a Gaussian 16 × 7 action chunk. Over ten denoising steps of size
+0.1, choose one of the nine interior times uniformly. At that time use the repository's score-corrected
+Gaussian transition with variance `0.1 × 0.3² × t / (1 − t)`. Use Euler for the other nine steps. Keep the
+observation, transition and old joint log density, time index, seed, reward, terminal mask and behavior SHA.
+Replay the full joint likelihood in FP32, including the lowest-variance bin. Deploy and evaluate with Euler.
+
+Each optimizer batch draws 48 uniformly shuffled decisions and 16 demos with replacement from v1's admitted
+96 px training set. Continue across permutations to fill a complete batch. Pin the IDs, cache admission and
+pack digest. Separate demo and rollout RNG streams, sharing draws and demo flow-matching randomness across arms
+at a given seed and round. Minimize 0.75 times the negative clipped surrogate at ratio bounds [0.9, 1.1] plus
+0.25 times the demo flow-matching loss over the executed prefix. Freeze vision and prefix. Use AdamW defaults,
+actor grad norm capped at 1, bf16 for demo flow matching, and an EMA update with decay .999 on each accepted
+step. GRPO assigns each decision its four-replica group's terminal binary outcome standardized with population
+SD plus 1e-6. Unanimous groups stay in the draw with zero advantage. Report mixed-group counts by task and both
+episode- and decision-weighted advantage statistics.
+
+PPO uses one feature pass per round on the frozen v1 prefix. Extract a masked mean of the final prefix features
+from pre-action images, instruction and robot state using bf16 inference and FP32 pooling. Five task-balanced folds
+keep every start's siblings together. In each fold, standardize coordinates with training-fold statistics, zero
+constant coordinates and solve affine ridge regression against binary terminal returns, with penalty 1e-3 and an
+unpenalized intercept. Clip predictions to [0, 1] and use one held-out prediction per decision. Freeze the predictions
+for the actor updates. Compute decision-level GAE backward in each episode with gamma 1 and lambda .95, stopping
+bootstrap at success, failure or timeout. Standardize advantages once within the round with population SD plus 1e-6.
+Report fold assignment, dimensions, counts, digests, Brier versus training-fold prevalence and advantage dispersion.
+Charge feature extraction and all five solves to the same L4 allowance as the actor. The critic is training-only.
+
+### Budget and gates
+
+- Admitted fits have exactly 200 accepted updates in each round and at most 200 attempts per round. A full fit
+  draws 19,200 rollout decisions and 6,400 demo frames. Record attempts, unique decisions, effective passes and
+  measured compute. Use one L4 per active fit, up to 1,800 worker-seconds per round and 3,600 total, including
+  unpacking, critic work, replay, audits and export. Link the round receipts. Failed or unmeasured interrupted work
+  blocks admission and carries its charge. Resume only hash-verified work.
+- Before updating, validate all shard identities, replica streams, settled hashes and terminal ordering against the
+  locked data and behavior. Audit at least 512 distinct task × time-stratified decisions against that behavior.
+  Require max absolute ratio error ≤ 1e-3 and max analytic KL ≤ 1e-6. GRPO requires at least 50 mixed groups over
+  at least six tasks in each round. Report counts for PPO as well.
+- Audit every candidate against the fixed behavior. A finite candidate with mean KL in [.01, .02] is accepted
+  and ends the round. An overshoot above .02 rolls back, and nonfinite candidates fail. A short round fails
+  admission. Log KL and 2s²KL by time, informative clip fraction and denominator, ratio quantiles, losses,
+  action RMS, gripper flips and the stop reason. The rejected actor and its EMA and optimizer state never enter
+  a deployed artifact.
+- Export and reload a zero-step checkpoint after each method's real replay, critic where applicable, and
+  optimizer initialization. Check parity before the first update of each fit. Require bit-identical v1 weights,
+  normalized executed prefixes and commands on 64 fixed practice decisions. Apply A8 to the 200 paired practice
+  starts. Separately require v1 Euler versus v1 Flow-SDE success to differ by at most five points on those starts.
+  Trained EMA deployment must have finite, positive mean absolute action change on the 64 decisions. Record raw
+  and EMA movement and round-local KL. PPO requires finite fitted heads, full held-out coverage and positive
+  advantage dispersion.
+- Every pilot config and analysis deployment must pass the v1-minus-ten-point collapse bound. Pilot uses all
+  200 practice starts and analysis uses the first ten locked starts per task. Recheck archived Stage 1
+  admission and this Stage 2 practice bound for every RFT and SFT anchor. A failed gate stops the stage with a
+  source-bound failure record. Any exclusion, seed substitution or family change requires a dated decision
+  before final access.
+- Run a cheap Modal fixture smoke of the production validators and writers, including 26-arm bundling and
+  analysis with a voided start. Run both first pilot trials through real checkpoint reload, round-2 replay and
+  practice collapse. Review these receipts and local disk and RAM before batching the rest of the pilot.
+  Verify the two pilot evaluations used the same starts and worker signature. Require equal repeated v1 totals
+  before selection, and report the paired table including balanced discordance. Select each arm independently
+  by highest raw practice success with ties to the smaller rate.
+  Publish all six trials and pin the selections before seed 0.
+
+### Final lock and analysis
+
+Before pilot training, generate Stage 2 practice and round-2 locks and a common final lock of 1,600 starts,
+160 per task. Exclude all phase-1 sources in §1.1, every Stage 1 practice, final and pool reset including
+seeds 5–6, and all Stage 2 training and practice resets. Pin the generator, source and manifest digests and
+four audit starts per task. The final outcomes may not inform selection. The 26-arm final evaluates v1 once
+and five seeds each of RFT, SFT, RECAP-dense, GRPO and PPO on the common lock. Each container runs all arms of a start
+with start- and decision-keyed noise. Check settled pose, observation, first frame and common-prefix noise
+hashes. Void mismatched starts across all arms, report voids by task, and recover missing work under the one
+pinned run ID. Use A2's ten-step hold, three-point persistence flag, strict success, length, action and gripper
+measurements. Draw the clip sample without viewing video from the four preregistered audit starts per task.
+
+The two-sided five-contrast Holm family at FWER .05 is GRPO−v1, PPO−v1, GRPO−RFT, PPO−RFT and PPO−GRPO.
+The descriptive contrasts are RFT−v1, SFT−v1, SFT−RFT, RECAP-dense−v1, RECAP-dense−RFT, GRPO−SFT and PPO−SFT.
+Use the same effect and interval machinery for descriptive contrasts. Average paired success differences over
+common valid starts equally by task and then
+equally by seed. Report five seed differences, the estimate in percentage points, the paired seed-t 95% interval
+conditional on the lock and raw test with df=4, Holm-adjusted p-values, seed-level exact McNemar discordances
+and tests, and a two-way bootstrap interval resampling seeds and common starts within task. A positive estimate
+with adjusted p < .05 is a win. Apply the same threshold to a negative estimate for harm. Other results are
+inconclusive. Claims concern the two deployed recipes at this budget.
+
+At the first Holm threshold .010, 1,600 starts targets about a 3.9-point MDE in the planning approximation
+with q=.20 and an assumed between-seed SD of one point. At two points SD the MDE is about six points, with
+a 5.2-point planning floor. Before locking, publish the remote CPU sensitivity table for N=400, 800 and 1,600,
+q=.10, .20 and .30, seed SD=0, 1, 2, 3.8 and 5 points, and shared-start fractions 0, .5 and 1. Show null
+rejection, power at four points, 80% MDE and cost. Common start error persists across seeds. Planning estimates
+use the previously observed 1.3 billing factor and 910–1,800 seconds per online round. The table below uses
+the full L4 allowance for each RECAP-dense fit. These are planning estimates in USD.
+
+| Stage 2 work | Units | Estimated USD |
+|---|---:|---:|
+| Preflight, gate recording, zero-step fits, sampler and pilot practice | two pilot waves | 3.16 |
+| Online round-2 collection | 16 × 800 episodes | 11.48 |
+| Online training | 32 L4 rounds | 10.90–21.57 |
+| `recap-dense (failed pre-registered gates)` fits | 5 × up to 3,600 L4-seconds | 6.74 |
+| Analysis-seed practice, including Stage 1 starts for RECAP-dense | 4,500 episodes | 3.28 |
+| Final paired evaluation | 26 × 1,600 episodes | 40.48 |
+| Final video and success-hold allowances | 1,040 candidate clips and hold checks | 7.17 |
+| Total | | 83.21–93.88 |
+
+**A9 (2026-12-12, user-delegated for Stage 2)**
+
+1. Use the same actor LR grid {3e-7, 1e-6, 3e-6} for GRPO and PPO, with both 1e-6 trials first.
+2. Apply A8 to zero-step rollout parity. Require complete pairs, integer counters, equal success counts and a
+   consistent table. Publish discordant starts. Retain bit-identical zero-step weights, actions and commands.
+3. Use the Stage 2 runner with at most three concurrent fits or seed workflows by default and up to 64 Modal
+   containers per rollout submission. Shard concurrency leaves starts, pairing and noise unchanged. Mount only
+   the selected original rollout files for each fit and clean temporary demo packs.
+4. Complete the cheap fixture smoke and both end-to-end 1e-6 trials before requesting `reviewed` on stdin.
+   That review releases the other four pilot jobs.
+5. Submit every Modal job through the shared spend guard with the approved cumulative workspace cap in `CAP`.
+6. Keep Stage 2 run data and the failure record under `runs/stage2/`. Keep locks, exclusion rules and frozen
+   selection under `experiments/05_comparison/stage2/`. Import Stage 1 evidence read-only, independently of
+   Stage 1's source-certification receipt.
+7. Publish fit curves, critic and advantage diagnostics, and practice and final metrics to W&B.
+8. Use descriptive arm labels. Adopt the remainder of Astra's reviewed design and §7 decisions for Stage 2.
+
+**A9 additions (2026-12-12, user-approved)**
+
+9. The user stopped the Stage 1 400-start final before completion and read no outcomes. The official comparison
+   for all methods is the single Stage 2 final on the common 1,600-start lock.
+10. Admit the five Stage 1 SFT-continue checkpoints, seeds 0–4 at the frozen 1e-4 selection. Verify the
+    Stage 1 selection, pool, demo, training, action-gate and checkpoint digests and the seed practice collapse gate
+    exactly as for the RFT anchors. SFT contrasts are descriptive.
+11. Train `recap-dense (failed pre-registered gates)` for seeds 0–4 from the same verified Stage 1 pools.
+    Reuse the Stage 1 recipe at 1e-4 with 400 steps, batch 64, demo fraction .25, frozen vision and prefix,
+    EMA .999, label LR 1e-3, label dropout .2, the pinned critic budget and Φ implementation hash, and the
+    per-task 70th percentile threshold. Deploy with β=1 and the good label. Record the action and flip gates,
+    and evaluate good versus bad and collapse on the corresponding Stage 1 seed practice starts. Finite flip
+    failures and good≤bad are recorded as descriptive evidence. Zero-update parity failures, integrity
+    failures, nonfinite values and collapse stop the pipeline. The Stage 2 runner invokes the existing
+    `infra/modal_posttrain.py` trainer and writes these fits and practices under `runs/stage2/`. The Stage 1
+    checkout and runs are read-only inputs. RECAP-dense contrasts are descriptive.
+12. The final has 26 arms and 41,600 episodes. Keep all 26 arms of each start on one CPU container with 12 GiB,
+    and verify the settled hashes and common-prefix noise across all arms. The five-contrast Holm family in §6
+    applies. Use the flag in the analysis, README and W&B.

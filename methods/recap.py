@@ -176,7 +176,7 @@ def validate_flow_sde_shard(data, job, row, path):
         raise ValueError(f"Flow-SDE shard {path} has incorrect transition variance s2")
 
 
-def stage_recording(directory, locked, *, collecting=False, worker_signature=None):
+def stage_recording(directory, locked, *, collecting=False, worker_signature=None, behavior_sha256=None):
     """Validate committed episodes against the locked manifest and build or verify their receipt."""
     folder = Path(directory)
     manifest = (folder / "manifest.json").read_bytes()
@@ -186,8 +186,12 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
     sampler, spec = config["sampler"], config["policy_spec"]
     if config["lock_sha256"] != locked["sha256"] or not spec.startswith("tiny:"):
         raise ValueError("Stage 1 collection config disagrees with its lock")
-    grouped = locked["protocol"] == "stage1-pool-v1"
+    stage2 = locked.get("stage") == 2 and behavior_sha256 is not None
+    grouped = locked["protocol"] in (("stage2-round2-v1",) if stage2 else ("stage1-pool-v1",))
+    behavior = behavior_sha256 if stage2 else protocols.V1_SHA256
     progress_digest = progress.version_sha256()
+    if stage2 and sampler != ("flow-sde" if grouped else "euler"):
+        raise ValueError("Stage 2 recording requires its locked sampler")
     if not grouped and sampler != "euler":
         raise ValueError("Practice gate decisions require Euler rollouts")
     jobs = protocols.stage_collection_jobs(locked, sampler)
@@ -201,11 +205,14 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
         key = job_key(row["policy_spec"], row)
         job = expected.get(key)
         steps, limit, decisions = row["episode_length"], row["max_episode_steps"], row["policy_calls"]
-        if row["checkpoint_sha256"] != protocols.V1_SHA256 or row.get("behavior_sha256") != protocols.V1_SHA256:
-            raise ValueError(f"Expected the preregistered v1 behavior checkpoint in {folder}")
+        if row["checkpoint_sha256"] != behavior or row.get("behavior_sha256") != behavior:
+            raise ValueError(f"Unexpected behavior checkpoint in {folder}" if stage2 else
+                             f"Expected the preregistered v1 behavior checkpoint in {folder}")
+        if stage2 and row.get("mounted_checkpoint_sha256") != behavior:
+            raise ValueError(f"Stage 2 worker-loaded checkpoint differs from the admitted behavior in {folder}")
         if row.get("device") != "cpu":
             raise ValueError(f"Stage 1 collection requires a recorded CPU device in {folder}")
-        if grouped and row.get("progress_sha256") != progress_digest:
+        if grouped and not stage2 and row.get("progress_sha256") != progress_digest:
             raise ValueError(f"Stage 1 pool has a different or missing progress implementation in {folder}")
         worker = row.get("modal_worker")
         if worker_signature is None:
@@ -219,7 +226,14 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                 or not all(row.get(field) for field in SETTLED_FIELDS) or type(row["success"]) is not bool
                 or not 0 < steps <= limit == job["max_steps"] or decisions != (steps + EXECUTE - 1) // EXECUTE):
             raise ValueError(f"Stage 1 rollout metadata disagrees with the locked jobs in {folder}")
-        # Results appends a new commit when a partially written group is replayed.
+        if stage2 and grouped and key in rows:
+            raise ValueError(f"Duplicate Stage 2 training episode in {folder}")
+        if stage2 and grouped:
+            noise = row.get("noise_sha256", [])
+            if (not noise or len(noise) != decisions or any(
+                    not isinstance(value, str) or len(value) != 64 for value in noise)):
+                raise ValueError(f"Missing Stage 2 training decision noise fingerprints in {folder}")
+        # Stage 1 can append a new commit when a partially written group is replayed.
         rows[key] = row
     if rows.keys() != expected.keys():
         raise ValueError(f"Incomplete Stage 1 rollouts in {folder}")
@@ -243,7 +257,11 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                         validate_flow_sde_shard(data, job, row, folder / shard)
                     else:
                         validate_proposal_prefix(data["proposal"], data["m"], row["policy_calls"], folder / shard)
-                    progress.validate_inputs(data, row["policy_calls"])
+                    if stage2:
+                        if data["done"].dtype != np.bool_ or not np.isin(data["reward"], (0, 1)).all():
+                            raise ValueError("Stage 2 requires Boolean terminals and binary rewards")
+                    else:
+                        progress.validate_inputs(data, row["policy_calls"])
                     if job.get("_failure_video") and not row["success"]:
                         video = Path(row["video"])
                         if video != Path("videos") / video.name or video.suffix != ".mp4":
@@ -261,13 +279,24 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
         task = row["task_id"]
         per_task[str(task)]["episodes"] += 1
         per_task[str(task)]["successes"] += row["success"]
-        episodes.append(Episode(str(folder / shard), task, row["init"][1], protocols.V1_SHA256, row["success"],
+        episodes.append(Episode(str(folder / shard), task, row["init"][1], behavior, row["success"],
                                 row["policy_calls"], row["episode_length"], row["max_episode_steps"]))
     audit = {}
-    if grouped and locked["seed"] == protocols.STAGE_SEEDS[0]:
+    if grouped and not stage2 and locked["seed"] == protocols.STAGE_SEEDS[0]:
         ranked = sorted(failure_videos, key=lambda row: (-row["peak_phi"], row["task_id"], row["start"], row["replica_id"]))
         audit.update(failure_videos=len(ranked), top_phi_failures=ranked[:10])
-    receipt = protocols.seal_manifest(**config, base_sha256=protocols.V1_SHA256, progress_sha256=progress_digest, **audit,
+    provenance = (dict(stage=2, behavior_sha256=behavior, worker=worker_signature,
+                       modal_cost=sum(row.get("modal_cost", 0.) for row in rows.values())) if stage2
+                  else dict(base_sha256=protocols.V1_SHA256, progress_sha256=progress_digest))
+    if stage2 and grouped:
+        provenance["pairing"] = sorted([
+            dict(task=job["task_id"], reset=job["reset_seed"], replica=job["replica_id"],
+                 noise_seed=job["noise_seed"], first_chunk_seed=chunk_seed(job, 0),
+                 first_noise_sha256=rows[key]["noise_sha256"][0],
+                 **{field: rows[key][field] for field in SETTLED_FIELDS})
+            for key, job in expected.items()
+        ], key=lambda row: (row["task"], row["reset"], row["replica"]))
+    receipt = protocols.seal_manifest(**config, **provenance, **audit,
                                       results_sha256=sha256(results).hexdigest(), shard_sha256=digests,
                                       per_task=per_task, episodes=len(episodes))
     if not collecting and json.loads((folder / "collection-manifest.json").read_bytes()) != receipt:
@@ -630,19 +659,25 @@ class ActionGates:
             commands.append(torch.from_numpy(action[:, :policy.n_exec]))
         return torch.cat(proposals)[self.executed], torch.cat(commands)[self.executed]
 
-    def measure(self, policy, *, conditioned):
+    def measure(self, policy, *, conditioned, require_finite_commands=False):
         from methods.recap_policy import BAD, NULL
 
         def delta(left, right):
             value = (left - right).abs().mean().item()
             return value if math.isfinite(value) else None
 
-        deployed, _ = self.actions(policy)
+        def checked_actions(label=None):
+            proposals, commands = self.actions(policy, label)
+            if require_finite_commands and not torch.isfinite(commands).all():
+                raise ValueError("Nonfinite Stage 2 RECAP-dense executable actions")
+            return proposals
+
+        deployed = checked_actions()
         metrics = dict(decisions=GATE_DECISIONS, noise_seed=GATE_SEED, zero_update_bit_identical=self.zero_update,
                        mean_abs_action_delta_vs_v1=delta(deployed, self.reference))
         if conditioned:
-            bad, _ = self.actions(policy, BAD)
-            null, _ = self.actions(policy, NULL)
+            bad = checked_actions(BAD)
+            null = checked_actions(NULL)
             flip = delta(deployed, bad)
             metrics.update(mean_abs_good_bad_action_delta=flip, label_flip_passed=flip is not None and flip >= FLIP_THRESHOLD,
                            mean_abs_good_null_action_delta=delta(deployed, null))

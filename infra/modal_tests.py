@@ -35,6 +35,7 @@ def image_for_tests():
         # The runner's exclusion events cite live receipts under runs/, which is omitted here.
         ignore=[".git", ".agents", ".aws", ".codex", ".env", ".env.*", ".venv", "runs", "wandb",
                 "experiments/05_comparison/stage1/exclusions.*",
+                "experiments/05_comparison/stage2",
                 "**/__pycache__", "**/.pytest_cache"],
     )
     env = {}
@@ -90,9 +91,48 @@ def cli(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--spend-cap", type=float, required=True, help="cumulative Modal compute cap in USD")
     parser.add_argument("--stage1-report", type=Path, help="require Stage 1 passes and write preflight evidence")
+    parser.add_argument("--stage2-report", type=Path, help="write isolated Stage 2 fixture evidence")
     args, pytest_args = parser.parse_known_args(argv)
-    with stage_step("tests", enabled=args.stage1_report is not None):
+    from core.stage2_layout import check_destination
+
+    if args.stage1_report is not None:
+        check_destination(args.stage1_report)
+    if args.stage2_report is not None:
+        if args.stage1_report is not None:
+            parser.error("Select only one stage report")
+        check_destination(args.stage2_report, stage2=True)
+    with stage_step("tests", enabled=args.stage1_report is not None or args.stage2_report is not None):
+        if args.stage2_report is not None:
+            from core.stage2_layout import STATE
+            from core.stage2_protocol import read_sealed
+            from core.stage_test_evidence import approved_source
+
+            step = Path(os.environ["MICROVLA_STAGE2_STATE"])
+            args.stage2_request = read_sealed(step / "request.json")
+            if (not step.is_relative_to(STATE) or args.stage2_request["kind"] != "fixtures"
+                    or args.stage2_report != Path(args.stage2_request["out"]) / "pytest.json"):
+                parser.error("Stage 2 fixtures require the runner's approved request")
+            approved_source(STATE, args.stage2_request["source_sha256"])
+            if adopt_stage2_fixture(args.stage2_report, args.stage2_request):
+                return 0
         return _submit_tests(args, pytest_args)
+
+
+def adopt_stage2_fixture(path, request):
+    from core import protocols
+    from core.stage2_protocol import read_sealed
+    from core.stage_test_evidence import stage2_fixture_passed
+
+    if path.exists():
+        if not stage2_fixture_passed(read_sealed(path), request):
+            raise ValueError("Stage 2 canonical fixture report is invalid")
+        return True
+    for attempt in sorted((path.parent / "attempts").glob("*.json")):
+        report = read_sealed(attempt)
+        if stage2_fixture_passed(report, request):
+            protocols.write_manifest(path, report)
+            return True
+    return False
 
 
 def _submit_tests(args, pytest_args):
@@ -136,6 +176,19 @@ def _submit_tests(args, pytest_args):
         if failure is not None:
             print(failure, file=sys.stderr)
             return exit_code or 1
+    if args.stage2_report is not None:
+        from core import protocols
+        from core.stage_test_evidence import stage2_fixture_passed
+        from uuid import uuid4
+
+        report = protocols.seal_manifest(
+            stage=2, exit_code=exit_code, skip_count=skip_count, worker_seconds=seconds,
+            request_sha256=args.stage2_request["sha256"], source_tree_sha256=evidence["source_tree_sha256"])
+        protocols.write_manifest(args.stage2_report.parent / "attempts" / f"{uuid4().hex}.json", report)
+        if stage2_fixture_passed(report, args.stage2_request):
+            protocols.write_manifest(args.stage2_report, report)
+            return 0
+        return exit_code or 1
     return exit_code
 
 

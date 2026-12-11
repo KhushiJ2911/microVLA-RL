@@ -199,6 +199,8 @@ class _Trace:
                    max_episode_steps=self.limit, chunk_size=policy.horizon, n_action_steps=policy.n_exec,
                    checkpoint_n_action_steps=getattr(policy, "checkpoint_n_action_steps", policy.n_exec),
                    device=str(getattr(policy, "device", "unknown")), mujoco_gl=os.environ.get("MUJOCO_GL"))
+        if hasattr(policy, "mounted_checkpoint_sha256"):
+            row["mounted_checkpoint_sha256"] = policy.mounted_checkpoint_sha256
         if "replicate" in job:
             row["replicate"] = job["replicate"]
         if self.noise_digests is not None:
@@ -406,6 +408,10 @@ def job_key(spec, job):
     return key if job.get("sde") is None else (*key, json.dumps(job["sde"], sort_keys=True))
 
 
+def artifact_stem(key):
+    return hashlib.sha256(json.dumps(key).encode()).hexdigest()[:24]
+
+
 class Results:
     """Write artifacts before the JSONL commit and repair only unfinished runs."""
 
@@ -483,7 +489,7 @@ class Results:
         key = job_key(row["policy_spec"], row)
         previous = self.rows.get(key, {})
         self._check_identity(row)
-        stem = hashlib.sha256(json.dumps(key).encode()).hexdigest()[:24]
+        stem = artifact_stem(key)
         for kind, data, path in (("trajectory", trajectory, f"shards/{stem}.npz"),
                                  ("video", video, f"videos/{stem}.mp4")):
             if data is not None:
@@ -499,9 +505,12 @@ class Results:
         self.rows[key] = row
 
 
-def _load_rollout_policy(spec, device, base_sha256):
+def _load_rollout_policy(spec, device, base_sha256, mounted_sha256=None):
     policy = load_policy(spec, device, base_sha256=base_sha256)
     if base_sha256 is not None and spec.startswith(TINY_SPECS):
+        if mounted_sha256 is not None and policy.checkpoint_sha256 != mounted_sha256:
+            raise ValueError("Worker-loaded checkpoint disagrees with the mounted digest")
+        policy.mounted_checkpoint_sha256 = policy.checkpoint_sha256
         policy.checkpoint_sha256 = base_sha256
     return policy
 
@@ -509,8 +518,8 @@ def _load_rollout_policy(spec, device, base_sha256):
 class Runner:
     """Reuse the current task's environment per worker."""
 
-    def __init__(self, spec, device, *, render_on_demand=True, base_sha256=None, policy=None):
-        self.policy = _load_rollout_policy(spec, device, base_sha256) if policy is None else policy
+    def __init__(self, spec, device, *, render_on_demand=True, base_sha256=None, mounted_sha256=None, policy=None):
+        self.policy = _load_rollout_policy(spec, device, base_sha256, mounted_sha256) if policy is None else policy
         self.spec, self.env, self.task = spec, None, None
         self.render_on_demand = render_on_demand
 
@@ -628,11 +637,12 @@ class _SimProcess:
 class VectorRunner:
     """Run simulator chunks in parallel and share one TinyVLA-based policy across slots."""
 
-    def __init__(self, spec, device, num_envs, *, render_on_demand=True, render_env=None, base_sha256=None):
+    def __init__(self, spec, device, num_envs, *, render_on_demand=True, render_env=None, base_sha256=None,
+                 mounted_sha256=None):
         if not spec.startswith((*TINY_SPECS, "dsrl:")) or num_envs < 1:
             raise ValueError("Vector rollouts require a TinyVLA policy and at least one simulator")
         self.spec = spec
-        self.policy = _load_rollout_policy(spec, device, base_sha256)
+        self.policy = _load_rollout_policy(spec, device, base_sha256, mounted_sha256)
         self.num_envs = num_envs
         self.render_on_demand = render_on_demand
         self.render_env = render_env or {}
@@ -716,9 +726,9 @@ def _vector_outputs(policies, bundles, num_envs, render_on_demand, render_env, r
 def evaluation_runner(arms, device, num_envs, render_on_demand, render_env=None):
     """Load each distinct policy once and run all arms of each job on one worker."""
     vector = render_env is not None or num_envs > 1
-    if vector and any(not source.startswith((*TINY_SPECS, "dsrl:")) for source, _ in arms.values()):
+    if vector and any(not arm[0].startswith((*TINY_SPECS, "dsrl:")) for arm in arms.values()):
         raise ValueError("Vector rollouts require TinyVLA policies")
-    policies = {spec: _load_rollout_policy(source, device, digest) for spec, (source, digest) in arms.items()}
+    policies = {spec: _load_rollout_policy(arm[0], device, *arm[1:]) for spec, arm in arms.items()}
     with ExitStack() as stack:
         if not vector:
             spec = next(iter(policies))
@@ -890,6 +900,9 @@ def main():
     parser.add_argument("--record-images", action="store_true", help="include TinyVLA inputs in DSRL shards")
     parser.add_argument("--success-only-record", action="store_true")
     args = parser.parse_args()
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
     if args.policy.startswith(RECAP_SPECS):
         args.policy = tiny_policy_spec(*tiny_spec_parts(args.policy))
     if min(args.workers, args.num_envs) < 1 or (args.workers > 1 and args.num_envs > 1):

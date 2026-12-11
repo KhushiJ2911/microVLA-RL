@@ -57,11 +57,11 @@ def is_flip_failure(mode, steps, gates):
             and (delta is None or (finite_measurement(delta) and 0 <= delta < FLIP_THRESHOLD)))
 
 
-def validate_training(receipt, locks, *, seed, steps, failed_flip=False):
+def validate_training(receipt, locks, *, seed, steps, failed_flip=False, stage2_dense=False):
     require_demo_cache_admission(receipt)
     config = receipt.get("config") or {}
     mode = config.get("mode")
-    qualifying = not failed_flip
+    qualifying = not (failed_flip or stage2_dense)
     if (mode not in protocols.STAGE_METHODS or type(seed) is not int
             or seed not in (stage_exclusions.PILOT, *protocols.ANALYSIS_SEEDS)
             or config.get("seed") != seed):
@@ -87,7 +87,12 @@ def validate_training(receipt, locks, *, seed, steps, failed_flip=False):
         raise ValueError(f"Stage 1 action gates require {GATE_DECISIONS} decisions and noise seed {GATE_SEED}")
     if mode in protocols.RECAP_VARIANTS and steps > 0 and not failed_flip:
         delta = gates.get("mean_abs_good_bad_action_delta")
-        if (gates.get("label_flip_passed") is not True or not finite_measurement(delta)
+        if stage2_dense:
+            if (mode != "recap-dense" or not finite_measurement(delta) or delta < 0
+                    or not finite_measurement(gates.get("mean_abs_good_null_action_delta"))
+                    or gates.get("label_flip_passed") is not (delta >= FLIP_THRESHOLD)):
+                raise ValueError("Invalid Stage 2 RECAP-dense flip evidence")
+        elif (gates.get("label_flip_passed") is not True or not finite_measurement(delta)
                 or delta < FLIP_THRESHOLD):
             raise ValueError(f"Stage 1 trained RECAP requires a passed label flip and finite good–bad delta >= {FLIP_THRESHOLD}")
     if config.get("lr") not in protocols.STAGE_LRS:

@@ -372,6 +372,9 @@ def main():
     parser.add_argument("--compile", action="store_true")
     parser.add_argument("--wandb", nargs="?", const="online", default="disabled", choices=("online", "offline", "disabled"))
     args = parser.parse_args()
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
     if min(args.demos_per_task, args.batch_size, args.distill_batch_size) <= 0 or not 0 < args.lr < math.inf:
         parser.error("demo count, batch sizes and learning rate must be positive")
     if min(args.steps, args.distill_steps, args.seed) < 0 or args.steps + args.distill_steps == 0:

@@ -17,7 +17,7 @@ class RolloutReplay:
     cache_limit = 256 * 2**20
     fields = ("images", "state", "tokens", "proposal", "task_id")
 
-    def __init__(self, directories, mode):
+    def __init__(self, directories, mode, *, shard_order=None):
         self.shards, self.ends, self.counts = [], [], Counter()
         self.tasks, self.successes, self.weights = [], [], None
         self.cache, self.cache_bytes = OrderedDict(), 0
@@ -32,7 +32,14 @@ class RolloutReplay:
                              for r in results.rows.values() if r.get("trajectory")]
             else:
                 paths = [(p, None, None, None) for p in sorted(directory.rglob("*.npz"))]
-            for path, success, count, task in sorted(paths):
+            if shard_order is None:
+                paths.sort()
+            else:
+                by_name = {item[0].name: item for item in paths}
+                if len(directories) != 1 or len(by_name) != len(paths) or set(by_name) != set(shard_order):
+                    raise ValueError("Replay shards differ from the canonical episode order")
+                paths = [by_name[name] for name in shard_order]
+            for path, success, count, task in paths:
                 if path in seen:
                     continue
                 seen.add(path)

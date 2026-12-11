@@ -14,7 +14,7 @@ REQUIRED_TESTS = (
 )
 
 
-def source_tree_hash(root=ROOT):
+def source_tree_manifest(root=ROOT):
     root = Path(root)
     sources = [root / "pyproject.toml", *root.glob("*.py"), *root.glob("scripts/*.sh")]
     for directory in ("core", "infra", "methods", "scripts", "tests", "experiments"):
@@ -22,12 +22,37 @@ def source_tree_hash(root=ROOT):
     reference = microvla_root()
     entries = [(path.relative_to(root).as_posix(), path) for path in sources]
     entries.extend((f"microvla/{name}", reference / name) for name in MICROVLA_REFERENCE_SOURCES)
-    digest = sha256()
+    manifest = {}
     for name, path in sorted(entries):
-        digest.update(name.encode() + b"\0")
         with path.open("rb") as file:
-            digest.update(file_digest(file, "sha256").digest())
+            manifest[name] = file_digest(file, "sha256").hexdigest()
+    return manifest
+
+
+def source_tree_hash(root=ROOT, *, manifest=None):
+    manifest = source_tree_manifest(root) if manifest is None else manifest
+    digest = sha256()
+    for name, checksum in sorted(manifest.items()):
+        digest.update(name.encode() + b"\0")
+        digest.update(bytes.fromhex(checksum))
     return digest.hexdigest()
+
+
+def approved_source(state, expected):
+    from core.stage2_protocol import read_sealed
+
+    approved = read_sealed(state / "inputs.json")
+    current = source_tree_manifest()
+    if (approved["source_sha256"] != expected or approved["source_files"] != current
+            or source_tree_hash(manifest=current) != expected):
+        raise ValueError("Stage 2 source changed since preflight")
+    return current
+
+
+def stage2_fixture_passed(report, request):
+    return (report.get("stage") == 2 and report.get("exit_code") == 0 and report.get("skip_count") == 0
+            and report.get("source_tree_sha256") == request["source_sha256"]
+            and report.get("request_sha256") == request["sha256"])
 
 
 def passed_preflight(result, source_sha256):

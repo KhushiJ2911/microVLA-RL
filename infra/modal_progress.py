@@ -132,6 +132,9 @@ def main(argv=None):
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--spend-cap", required=True, type=float)
     args = parser.parse_args(argv)
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
     if args.per_task < 1:
         parser.error("--per-task must be positive")
     use_local_demos = args.demos is not None

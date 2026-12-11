@@ -19,7 +19,7 @@ def add_args(parser, *, default="online"):
 
 
 def runner_state():
-    value = os.environ.get("MICROVLA_STAGE1_STATE")
+    value = os.environ.get("MICROVLA_STAGE2_STATE") or os.environ.get("MICROVLA_STAGE1_STATE")
     return Path(value) if value else None
 
 
@@ -47,9 +47,10 @@ def analysis_publication(out, results_digest, seed):
     return Path(out) / "wandb" / "stage1-publications" / results_digest / f"wandb-{run['name']}.done"
 
 
-def publication_complete(publication):
+def publication_complete(publication, *, online=False):
     try:
-        return publication.read_text().strip() in {"online", "offline", "journal"}
+        status = publication.read_text().strip()
+        return status == "online" if online else status in {"online", "offline", "journal"}
     except (FileNotFoundError, UnicodeDecodeError):
         return False
 
@@ -86,7 +87,7 @@ def upload(payload, directory, mode):
             run.define_metric(axis)
         for metric, axis in payload["axes"].items():
             run.define_metric(metric, step_metric=axis)
-        for event in payload["events"]:
+        for index, event in enumerate(payload["events"]):
             values = {}
             for key, value in event.items():
                 if isinstance(value, dict) and "media" in value:
@@ -100,7 +101,10 @@ def upload(payload, directory, mode):
                         values[key] = getattr(wandb, kind)(**options)
                 else:
                     values[key] = value
-            run.log(values)
+            if payload.get("config", {}).get("stage") == 2:
+                run.log(values, step=index)
+            else:
+                run.log(values)
     except Exception:
         try:
             run.finish(exit_code=1)
@@ -126,7 +130,7 @@ class FitMetrics:
 
 
 def publish(args, out, build, *, axes=None, capture_warnings=(), publication=None, local_only=False,
-            required=False):
+            required=False, retry_online=False):
     """Build and publish telemetry after the canonical result has been committed."""
     from infra.spend import record_failure, stage_failure_record
 
@@ -144,7 +148,7 @@ def publish(args, out, build, *, axes=None, capture_warnings=(), publication=Non
     run = None
     completion = publication
     try:
-        if completion is not None and publication_complete(completion):
+        if completion is not None and publication_complete(completion, online=retry_online):
             return
         run, provenance, events = build()
         if completion is None and state is not None:

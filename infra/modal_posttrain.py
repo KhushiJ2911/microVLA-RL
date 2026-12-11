@@ -183,6 +183,13 @@ def train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False):
         from scripts.posttrain import train
 
     start = time.perf_counter()
+    if settings.get("stage2_dense"):
+        from infra.modal_app import claim_stage2_entry
+
+        claim_stage2_entry(tuple(settings["worker_entry"]))
+        if any(checkpoint_digest(REMOTE_DATA / name) != expected
+               for name, expected in settings["stage2_asset_digests"].items()):
+            raise ValueError("Stage 2 RECAP-dense worker input digest mismatch")
     log = StringIO()
     with TemporaryDirectory(prefix="modal-posttrain-") as folder:
         work = Path(folder)
@@ -294,12 +301,16 @@ def stage_fit_gate(out, metrics, checkpoint, seconds, steps, *, excludable_mode=
     return gate
 
 
-def run_modal_posttrain(args, *, quiet=False, check=False):
+def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None):
     from core import stage_evidence, stage_exclusions
     from infra.modal_app import import_modal, slim_weights
 
     from infra.modal_sft import CPU, CPU_RATE, GPU_RATES, MEMORY_MIB, MEMORY_RATE, training_image, wandb_secrets
 
+    from core.stage2_layout import RUN as STAGE2_RUN, check_destination
+
+    if not check:
+        check_destination(args.out, stage2=stage2_dense is not None)
     gpu = args.gpu.upper()
     out = None if check else Path(args.out).expanduser().resolve()
     if gpu not in GPU_RATES:
@@ -323,19 +334,24 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
         if check or gpu != "L4" or args.rollouts or not args.demo_cache or (not stage and not args.recap_run):
             raise ValueError("Offline training requires L4, --pool or --recap-run, and demo replay")
         config = offline_settings(args, stage=stage)
+    if stage2_dense is not None and (
+            check or not stage or smoke or args.mode != "recap-dense" or args.seed not in protocols.ANALYSIS_SEEDS
+            or out != STAGE2_RUN / "recap-dense" / f"seed-{args.seed}"
+            or any(config[key] != value for key, value in OFFLINE_SETTINGS.items())):
+        raise ValueError("Invalid Stage 2 RECAP-dense destination or frozen recipe")
     locks = protocols.read_stage_locks(args.locks) if stage else None
     trial = (args.mode, args.seed, args.lr) if stage and args.steps == OFFLINE_SETTINGS["steps"] else None
-    if out is not None and stage_exclusions.registered_output(out, trial=trial, locks=locks):
+    if stage2_dense is None and out is not None and stage_exclusions.registered_output(out, trial=trial, locks=locks):
         return
     selection = None
-    if stage and args.seed != stage_exclusions.PILOT and not smoke:
+    if stage2_dense is None and stage and args.seed != stage_exclusions.PILOT and not smoke:
         selection = protocols.read_stage_selection(locks)
     recipe = args.mode
     state = stage_wandb.runner_state() if stage and not smoke else None
     telemetry_path = state / "fit-telemetry.json" if state is not None else None
     with (nullcontext() if check else output_lock(out)), stage_step(), ExitStack() as stack:
         # Recheck under the destination lock before creating packs or publishing output.
-        if out is not None and stage_exclusions.registered_output(out, trial=trial, locks=locks):
+        if stage2_dense is None and out is not None and stage_exclusions.registered_output(out, trial=trial, locks=locks):
             return
         if selection is not None:
             stage_evidence.check_frozen_pilot_exclusions(selection, stage_exclusions.read(locks=locks))
@@ -347,6 +363,9 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
                 raise FileExistsError(f"{path} exists. Choose another --out.")
             metadata = load_training_result(out)
             receipt, _ = stage_evidence.read_training(path, checkpoint_digest(path))
+            if stage2_dense is not None:
+                validate_stage2_dense(out, locks, args.seed, stage2_dense)
+                return metadata
             stage_evidence.validate_training(receipt, locks, seed=args.seed, steps=args.steps)
             selection_digest = selection["sha256"] if selection is not None else None
             if (receipt["recipe"] != recipe or receipt["selection_sha256"] != selection_digest
@@ -359,6 +378,8 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
                 publish_stage_fit(args, out, locks, metadata, compute, telemetry)
             print(f"Reused validated Stage 1 fit at {out}", flush=True)
             return metadata
+        if stage2_dense is not None and (out / "started.json").exists():
+            raise ValueError("Unreconciled Stage 2 RECAP-dense worker attempt")
         if state is not None and (failed := out / "training.json").is_file():
             gate = json.loads(failed.read_text()).get("gates", {})
             if gate.get("passed") is False:
@@ -414,13 +435,22 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
             grouped = getattr(args, "grouped_vla", False)
             fixed = getattr(args, "fixed_demo_ids", None) if grouped else ids
             pack_seed = 0 if stage else args.seed
-            demo_pack, selected = cached_demo_pack(args.demo_cache, args.replay_demos_per_task, pack_seed,
-                                                    fixed, restrict_to=ids if grouped else None, quiet=quiet)
+            if stage2_dense is not None:
+                demo_pack = work / "demos.npz"
+                selected = sorted(set(fixed))
+                pack_subset(args.demo_cache, args.replay_demos_per_task, pack_seed, demo_pack,
+                            episode_ids=selected, verbose=not quiet)
+            else:
+                demo_pack, selected = cached_demo_pack(args.demo_cache, args.replay_demos_per_task, pack_seed,
+                                                        fixed, restrict_to=ids if grouped else None, quiet=quiet)
             metadata.update(demo_pack_bytes=demo_pack.stat().st_size, replay_episode_ids=selected)
             if offline_mode:
                 metadata["demo_pack_sha256"] = checkpoint_digest(demo_pack)
                 metadata["demo_set_id"] = sha256(json.dumps(selected).encode()).hexdigest()
                 metadata["demo_episode_count"] = len(selected)
+        if stage2_dense is not None:
+            check_dense_lineage(metadata, stage2_dense)
+            metadata["stage2_dense"] = stage2_dense
         for name, empty in (("trained_shard_ids", []), ("trained_shard_sha256", {}), ("replay_episode_ids", [])):
             expected = getattr(args, f"expected_{name}", None)
             if expected is not None and expected != metadata.get(name, empty):
@@ -438,7 +468,7 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
                  .add_local_file(MICROVLA_ROOT / "bench/eval_libero.py", "/opt/microvla/bench/eval_libero.py"))
         for path in sorted(work.iterdir()):
             image = image.add_local_file(path, str(REMOTE_DATA / path.name), copy=False)
-        if demo_pack is not None:
+        if demo_pack is not None and demo_pack.parent != work:
             image = image.add_local_file(demo_pack, str(REMOTE_DATA / "demos.npz"), copy=False)
         app = modal.App(stage_app_name("microvla-posttrain"))
         remote = app.function(image=image, gpu=gpu, cpu=CPU, memory=MEMORY_MIB, timeout=GPU_TIMEOUT,
@@ -462,12 +492,19 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
                 settings["progress_sha256"] = metadata["progress_sha256"]
             metadata["config"] = dict(config, precision=STAGE_POLICY_PRECISION,
                                       gpu_seconds_cap=GPU_TIMEOUT) if stage else config
+        if stage2_dense is not None:
+            entry = ["recap-dense", protocols.manifest_sha256(dict(out=str(out), inputs=stage2_dense))]
+            settings.update(stage2_dense=True, worker_entry=entry, stage2_asset_digests={
+                path.name: checkpoint_digest(path) for path in work.iterdir() if path.is_file()})
         rate = GPU_RATES[gpu] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
         excludable_mode = args.mode if state is not None else None
         with reserve(getattr(args, "spend_cap", DEFAULT_CAP), GPU_TIMEOUT * rate * MARGIN,
                      app_name=app.name) as receipt:
             tick = time.perf_counter()
             with (nullcontext() if quiet else modal.enable_output()), app.run(), stage_step():
+                if stage2_dense is not None:
+                    protocols.write_manifest(out / "started.json", protocols.seal_manifest(
+                        inputs=stage2_dense, worker_entry=entry, allocation_seconds=GPU_TIMEOUT))
                 if check:
                     setup_seconds = time.perf_counter() - tick
                     assert_no_failure()
@@ -481,7 +518,8 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
                                               excludable_mode=excludable_mode)
                         if gate["passed"] is False:
                             checkpoint = None
-                        metrics.update(gates=gate, qualifying=not smoke and args.steps > 0 and gate["passed"])
+                        metrics.update(gates=gate, qualifying=stage2_dense is None and not smoke
+                                       and args.steps > 0 and gate["passed"])
             receipt((result["gpu_seconds"] if check else seconds) * rate)
         if check:
             result.update(rollout_pack_bytes=metadata["rollout_pack_bytes"],
@@ -513,7 +551,7 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
             with atomic_write(out / "wandb-offline.zip", "wb") as output:
                 output.write(offline)
         gate_exit = None
-        if telemetry_path is not None and args.wandb != "disabled":
+        if telemetry_path is not None and (args.wandb != "disabled" or stage2_dense is not None):
             with atomic_write(telemetry_path, "w") as output:
                 json.dump(telemetry, output)
         try:
@@ -529,6 +567,32 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
         print(f"Wrote {out} in {seconds:.1f} GPU seconds, estimated compute ${cost:.4f} ({gpu} + CPU/memory)",
               flush=True)
     return metadata
+
+
+def check_dense_lineage(training, expected):
+    for name in ("pool_sha256", "demo_pack_sha256", "gate_decisions_sha256", "gate_recording_sha256",
+                 "progress_sha256"):
+        if training.get(name) != expected[name]:
+            raise ValueError(f"Stage 2 RECAP-dense {name} differs from the verified Stage 1 inputs")
+
+
+def validate_stage2_dense(out, locks, seed, expected):
+    from core import stage_evidence
+
+    checkpoint = out / "latest.pt"
+    digest = checkpoint_digest(checkpoint)
+    training, training_sha = stage_evidence.read_training(checkpoint, digest)
+    metadata = load_training_result(out)
+    gates = training["gates"]
+    if (metadata.get("stage2_dense") != expected
+            or stage_evidence.validate_training(training, locks, seed=seed, steps=400, stage2_dense=True) != "recap-dense"
+            or training["recipe"] != "recap-dense"
+            or any(training["config"].get(key) != value for key, value in OFFLINE_SETTINGS.items())
+            or training["config"]["precision"] != STAGE_POLICY_PRECISION
+            or training["selection_sha256"] is not None):
+        raise ValueError("Stage 2 RECAP-dense fit does not match its descriptive recipe")
+    check_dense_lineage(training, expected)
+    return digest, training_sha, gates
 
 
 def run_modal_dsrl(args, *, quiet=False):
