@@ -1,0 +1,65 @@
+{
+  "amendment": "A7",
+  "failures": [
+    {
+      "gate": "flip",
+      "lr": 3e-05,
+      "receipt": "runs/stage1/pilot-recap-3e-5/training.json",
+      "receipt_sha256": "0982db6cc6983b263b613d453b7fa203e58f9e9d88392c8604557fb8588f7316",
+      "seed": 100,
+      "values": {
+        "decisions": 64,
+        "label_flip_passed": false,
+        "mean_abs_action_delta_vs_v1": 0.022399360314011574,
+        "mean_abs_good_bad_action_delta": 0.006984411273151636,
+        "mean_abs_good_null_action_delta": 0.009468712843954563,
+        "noise_seed": 0,
+        "passed": false,
+        "reason": "RECAP label flip is nonfinite or below 0.01",
+        "threshold": 0.01,
+        "zero_update_bit_identical": true
+      },
+      "variant": "recap"
+    },
+    {
+      "gate": "flip",
+      "lr": 0.0001,
+      "receipt": "runs/stage1/pilot-recap-1e-4/training.json",
+      "receipt_sha256": "70e2b088bb11cc50324b291327de05d244bd08be6acb70c2fab0de7e68e0f973",
+      "seed": 100,
+      "values": {
+        "decisions": 64,
+        "label_flip_passed": false,
+        "mean_abs_action_delta_vs_v1": 0.02027200534939766,
+        "mean_abs_good_bad_action_delta": 0.007889208383858204,
+        "mean_abs_good_null_action_delta": 0.010165302082896233,
+        "noise_seed": 0,
+        "passed": false,
+        "reason": "RECAP label flip is nonfinite or below 0.01",
+        "threshold": 0.01,
+        "zero_update_bit_identical": true
+      },
+      "variant": "recap"
+    },
+    {
+      "gate": "flip",
+      "lr": 0.0003,
+      "receipt": "runs/stage1/pilot-recap-3e-4/training.json",
+      "receipt_sha256": "881bef0e8749f84d7b5fb548522f529a3c42bc6d30f4858cb1d77f888984b028",
+      "seed": 100,
+      "values": {
+        "decisions": 64,
+        "label_flip_passed": false,
+        "mean_abs_action_delta_vs_v1": 0.018246619030833244,
+        "mean_abs_good_bad_action_delta": 0.0052805799059569836,
+        "mean_abs_good_null_action_delta": 0.009420388378202915,
+        "noise_seed": 0,
+        "passed": false,
+        "reason": "RECAP label flip is nonfinite or below 0.01",
+        "threshold": 0.01,
+        "zero_update_bit_identical": true
+      },
+      "variant": "recap"
+    }
+  ]
+}
