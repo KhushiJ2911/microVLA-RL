@@ -38,6 +38,8 @@ class ProjectBillingTests(TestCase):
         os.environ.pop("MICROVLA_SPEND_LEDGER", None)
         os.environ.pop("MICROVLA_STAGE1_STEP", None)
         os.environ.pop("MICROVLA_STAGE2_STEP", None)
+        os.environ.pop("MICROVLA_STAGE2_FAILURE", None)
+        os.environ.pop("MICROVLA_STAGE2_STATE", None)
         self.addCleanup(env.stop)
         clock = patch.object(spend.time, "time")
         self.now = clock.start()
@@ -55,6 +57,83 @@ class ProjectBillingTests(TestCase):
         self.assertEqual(spend.metered_cost(), Decimal("2"))
         self.assertEqual(self.report.call_count, 1)
 
+    def test_calibration_uses_completed_waves_and_complete_hours_without_credit(self):
+        marker = self.state / "failure.json"
+        os.environ["MICROVLA_STAGE2_FAILURE"] = str(marker)
+        os.environ["MICROVLA_STAGE2_STEP"] = "microvla-s2-next"
+        name = "microvla-s2-collection"
+        self.report.return_value = REPORT
+        for measured in ("0.04", "0.06"):
+            with spend.reserve(10, 4, app_name=name) as receipt:
+                receipt(measured)
+        rows = json.loads(REPORT) + [
+            dict(description=name, object_id="ap-wave1", cost="0.12", interval_start="2026-12-08T08:00:00"),
+            dict(description=name, object_id="ap-wave2", cost="0.18", interval_start="2026-12-08T09:00:00"),
+            dict(description=name, object_id="ap-wave2", cost="0.01", interval_start="2026-12-08T10:00:00"),
+        ]
+        self.report.return_value = json.dumps(rows)
+        self.report.reset_mock()
+        # At exactly 3x, charge all billing plus both floor-based holds.
+        self.assertEqual(spend.check(10), Decimal("2.90"))
+        self.report.assert_called_once()
+        self.assertFalse(marker.exists())
+        self.now.return_value += spend.HOUR
+        with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated") as refusal:
+            with spend.reserve(10, 2, app_name="microvla-unrelated"):
+                self.fail("a factor violation admitted a new submission")
+        self.assertIs(type(refusal.exception), spend.SpendRefused)
+        failure = json.loads(marker.read_bytes())
+        self.assertEqual(failure["error"], str(refusal.exception))
+        self.assertIn(name, failure["error"])
+        state = json.loads(self.ledger.read_bytes())
+        self.assertEqual(len(state["pending"]), 2)
+        self.assertEqual(Decimal(state["billed_high_water"]), Decimal("2.31"))
+
+    def test_late_billing_checked_after_independent_wave_expiry(self):
+        self.report.return_value = REPORT
+        name = "microvla-s2-waves"
+        with spend.reserve(10, 4, app_name=name) as receipt:
+            receipt(1)
+        self.now.return_value += spend.HOUR
+        with spend.reserve(10, 4, app_name=name) as receipt:
+            receipt("0.1")
+        self.now.return_value += 2 * spend.HOUR
+        row = dict(description=name, object_id="ap-wave", cost="2", interval_start="2026-12-08T10:00:00")
+        self.report.return_value = json.dumps([*json.loads(REPORT), row])
+        self.assertEqual(spend.check(10), Decimal("4.35"))
+        self.assertEqual(spend.check(10), Decimal("4.35"))
+        self.now.return_value += spend.HOUR
+        self.assertEqual(spend.check(10), 4)
+        self.assertFalse(json.loads(self.ledger.read_bytes())["pending"])
+        row["cost"] = "3.31"
+        self.report.return_value = json.dumps([*json.loads(REPORT), row])
+        with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated"):
+            spend.check(10)
+
+    def test_calibration_prefers_recorded_id_and_excludes_running_measurements(self):
+        self.state.mkdir()
+        app_id = "ap-" + "a" * 22
+        entry = dict(app_id=app_id, app_name="microvla-train", dollars="4", measured="0.2",
+                     complete=True, completed_at=self.now.return_value)
+        self.ledger.write_text(json.dumps(dict(pending={"finished": entry})))
+        self.report.return_value = REPORT.replace("ap-2", app_id)
+        # The ID matches the renamed eval app, not the larger training bill.
+        self.assertEqual(spend.check(10), Decimal("2.6"))
+        with spend.reserve(10, 4, app_name="microvla-train") as receipt:
+            receipt("0.01")
+            self.assertEqual(spend.check(10), Decimal("6.6"))
+            self.report.return_value = self.report.return_value.replace("0.45", "0.61")
+            with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated.*" + app_id):
+                spend.check(10)
+
+    def test_legacy_completion_without_measurement_keeps_full_hold(self):
+        self.state.mkdir()
+        entry = dict(app_name="microvla-train", dollars="4", complete=True, completed_at=self.now.return_value)
+        self.ledger.write_text(json.dumps(dict(pending={"legacy": entry})))
+        self.report.return_value = REPORT
+        self.assertEqual(spend.check(10), 6)
+        self.assertEqual(json.loads(self.ledger.read_bytes())["pending"]["legacy"], entry)
+
     def test_start_and_approved_ceiling(self):
         self.assertEqual(spend.PROJECT_START, date(2026, 12, 8))
         self.report.return_value = REPORT
@@ -69,7 +148,10 @@ class ProjectBillingTests(TestCase):
         self.now.return_value = datetime(2027, 1, 12, 12, tzinfo=timezone.utc).timestamp()
         self.report.side_effect = [REPORT, "[]", "[]", "[]", "[]",
                                    REPORT.replace("2026-12-08", "2027-01-12")]
-        self.assertEqual(spend.metered_cost(), Decimal("4"))
+        total, by_app = spend.metered_cost(per_app=True)
+        self.assertEqual(total, Decimal("4"))
+        self.assertEqual(by_app, {("microvla-train", "ap-1"): Decimal("3.10"),
+                                  ("microvla-eval", "ap-2"): Decimal("0.90")})
         ranges = []
         for call in self.report.call_args_list:
             cmd = call.args
@@ -210,10 +292,14 @@ with patch.object(spend.time, "time", return_value=float(sys.argv[1])), \\
                    '{"pending":{},"receipt_audit":{}}', '{"pending":{},"receipt_audit":[{}]}']
         invalid.extend(json.dumps(dict(pending={}, billed_high_water=value))
                        for value in (None, True, [], {"amount": "5"}, "-1", "NaN", "Infinity", "bad"))
+        invalid.extend(json.dumps(dict(pending={}, expired_measurements=value))
+                       for value in (None, [], {"microvla-test": "-1"}, {"": "1"}))
         invalid.extend(json.dumps(dict(pending={"x": dict(entry, **bad)})) for bad in (
             dict(complete="false"), dict(complete=1), dict(complete=True),
             dict(complete=True, completed_at=False), dict(complete=True, completed_at=0),
             dict(dollars="-1"), dict(dollars=None), dict(dollars="NaN"), dict(dollars={"usd": "1"}),
+            dict(measured=None), dict(measured="-1"), dict(measured="NaN"), dict(measured=1),
+            dict(measured="1.01"), dict(measured="Infinity"),
             dict(created_at=True), dict(created_at=float("nan")), dict(pid=False), dict(pid=-1),
             dict(app_name=[]), dict(app_id=123), dict(app_id=None),
             dict(app_name="microvla-fit", app_id="invalid"),

@@ -22,6 +22,8 @@ DEFAULT_STAGE_FAILURE = Path("runs/stage1/failure.json")
 MARGIN = 1.4
 HOUR = 3600
 RECEIPT_TTL = 2 * HOUR
+MEASURED_FACTOR = Decimal("3")
+MEASURED_FLOOR = Decimal("0.25")
 RESERVATION_GRACE = 10 * 60
 PROJECT_START = date(2026, 12, 8)  # Modal interprets ISO dates as midnight UTC.
 PROJECT_CAP = Decimal("210")  # A9 ceiling. Smaller caller limits still apply.
@@ -138,14 +140,14 @@ def field_name(name):
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
 
-def parse_billing(payload, start, end, cutoff):
+def parse_billing(payload, start, end, cutoff, *, by_app=None):
     """Sum this project's apps across all complete hours in one report page."""
-    rows = json.loads(payload, parse_float=Decimal)
+    rows = json.loads(payload, parse_float=Decimal, object_pairs_hook=unique_fields)
     if not isinstance(rows, list):
         raise ValueError("Expected a list of Modal billing rows")
     total = Decimal(0)
     for row in rows:
-        app = {field_name(key): value for key, value in row.items()}
+        app = unique_fields((field_name(key), value) for key, value in row.items())
         description = app["description"]
         if not isinstance(description, str):
             raise ValueError("Invalid billing description")
@@ -167,6 +169,9 @@ def parse_billing(payload, start, end, cutoff):
         cost = dollars(app["cost"])
         if hour < cutoff:
             total += cost
+            if by_app is not None:
+                identity = (description, app["object_id"])
+                by_app[identity] = by_app.get(identity, Decimal(0)) + cost
     return total
 
 
@@ -174,12 +179,13 @@ def modal_output(*args):
     return subprocess.run(["modal", *args], check=True, capture_output=True, text=True, timeout=25).stdout
 
 
-def metered_cost():
-    """Read project spend from the fixed start or refuse the entire submission."""
+def metered_cost(*, per_app=False):
+    """Read project spend, optionally returning the same report by (name, ID)."""
     cutoff = datetime.fromtimestamp(time.time(), timezone.utc).replace(tzinfo=None, minute=0, second=0, microsecond=0)
     today = cutoff.date()
     start = PROJECT_START
     total = Decimal(0)
+    by_app = {} if per_app else None
     try:
         if today < start:
             raise ValueError("Clock precedes project start")
@@ -190,11 +196,12 @@ def metered_cost():
             # today's complete hours without requesting future usage.
             if end <= today:
                 args.extend(["--end", end.isoformat()])
-            total += parse_billing(modal_output(*args), start, min(end, today + timedelta(days=1)), cutoff)
+            total += parse_billing(modal_output(*args), start, min(end, today + timedelta(days=1)), cutoff,
+                                   by_app=by_app)
             if start == PROJECT_START and not total:
                 raise ValueError("Missing historical Stage 1 project billing")
             start = end
-        return total
+        return (total, by_app) if per_app else total
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError,
             InvalidOperation, OverflowError) as exc:
         raise SpendRefused("Cannot verify cumulative Modal project billing. Submission refused.") from exc
@@ -311,10 +318,16 @@ def load_project_ledger(path):
     # The original project ledger only required pending. Never replace a
     # present but invalid high-water mark, or infer one from reservations.
     ledger_amount(state.setdefault("billed_high_water", "0"))
+    for identity, measured in state.get("expired_measurements", {}).items():
+        if not identity.strip():
+            raise ValueError("Invalid measurement identity")
+        ledger_amount(measured)
     for key, entry in state["pending"].items():
         if not key or not isinstance(entry, dict) or type(entry.get("complete")) is not bool:
             raise ValueError("Invalid reservation")
-        ledger_amount(entry["dollars"])
+        reserved = ledger_amount(entry["dollars"])
+        if "measured" in entry and ledger_amount(entry["measured"]) > reserved:
+            raise ValueError("Unreserved measured overrun")
         if not entry["complete"] or "created_at" in entry:
             receipt_time(entry["created_at"])
         if entry["complete"]:
@@ -406,42 +419,84 @@ def reconcile_interrupted(state, now):
             app_name = entry.get("app_name")
             has_app = any(not name or not app_name or name == app_name for name, _ in apps)
         if not has_app:
+            # A dead client may have reported only the first shards of a wave.
+            entry.pop("measured", None)
             entry.update(complete=True, completed_at=observed_at)
             audit_receipt(state, key, "reconciled_no_app", observed_at, entry["dollars"], entry["dollars"])
 
 
+def completed_hold(entry):
+    reserved = dollars(entry["dollars"])
+    if "measured" not in entry:
+        return reserved
+    measured = dollars(entry["measured"])
+    return min(reserved, max(MEASURED_FACTOR * measured, measured + MEASURED_FLOOR))
+
+
+def calibration_error(measured, by_app):
+    billed = {}
+    for (name, app_id), cost in by_app.items():
+        # Prefer an exact ID. Otherwise pool all waves sharing a step name.
+        identity = app_id if app_id in measured else name
+        billed[identity] = billed.get(identity, Decimal(0)) + cost
+    for identity, amount in measured.items():
+        if identity in billed and billed[identity] > MEASURED_FACTOR * amount:
+            return SpendRefused(f"measured-cost factor violated for {identity}: "
+                                f"billed ${billed[identity]} > {MEASURED_FACTOR} × measured ${amount}")
+    return None
+
+
 def check(cap, estimate=0, *, reservation_id=None, app_name=None):
-    """Count complete billing hours plus each outstanding job in full under the ledger lock."""
+    """Add running reservations and lagging receipts to the billing high-water mark."""
     cap, estimate = min(dollars(cap), PROJECT_CAP), dollars(estimate)
     with ExitStack() as locks, ledger() as state:
         # A report fetched across an hour boundary cannot justify expiry at that boundary.
         now = time.time()
         check_old_reservations(locks, now)
-        actual = max(dollars(state["billed_high_water"]), metered_cost())
+        total, by_app = metered_cost(per_app=True)
+        actual = max(dollars(state["billed_high_water"]), total)
         state["billed_high_water"] = str(actual)
         reconcile_interrupted(state, now)
         pending = state["pending"]
+        # Compare like periods. The report is cumulative even after individual
+        # waves expire, so retain their measurements for calibration only.
+        measured = {key: dollars(value) for key, value in state.get("expired_measurements", {}).items()}
         running = completed_cost = Decimal(0)
         for key, entry in list(pending.items()):
-            amount = dollars(entry["dollars"])
             if not entry["complete"]:
-                running += amount
+                running += dollars(entry["dollars"])
                 continue
+            amount = completed_hold(entry)
             # The partial hour containing completion does not count toward the two full hours.
             expires = ceil(entry["completed_at"] / HOUR) * HOUR + RECEIPT_TTL
+            identity = entry.get("app_id") or entry.get("app_name")
+            if identity and "measured" in entry:
+                cost = dollars(entry["measured"])
+                measured[identity] = measured.get(identity, Decimal(0)) + cost
+                if now >= expires:
+                    history = state.setdefault("expired_measurements", {})
+                    history[identity] = str(dollars(history.get(identity, "0")) + cost)
             if now >= expires:
                 audit_receipt(state, key, "expired", now, amount, 0)
                 del pending[key]
             else:
                 completed_cost += amount
         projected = actual + running + completed_cost + estimate
-        if projected <= cap and reservation_id is not None:
+        violation = calibration_error(measured, by_app)
+        if violation:
+            record_failure(violation)
+        elif projected <= cap and reservation_id is not None:
             pending[reservation_id] = dict(dollars=str(estimate), complete=False, created_at=now,
                                            pid=os.getpid(), app_name=app_name)
+    # Persist the high-water mark even on refusal.
+    if violation:
+        raise violation
     if projected > cap:
-        without_running = actual + completed_cost + estimate
-        if (os.environ.get("MICROVLA_STAGE1_STEP") or os.environ.get("MICROVLA_STAGE2_STEP")) and running and without_running <= cap:
-            raise SpendBusy("Waiting for active Modal reservations to clear")
+        if os.environ.get("MICROVLA_STAGE1_STEP") or os.environ.get("MICROVLA_STAGE2_STEP"):
+            if completed_cost and actual + running + estimate <= cap:
+                raise SpendBusy("Waiting for completed Modal receipts to expire")
+            if running and actual + completed_cost + estimate <= cap:
+                raise SpendBusy("Waiting for active Modal reservations to clear")
         raise SpendRefused(f"Modal projected spend ${projected:.4f} exceeds cap ${cap:.2f} "
                            f"(project billing ${actual:.4f}, next submission ${estimate:.4f})")
     return projected
@@ -468,13 +523,15 @@ def reserve(cap, estimate, *, app_name=None):
 
     def receipt(cost):
         measured = Decimal(str(cost))
-        if not measured.is_finite():
-            raise ValueError("Expected a finite measured cost")
-        if measured <= dollars(estimate):
-            return
-        # Persist overruns immediately, even if the client later loses the app.
+        if not measured.is_finite() or measured < 0:
+            raise ValueError("Expected a finite nonnegative measured cost")
+        # Wave updates are cumulative. Persist overruns immediately, but only
+        # a clean context exit makes a measurement eligible for a smaller hold.
         with ledger() as state:
             entry = state["pending"][key]
+            if entry["complete"] or measured < dollars(entry.get("measured", "0")):
+                raise SpendRefused("Invalid cumulative Modal measurement")
+            entry["measured"] = str(measured)
             reserved = dollars(entry["dollars"])
             if measured > reserved:
                 entry["dollars"] = str(measured)
