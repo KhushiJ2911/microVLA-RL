@@ -1,5 +1,6 @@
 from contextlib import contextmanager, nullcontext
 from decimal import Decimal
+from hashlib import sha256
 import json
 import os
 import subprocess
@@ -491,6 +492,11 @@ def test_fixed_stratified_audit_covers_rare_strata_and_has_no_duplicates():
         stratified_indices(labels[:511], 3)
 
 
+def fake_slim_checkpoint(source, target):
+    target.write_bytes(b"mounted checkpoint")
+    return "checkpoint"
+
+
 def test_collection_admits_only_one_bounded_wave_before_cap_refusal(tmp_path, monkeypatch):
     from pathlib import Path
 
@@ -499,14 +505,15 @@ def test_collection_admits_only_one_bounded_wave_before_cap_refusal(tmp_path, mo
 
     monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(tmp_path / "ledger.json"))
     monkeypatch.setattr(spend, "metered_cost", lambda: Decimal("5"))
-    monkeypatch.setattr(modal_app, "slim_checkpoint", lambda *_: "checkpoint")
+    monkeypatch.setattr(modal_app, "slim_checkpoint", fake_slim_checkpoint)
     jobs = make_jobs("libero_spatial", [0], "random:5", 0)
     wave_sizes = []
 
     def remote_calls(calls, *, order_outputs):
         wave_sizes.append(len(calls))
         assert not order_outputs
-        for spec, chunk, *_ in calls:
+        for spec, chunk, _, _, _, original, mounted in calls:
+            assert original == "checkpoint" and mounted == sha256(b"mounted checkpoint").hexdigest()
             yield [(dict(job, policy_spec=spec, checkpoint_sha256="checkpoint", success=True), None, None)
                    for job in chunk], 90, {}
 
@@ -547,7 +554,7 @@ def test_rollouts_block_wave_when_stop_marker_appears_during_setup(tmp_path, mon
     monkeypatch.setattr(bench_rollout, "modal", modal)
     for module in (modal_app, bench_rollout):
         monkeypatch.setattr(module, "rollout_function", lambda *_, **__: SimpleNamespace(starmap=starmap))
-    monkeypatch.setattr(modal_app, "slim_checkpoint", lambda *_: "checkpoint")
+    monkeypatch.setattr(modal_app, "slim_checkpoint", fake_slim_checkpoint)
     jobs = make_jobs("libero_spatial", [0], "random:2", 0)
     spec = "tiny:mock"
     with pytest.raises(spend.SpendRefused, match="blocked by .*failure.json"):

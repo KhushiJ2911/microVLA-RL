@@ -1,4 +1,5 @@
-"""Identify the Stage 1 preflight tests and the project source they certify."""
+"""Identify the preflight tests and the project source they certify."""
+import ast
 from hashlib import file_digest, sha256
 import json
 from pathlib import Path
@@ -7,6 +8,8 @@ from core.common import MICROVLA_REFERENCE_SOURCES, microvla_root
 
 
 ROOT = Path(__file__).resolve().parents[1]
+WORKER_PACKAGES = ("core", "infra", "methods", "scripts")
+FIXTURE_ARGS = ("-q", "tests/test_stage2.py", "tests/test_dsrl.py", "tests/test_expo.py")
 REQUIRED_TESTS = (
     "tests/test_rollout.py::test_spatial_drawer_progress_uses_existing_named_bodies_and_collision_geoms",
     "tests/test_policies.py::test_tiny_matches_eval[libero_tiny/latest.pt]",
@@ -49,8 +52,54 @@ def approved_source(state, expected):
     return current
 
 
+def stage2_worker_image(image):
+    return image.add_local_python_source(*WORKER_PACKAGES)
+
+
+def verify_worker_source(manifest):
+    """Authenticate the mounted worker packages and upstream inputs before any model work."""
+    reference = microvla_root()
+    mounted = {f"microvla/{name}": reference / name for name in MICROVLA_REFERENCE_SOURCES}
+    for package in WORKER_PACKAGES:
+        mounted.update((path.relative_to(ROOT).as_posix(), path) for path in (ROOT / package).rglob("*.py"))
+    required = {name for name in manifest if name.startswith("microvla/")
+                or name.endswith(".py") and name.split("/")[0] in WORKER_PACKAGES}
+    if mounted.keys() != required:
+        raise ValueError("Stage 2 mounted source inventory changed")
+    for name, path in mounted.items():
+        with path.open("rb") as file:
+            if file_digest(file, "sha256").hexdigest() != manifest[name]:
+                raise ValueError(f"Stage 2 worker source digest mismatch for {name}")
+    return source_tree_hash(manifest=manifest)
+
+
+def fixture_invocation():
+    """Pin every test ID in the three flat fixture modules, including each parameter case."""
+    from core import stage2_protocol as s
+
+    cases = {
+        "test_gae_success_failure_timeout": ("success", "failure", "timeout"),
+        "test_zero_step_checks_the_real_method_initializer": s.FLOW_METHODS,
+        "test_real_zero_step_production_reload_and_task_keys": s.EULER_METHODS,
+    }
+    required = []
+    for path in FIXTURE_ARGS[1:]:
+        for node in ast.parse((ROOT / path).read_bytes()).body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                name = f"{path}::{node.name}"
+                if node.name in cases:
+                    required.extend(f"{name}[{case}]" for case in cases[node.name])
+                else:
+                    required.append(name)
+    return dict(pytest_args=list(FIXTURE_ARGS), required_tests=sorted(required))
+
+
 def stage2_fixture_passed(report, request):
+    invocation = fixture_invocation()
     return (report.get("stage") == 2 and report.get("exit_code") == 0 and report.get("skip_count") == 0
+            and request.get("kind") == "fixtures" and request.get("parameters") == invocation
+            and report.get("pytest_args") == invocation["pytest_args"]
+            and report.get("executed_tests") == invocation["required_tests"]
             and report.get("memory_mib") == 12288
             and report.get("source_tree_sha256") == request["source_sha256"]
             and report.get("request_sha256") == request["sha256"])

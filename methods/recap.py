@@ -212,6 +212,9 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                              f"Expected the preregistered v1 behavior checkpoint in {folder}")
         if stage2 and row.get("mounted_checkpoint_sha256") != behavior:
             raise ValueError(f"Stage 2 worker-loaded checkpoint differs from the admitted behavior in {folder}")
+        if stage2 and (not config.get("worker_source_sha256")
+                       or row.get("worker_source_sha256") != config["worker_source_sha256"]):
+            raise ValueError(f"Stage 2 collection worker source disagrees with preflight in {folder}")
         if stage2 and spec.startswith("stage2-euler:") and row.get("policy") != config.get("producer"):
             raise ValueError(f"Stage 2 Euler worker policy differs from the recorded producer in {folder}")
         if row.get("device") != "cpu":
@@ -234,7 +237,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
             raise ValueError(f"Duplicate Stage 2 training episode in {folder}")
         if stage2 and grouped:
             noise = row.get("noise_sha256", [])
-            if (not noise or len(noise) != decisions or any(
+            if (not isinstance(noise, list) or not noise or len(noise) != decisions or any(
                     not isinstance(value, str) or len(value) != 64 for value in noise)):
                 raise ValueError(f"Missing Stage 2 training decision noise fingerprints in {folder}")
         # Stage 1 can append a new commit when a partially written group is replayed.
@@ -300,7 +303,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
         provenance["pairing"] = sorted([
             dict(task=job["task_id"], reset=job["reset_seed"], replica=job["replica_id"],
                  noise_seed=job["noise_seed"], first_chunk_seed=chunk_seed(job, 0),
-                 first_noise_sha256=rows[key]["noise_sha256"][0],
+                 noise_sha256=rows[key]["noise_sha256"],
                  **{field: rows[key][field] for field in SETTLED_FIELDS})
             for key, job in expected.items()
         ], key=lambda row: (row["task"], row["reset"], row["replica"]))

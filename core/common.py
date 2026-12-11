@@ -15,7 +15,17 @@ DEMO_CACHE = Path(os.environ.get(
 V1_CHECKPOINT = Path(os.environ.get(
     "MICROVLA_V1", MICROVLA_ROOT / "runs/libero_tiny/latest.pt"
 )).expanduser().resolve()
-MICROVLA_REFERENCE_SOURCES = ("train.py", "bench/__init__.py", "bench/eval_libero.py")
+MICROVLA_REFERENCE_SOURCES = ("train.py", "bench/__init__.py", "bench/eval_libero.py", "uv.lock")
+
+
+def dependency_versions(root, source_files=None):
+    from hashlib import sha256
+    import tomllib
+
+    data = (root / "uv.lock").read_bytes()
+    if source_files is not None and sha256(data).hexdigest() != source_files["microvla/uv.lock"]:
+        raise ValueError("Stage 2 dependency lock changed since preflight")
+    return {pkg["name"]: pkg["version"] for pkg in tomllib.loads(data.decode())["package"]}
 
 
 def microvla_root():

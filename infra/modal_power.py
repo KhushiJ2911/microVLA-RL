@@ -28,11 +28,15 @@ def compute():
     return result, time.perf_counter() - start
 
 
-@stage_step("power")
 def write_report(out: str, spend_cap: float):
     from core.stage2_layout import check_destination
 
     check_destination(out)
+    return _write_report(out, spend_cap)
+
+
+@stage_step("power")
+def _write_report(out, spend_cap):
     with reserve(spend_cap, TIMEOUT * RATE_PER_SECOND * MARGIN, app_name=APP_NAME) as receipt:
         with modal.enable_output(), app.run(), stage_step():
             assert_no_failure()
@@ -46,7 +50,6 @@ def write_report(out: str, spend_cap: float):
         file.write("\n")
 
 
-@stage_step("power")
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)

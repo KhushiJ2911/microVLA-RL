@@ -1,0 +1,3 @@
+# Astra review S3d (commit bd006be): DSRL, EXPO, EXPO-FT, 800-start/41-arm final
+Read-only; run NOTHING. Sol is concurrently editing the working tree; review the COMMITTED state via `git show bd006be:<path>` and notes/briefs/s3d.diff. Design: notes/briefs/astra_s3c_design_out.md. Brief: notes/briefs/sol_s3d_build.md. Report: notes/briefs/sol_s3d_report.md.
+Hunt: design conformance, fairness across all online methods (budgets, data, RNG, compute clock, LR selection), algorithm correctness (DSRL noise policy & demo loss, EXPO edit/Q/selection, EXPO-FT), deployment determinism and pairing, Modal crash risks, test validity, cost model. Rank must-fix with file:line and concrete fix. End with exactly one line: VERDICT: PASS or VERDICT: MUST-FIX.

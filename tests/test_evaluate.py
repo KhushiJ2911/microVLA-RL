@@ -20,12 +20,19 @@ from core.protocols import evaluation_jobs, training_jobs
 @pytest.fixture
 def modal_workers(monkeypatch):
     calls, loads, seen = [], [], []
+    mounted = {}
+
+    def slim(source, target):
+        digest = checkpoint_digest(source)
+        target.write_bytes(b"slim:" + digest.encode())
+        mounted[digest] = checkpoint_digest(target)
+        return digest
 
     def load(spec, device, *, base_sha256):
         loads.append(spec)
-        digest = base_sha256
+        digest = mounted[base_sha256]
         if spec.startswith("dsrl:"):
-            digest = dsrl_digest(digest, state.noise_digest)
+            digest = dsrl_digest(base_sha256, state.noise_digest)
         return SimpleNamespace(spec=spec, checkpoint_sha256=digest)
 
     def episode(policy, env, job, record, **kwargs):
@@ -72,7 +79,7 @@ def modal_workers(monkeypatch):
         return nullcontext(lambda *_: None)
 
     monkeypatch.setattr(modal_app, "rollout_function", function)
-    monkeypatch.setattr(modal_app, "slim_checkpoint", lambda source, _: checkpoint_digest(source))
+    monkeypatch.setattr(modal_app, "slim_checkpoint", slim)
     monkeypatch.setattr(modal_app, "modal",
                         SimpleNamespace(App=app, enable_output=nullcontext))
     monkeypatch.setattr(spend, "reserve", reserve)

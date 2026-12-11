@@ -1,6 +1,8 @@
 """Run one sealed Stage 2 training round on one L4."""
 from importlib.util import find_spec
+import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import time
 
@@ -8,13 +10,15 @@ from core import protocols as p, stage2_evidence as gates, stage2_protocol as s
 from core.common import MICROVLA_REFERENCE_SOURCES, microvla_root
 from core.rollout import atomic_bytes
 from core.stage2_layout import input_path
-from infra.modal_app import claim_stage2_entry, modal, stage2_attempts
+from infra.modal_app import claim_stage2_entry, modal
 from infra.modal_sft import CPU, CPU_RATE, MEMORY_MIB, MEMORY_RATE, GPU_RATES, training_image
 from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name
 from methods.sft import output_lock
 
 
 ASSETS = Path("/opt/stage2")
+JOURNAL_ROOT = Path("/opt/stage2-journals")
+JOURNALS = modal.Volume.from_name("microvla-stage2-fit-journals", create_if_missing=True)
 RATE = GPU_RATES["L4"] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
 MODULES = (
     "infra.modal_stage2", "infra.modal_sft", "infra.spend", "infra.modal_app",
@@ -34,9 +38,21 @@ def worker_sources():
     return sources
 
 
+def commit_events(entry_key, events, *, complete=False):
+    """Commit the whole acknowledged prefix before the trainer can advance."""
+    path = JOURNAL_ROOT / f"{entry_key[1]}.json"
+    if not events and not complete and path.exists():
+        raise gates.GateError("Stage 2 fit already has a durable update journal")
+    record = p.seal_manifest(worker_entry=list(entry_key), updates=events, complete=complete)
+    temporary = path.with_suffix(".pending")
+    temporary.write_bytes(p.manifest_bytes(record))
+    temporary.replace(path)
+    JOURNALS.commit()
+
+
 def fit_worker(inputs, limit, source_files, entry_key):
     started = time.perf_counter()
-    attempts = claim_stage2_entry(entry_key)
+    claim_stage2_entry(entry_key)
     metrics = dict(gpu="L4")
     from methods.stage2_online import train_round
 
@@ -47,11 +63,17 @@ def fit_worker(inputs, limit, source_files, entry_key):
             if worker_sources() != source_files:
                 raise gates.GateError("Stage 2 L4 worker source digest mismatch")
             metrics["worker_sources"] = source_files
+            events = []
+            commit_events(entry_key, events)
+
             def record_event(event):
-                if not attempts.put((entry_key, event["step"]), event, skip_if_exists=True):
-                    raise gates.GateError("Stage 2 update event already exists")
+                if event["step"] != len(events) + 1:
+                    raise gates.GateError("Stage 2 update journal is out of order")
+                events.append(event)
+                commit_events(entry_key, events)
 
             train_round(inputs, ASSETS, path, started, limit, metrics, record_event=record_event)
+            commit_events(entry_key, events, complete=True)
             checkpoint = path.read_bytes()
         except Exception as exc:
             import traceback
@@ -68,9 +90,10 @@ def fit_worker(inputs, limit, source_files, entry_key):
     return metrics, checkpoint
 
 
-def training_image_for(inputs, assets):
+def training_image_for(inputs, assets, source_files):
     root = microvla_root()
-    image = (training_image(root, ("torchvision", "lerobot", "gymnasium", "opencv-python-headless", "scipy"))
+    image = (training_image(root, ("torchvision", "lerobot", "gymnasium", "opencv-python-headless", "scipy"),
+                            source_files=source_files)
              .apt_install("libglib2.0-0")
              .env({"OPENBLAS_NUM_THREADS": "2", "OMP_NUM_THREADS": "2"})
              .add_local_python_source(*MODULES))
@@ -97,18 +120,21 @@ def approved_worker_sources(source_files):
 
 
 def saved_events(started):
-    attempts = stage2_attempts()
-    key = tuple(started["worker_entry"])
-    if not attempts.get((key, "entry"), False):
-        return []
-    events = []
-    for step in range(1, started["inputs"]["config"]["max_attempts"] + 1):
-        event = attempts.get((key, step))
-        if event is None:
-            break
-        if event["step"] != step:
-            raise gates.GateError("Stage 2 update journal is out of order")
-        events.append(event)
+    key = started["worker_entry"]
+    try:
+        raw = b"".join(JOURNALS.read_file(f"/{key[1]}.json"))
+        record = json.loads(raw)
+        events = record["updates"]
+        if (record["sha256"] != p.manifest_sha256(record) or record["worker_entry"] != key
+                or type(record["complete"]) is not bool or not isinstance(events, list)
+                or len(events) > started["inputs"]["config"]["max_attempts"]
+                or any(event["step"] != step for step, event in enumerate(events, 1))):
+            raise ValueError("invalid identity, digest or update sequence")
+    except Exception as exc:
+        raise gates.GateError(f"Incomplete Stage 2 update journal for {key}: {exc}") from exc
+    if not record["complete"]:
+        print(f"Incomplete Stage 2 update journal for {key}. Recovered {len(events)} acknowledged updates.",
+              file=sys.stderr)
     return events
 
 
@@ -138,7 +164,8 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
         if worker_sources() != sources:
             raise gates.GateError("Stage 2 L4 source differs from preflight")
         entry = ("fit", p.manifest_sha256(dict(out=str(out), inputs=inputs)))
-        worker = app.function(image=training_image_for(inputs, assets), gpu="L4", cpu=CPU, memory=MEMORY_MIB,
+        worker = app.function(image=training_image_for(inputs, assets, source_files), gpu="L4", cpu=CPU, memory=MEMORY_MIB,
+                              volumes={str(JOURNAL_ROOT): JOURNALS},
                               timeout=limit, max_containers=1, single_use_containers=True,
                               retries=0, serialized=True)(fit_worker)
         with reserve(spend_cap, limit * RATE * MARGIN, app_name=app.name) as charge:

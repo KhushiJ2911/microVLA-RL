@@ -14,7 +14,7 @@ from uuid import uuid4
 from core import protocols as p, stage2_evidence as gates, stage2_protocol as s, stage_evidence
 from core.policies import tiny_policy_spec
 from core.stage2_layout import REGISTRY, ROOT, RUN, STATE, input_path
-from core.stage_test_evidence import source_tree_hash, source_tree_manifest
+from core.stage_test_evidence import fixture_invocation, source_tree_hash, source_tree_manifest
 from infra.spend import assert_no_failure, record_failure
 
 
@@ -160,8 +160,7 @@ class Runner:
                    MICROVLA_STAGE2_FAILURE=str(FAILURE))
         cmd = [self.py, "-m", module]
         if module == "infra.modal_tests":
-            cmd += ["--spend-cap", os.environ["CAP"], "--stage2-report", str(out / source_receipt), "--",
-                    "-q", "tests/test_stage2.py", "tests/test_dsrl.py", "tests/test_expo.py"]
+            cmd += ["--spend-cap", os.environ["CAP"], "--stage2-report", str(out / source_receipt)]
         else:
             cmd += ["--request", str(request_path), "--max-containers", str(self.args.max_containers)]
         out.mkdir(parents=True, exist_ok=True)
@@ -239,11 +238,15 @@ class Runner:
         return selection
 
     async def preflight(self):
+        from core.stage2_data import check_stage1_snapshot
+
+        check_stage1_snapshot(self.args.stage1_run)
         base = RUN / "preflight"
         await self.parallel(
             self.step("power", "power", base / "power", {}, ["power.json", "operation.json"],
                       source_receipt="power.json"),
-            self.step("fixtures", "fixtures", base / "fixtures", {}, ["pytest.json"], source_receipt="pytest.json",
+            self.step("fixtures", "fixtures", base / "fixtures", fixture_invocation(), ["pytest.json"],
+                      source_receipt="pytest.json",
                       module="infra.modal_tests"))
         power, tests = base / "power/power.json", base / "fixtures/pytest.json"
         test_report = s.read_sealed(tests)
@@ -347,8 +350,17 @@ class Runner:
     def verify_trial_pairing(self, seed, trials):
         from core.stage2_data import verify_collection_pairing
 
-        verify_collection_pairing([s.read_sealed(self.trial_dir(method, seed, lr) / "collection/index.json")
-                                   for method, lr in trials])
+        receipts = []
+        for method, lr in trials:
+            directory = self.trial_dir(method, seed, lr) / "collection"
+            receipt = s.read_sealed(directory / "collection-manifest.json")
+            index = s.read_sealed(directory / "index.json")
+            if (index["recording_sha256"] != receipt["sha256"]
+                    or index["manifest_sha256"] != receipt["lock_sha256"]
+                    or index["pairing_sha256"] != p.manifest_sha256(dict(pairing=receipt["pairing"]))):
+                raise ValueError("Stage 2 pairing evidence disagrees with the replay index")
+            receipts.append(receipt)
+        verify_collection_pairing(receipts)
 
     async def workflows(self, seed, trials, *, earlier=(), seed_slot=False):
         async def run(action, *args):

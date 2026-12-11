@@ -173,6 +173,10 @@ def stage_demo_ids(cache, ids, checkpoint):
 
 
 def train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False):
+    if settings.get("stage2_dense"):
+        from core.stage_test_evidence import verify_worker_source
+
+        verified = verify_worker_source(settings["source_files"])
     if settings.get("stage_pool") and settings.get("progress_sha256") != version_sha256():
         raise ValueError("Modal worker progress implementation differs from the Stage 1 receipt")
     from infra.modal_app import slim_weights
@@ -220,9 +224,13 @@ def train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False):
                 path = train(args)
             except GateFailure as failure:
                 metrics = dict(failure.receipt, **({"_stage_metrics": vars(stage_metrics)} if stage_metrics else {}))
+                if settings.get("stage2_dense"):
+                    metrics["worker_source_sha256"] = verified
                 return None, log.getvalue(), None, time.perf_counter() - start, metrics
         trained, _ = read_tiny(path)
         metrics = {}
+        if settings.get("stage2_dense"):
+            metrics["worker_source_sha256"] = verified
         if args.mode == "awr":
             metrics["awr_metrics"] = trained["awr"]["metrics"]
         if args.mode == "grpo":
@@ -301,16 +309,20 @@ def stage_fit_gate(out, metrics, checkpoint, seconds, steps, *, excludable_mode=
     return gate
 
 
-def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None):
+def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, source_files=None):
     from core import stage_evidence, stage_exclusions
     from infra.modal_app import import_modal, slim_weights
 
     from infra.modal_sft import CPU, CPU_RATE, GPU_RATES, MEMORY_MIB, MEMORY_RATE, training_image, wandb_secrets
 
     from core.stage2_layout import RUN as STAGE2_RUN, check_destination
+    from core.stage_test_evidence import source_tree_hash, stage2_worker_image
 
     if not check:
         check_destination(args.out, stage2=stage2_dense is not None)
+    if stage2_dense is not None and (source_files is None
+                                     or source_tree_hash(manifest=source_files) != stage2_dense["source_sha256"]):
+        raise ValueError("Stage 2 RECAP-dense source differs from preflight")
     gpu = args.gpu.upper()
     out = None if check else Path(args.out).expanduser().resolve()
     if gpu not in GPU_RATES:
@@ -456,14 +468,18 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None):
             if expected is not None and expected != metadata.get(name, empty):
                 raise ValueError(f"RFT data lineage mismatch for {name}")
 
-        image = (training_image(MICROVLA_ROOT, ("torchvision", "lerobot", "gymnasium", "opencv-python-headless"))
-                 .apt_install("libglib2.0-0")
-                 .add_local_python_source("infra.modal_posttrain", "infra.modal_app", "infra.modal_sft",
+        packages = ("torchvision", "lerobot", "gymnasium", "opencv-python-headless")
+        if stage2_dense is not None:
+            image = training_image(MICROVLA_ROOT, packages, source_files=source_files).apt_install("libglib2.0-0")
+            image = stage2_worker_image(image).add_local_file(MICROVLA_ROOT / "uv.lock", "/opt/microvla/uv.lock")
+        else:
+            image = training_image(MICROVLA_ROOT, packages).apt_install("libglib2.0-0")
+            image = image.add_local_python_source("infra.modal_posttrain", "infra.modal_app", "infra.modal_sft",
                                           "infra.spend", "scripts.posttrain", "core.common", "core.stage_wandb", "core.policies",
                                           "core.replay", "core.rollout", "core.envs", "core.value",
                                           "core.protocols", "core.update_audit", "methods.sft", "methods.awr", "methods.rft",
                                           "methods.grpo", "methods.recap", "methods.recap_policy", "methods.progress")
-                 .add_local_file(MICROVLA_ROOT / "train.py", "/opt/microvla/train.py")
+        image = (image.add_local_file(MICROVLA_ROOT / "train.py", "/opt/microvla/train.py")
                  .add_local_file(MICROVLA_ROOT / "bench/__init__.py", "/opt/microvla/bench/__init__.py")
                  .add_local_file(MICROVLA_ROOT / "bench/eval_libero.py", "/opt/microvla/bench/eval_libero.py"))
         for path in sorted(work.iterdir()):
@@ -494,7 +510,7 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None):
                                       gpu_seconds_cap=GPU_TIMEOUT) if stage else config
         if stage2_dense is not None:
             entry = ["recap-dense", protocols.manifest_sha256(dict(out=str(out), inputs=stage2_dense))]
-            settings.update(stage2_dense=True, worker_entry=entry, stage2_asset_digests={
+            settings.update(stage2_dense=True, source_files=source_files, worker_entry=entry, stage2_asset_digests={
                 path.name: checkpoint_digest(path) for path in work.iterdir() if path.is_file()})
         rate = GPU_RATES[gpu] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
         excludable_mode = args.mode if state is not None else None
@@ -513,6 +529,8 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None):
                     assert_no_failure()
                     checkpoint, log, offline, seconds, metrics = remote.remote(
                         settings, out.name, gpu, use_rollouts, use_demos)
+                    if stage2_dense is not None and metrics.get("worker_source_sha256") != stage2_dense["source_sha256"]:
+                        raise ValueError("Stage 2 RECAP-dense worker source differs from preflight")
                     if stage:
                         gate = stage_fit_gate(out, metrics, checkpoint, seconds, args.steps,
                                               excludable_mode=excludable_mode)
@@ -585,6 +603,7 @@ def validate_stage2_dense(out, locks, seed, expected):
     metadata = load_training_result(out)
     gates = training["gates"]
     if (metadata.get("stage2_dense") != expected
+            or metadata.get("worker_source_sha256") != expected["source_sha256"]
             or stage_evidence.validate_training(training, locks, seed=seed, steps=400, stage2_dense=True) != "recap-dense"
             or training["recipe"] != "recap-dense"
             or any(training["config"].get(key) != value for key, value in OFFLINE_SETTINGS.items())
@@ -684,7 +703,6 @@ def add_modal_args(parser, *, grpo=False, dsrl=False, offline=False):
                             default=GRPO_SETTINGS["grpo_passes"], help="shuffled passes over each GRPO collection")
 
 
-@stage_step()
 def main(argv=None):
     from core import stage_layout
 
@@ -705,7 +723,7 @@ def main(argv=None):
     stage_layout.require_runner_output(args.out)
     args._stage_cli_argv = argv
     args.wandb = args.wandb or ("online" if args.pool else "disabled")
-    with stage_step("fit", enabled=bool(args.pool)):
+    with stage_step("fit" if args.pool else None):
         validate_training_args(parser, args)
         if args.replay_demos_per_task < 1:
             parser.error("--replay-demos-per-task must be positive")

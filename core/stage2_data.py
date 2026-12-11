@@ -16,6 +16,28 @@ from methods.sft import pack_subset
 S1_DEMOS_PER_TASK = 5
 
 
+def check_stage1_snapshot(root):
+    """Check the SFT anchors and dense gate recording before launching preflight workers."""
+    def require(path):
+        if not input_path(path).is_file():
+            raise ValueError(f"Missing Stage 1 snapshot file {path}")
+
+    for seed in s.SEEDS:
+        for name in ("latest.pt", "training.json"):
+            require(root / f"sft-continue-{seed}" / name)
+    gate = root / "gate-decisions"
+    for name in ("manifest.json", "collection.json", "results.jsonl", "collection-manifest.json"):
+        require(gate / name)
+    receipt = s.read_sealed(gate / "collection-manifest.json")
+    shards = receipt.get("shard_sha256", {})
+    if not shards or len(shards) != receipt.get("episodes"):
+        raise ValueError("Incomplete Stage 1 gate-decisions shard inventory")
+    for name in shards:
+        if Path(name).name != name or not name.endswith(".npz"):
+            raise ValueError("Invalid Stage 1 gate-decisions shard path")
+        require(gate / "shards" / name)
+
+
 def recording_index(episodes, receipt, lock):
     groups = Counter((ep.task, ep.reset) for ep in episodes)
     if (len(episodes) != s.EPISODES or set(groups.values()) != {4}
@@ -85,16 +107,40 @@ def verify_demo_pack(actual, expected):
         raise ValueError("Stage 2 demo pack differs from the frozen Stage 1 selection")
 
 
-def verify_collection_pairing(indexes):
-    if len(indexes) < 2 or len({(index["manifest_sha256"], index["pairing_sha256"])
-                               for index in indexes}) != 1 or not stage_evidence.is_digest(indexes[0]["pairing_sha256"]):
-        raise ValueError("Stage 2 round-2 trials disagree on locked settled hashes or noise identity")
+def verify_collection_pairing(receipts):
+    """Compare realized prefixes per replica, including decisions beyond the shortest trial."""
+    error = "Stage 2 round-2 trials disagree on locked settled hashes or noise identity"
+    if len(receipts) < 2 or len({receipt["lock_sha256"] for receipt in receipts}) != 1:
+        raise ValueError(error)
+    trials = []
+    for receipt in receipts:
+        trial = {}
+        for row in receipt["pairing"]:
+            key = row["task"], row["reset"], row["replica"]
+            metadata = dict(row)
+            noise = metadata.pop("noise_sha256", None)
+            if key in trial or not isinstance(noise, list) or not noise or not all(map(stage_evidence.is_digest, noise)):
+                raise ValueError(error)
+            trial[key] = metadata, noise
+        if len(trial) != s.EPISODES or (trials and trial.keys() != trials[0].keys()):
+            raise ValueError(error)
+        trials.append(trial)
+    for key in trials[0]:
+        reference, longest = max((trial[key] for trial in trials), key=lambda item: len(item[1]))
+        for trial in trials:
+            metadata, noise = trial[key]
+            if metadata != reference or noise != longest[:len(noise)]:
+                raise ValueError(error)
 
 
-def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers, producer="v1", sampler="euler"):
+def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers, source_files, producer="v1", sampler="euler"):
     from infra.modal_app import RolloutConfig, _worker_signature, collect_modal
     from core.stage2_collection import ExactGroups
+    from core.stage_test_evidence import source_tree_hash
 
+    if not source_files:
+        raise ValueError("Stage 2 collection needs the approved source manifest")
+    source_sha256 = source_tree_hash(manifest=source_files)
     if s.digest(checkpoint) != behavior:
         raise ValueError("Stage 2 collection checkpoint differs from locked behavior")
     if producer not in ("v1", *s.METHODS) or sampler != ("flow-sde" if producer in s.FLOW_METHODS else "euler"):
@@ -108,11 +154,11 @@ def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers, pro
     with Results(out, completion_path=receipt_path) as results:
         p.write_manifest(out / "manifest.json", locked)
         p.write_manifest(out / "collection.json", dict(lock_sha256=locked["sha256"], sampler=sampler, policy_spec=spec,
-                                                       producer=producer))
+                                                       producer=producer, worker_source_sha256=source_sha256))
         if not results.completed:
             collect_modal(results, spec, jobs, record=True, shard_size=4, config=config,
                           spend_cap=spend_cap, max_containers=max_containers, original=True,
-                          expected_sha256=behavior, exact=exact)
+                          expected_sha256=behavior, exact=exact, source_files=source_files)
         if exact is not None:
             exact.recover(results, complete=True)
         episodes, receipt = stage_recording(out, locked, collecting=not results.completed,

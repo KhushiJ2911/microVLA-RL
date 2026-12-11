@@ -13,10 +13,9 @@ import site
 import sys
 from tempfile import TemporaryDirectory
 import time
-import tomllib
 from types import SimpleNamespace
 
-from core.common import DEMO_CACHE, atomic_write, microvla_root
+from core.common import DEMO_CACHE, atomic_write, dependency_versions, microvla_root
 from infra.modal_app import modal
 from infra.spend import DEFAULT_CAP, MARGIN, SpendRefused, assert_no_failure, reserve
 
@@ -30,9 +29,8 @@ REMOTE_PACK = "/opt/sft-data/subset.npz"
 TEACHER = "google/siglip-base-patch16-224"
 
 
-def training_image(root, extra_packages=()):
-    lock = tomllib.loads((root / "uv.lock").read_text())
-    versions = {package["name"]: package["version"] for package in lock["package"]}
+def training_image(root, extra_packages=(), *, source_files=None):
+    versions = dependency_versions(root, source_files)
     packages = ("torch", "numpy", "pillow", "transformers", "huggingface-hub", "safetensors", "wandb",
                 *extra_packages)
     return (modal.Image.debian_slim(python_version="3.12")

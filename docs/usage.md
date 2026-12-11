@@ -367,9 +367,16 @@ This runs one bench and one reserved random dev job for each arm. Check that the
 
 ## Stage 2 comparison
 
-Run from the root of the `phase2-stage2` worktree. Supply a read-only Stage 1 artifact snapshot containing
-`pool-100`, `pool-0` through `pool-4` (including shard files and pilot failure videos), `rft-0` through
-`rft-4`, and `practice-0` through `practice-4`. The runner reads Stage 1's pinned locks and selection from the
+Run from the root of the `phase2-stage2` worktree. Supply a read-only Stage 1 artifact snapshot with these directories.
+
+- Include `pool-100` and `pool-0` through `pool-4` with shard files and pilot failure videos.
+- Include `rft-0` through `rft-4` and `practice-0` through `practice-4` with their practice summaries.
+- Include both `latest.pt` and `training.json` in each of `sft-continue-0`, `sft-continue-1`,
+  `sft-continue-2`, `sft-continue-3` and `sft-continue-4`.
+- Include the Stage 1 `gate-decisions/` recording with `manifest.json`, `collection.json`, `results.jsonl`,
+  `collection-manifest.json` and every `shards/*.npz` file listed in the collection manifest.
+
+The runner reads Stage 1's pinned locks and selection from the
 registry in this worktree by default. Use `--stage1-registry` for an independent snapshot of those files. Set
 `--recap-run`, `--fresh-600` and `--fresh-75` to the original phase-1 source manifests and locks if the
 defaults are unavailable. Paths into the live Stage 1 checkout are refused.
@@ -394,26 +401,27 @@ W&B uses the same credentials and Modal CPU uploader as Stage 1.
 
 Use `all` in an interactive terminal, or run each phase in order with the same input paths.
 
-1. `preflight` runs a Modal CPU power and cost calculation and `tests/test_stage2.py`. Review the reports in
+1. `preflight` checks the SFT pairs and gate recording before submitting the Modal CPU power and cost calculation
+   and the full `tests/test_stage2.py`, `tests/test_dsrl.py` and `tests/test_expo.py` suite. Review the reports in
    `runs/stage2/preflight/` and enter `reviewed`.
 2. `locks` verifies the phase-1 and Stage 1 reset exclusions, then seals the new practice, round-2 and final jobs.
 3. `smoke` verifies the pilot pool and demos, records the Euler action-gate inputs, evaluates sampler parity,
-   exports the two zero-step checkpoints, and evaluates A8. It runs both 1e-6 trials through their own
+   exports five zero-step checkpoints and evaluates A8. It runs each method's first learning rate through its own
    round-2 collection, L4 fit and 200-start paired practice gate. Review `practice-smoke/summary.json`,
-   `zero-parity/summary.json`, the two trial directories under `fits/` and their `training.json` and
+   `zero-parity/summary.json`, the five trial directories under `fits/` and their `training.json` and
    `operation.json` receipts. `smoke-resources.json` gives sampled aggregate runner process-tree RSS,
    minimum free space on the run and temporary filesystems, bytes retained per collection and the disk
-   projection for the remaining 14 collections. Enter `reviewed` to release the rest of the pilot.
-4. `pilot` runs the four remaining trials and pairs them with v1 on the same practice lock.
-5. `freeze` checks the 200 paired v1 outcomes for equal totals before selecting rates and seals all six
+   projection for the remaining collections. Enter `reviewed` to release the rest of the pilot.
+4. `pilot` runs the ten remaining trials and pairs them with v1 on the same practice lock.
+5. `freeze` checks the 200 paired v1 outcomes for equal totals before selecting rates and seals all 15
    scored trials and the paired v1 table. It publishes the trial table to W&B.
 6. `seeds` imports the RFT and SFT-continue anchors. It trains `recap-dense (failed pre-registered gates)`
    through the Stage 1 trainer at 1e-4 in `runs/stage2/recap-dense/` and records v1, good and bad deployment
-   results on the Stage 1 seed practice starts. Then it runs the online recipes and evaluates all six arms
+   results on the Stage 1 seed practice starts. Then it runs the online recipes and evaluates all nine arms
    per seed on 100 Stage 2 practice starts. `--max-parallel` bounds concurrent seed workflows.
-7. `admission` rechecks exact-budget receipts, anchors, practice and frozen selection for all 26 final arms.
-8. `final` evaluates all 26 arms of each locked start on one 12 GiB Modal CPU worker. It verifies pairing
-   across all arms and publishes the 41,600 paired results,
+7. `admission` rechecks exact-budget receipts, anchors, practice and frozen selection for all 41 final arms.
+8. `final` evaluates all 41 arms of each of the 800 locked starts on one 12 GiB Modal CPU worker per start.
+   It verifies pairing across all arms and publishes the 32,800 paired results,
    void counts and preselected video audit under `runs/stage2/final/`.
 9. `analysis` writes `runs/stage2/analysis/analysis.json` and publishes the five-contrast Holm family,
    descriptive contrasts for the offline anchors and RECAP-dense, online-vs-SFT estimates, and A2 metrics to W&B.
@@ -428,13 +436,16 @@ receipt and `runs/stage2/logs/`. After resolving a recoverable problem, archive 
 same run directory and rerun that phase with the same input paths. A cap increase or smaller concurrency
 setting can be supplied at re-entry. The runner reuses only hash-verified receipts and resumes incomplete
 final bundles under their original admission. Round-2 collection commits returned four-episode groups from
-durable receipts that bind the four shard hashes. Submitted groups with no return evidence block admission.
+durable receipts that bind the four shard hashes. A wave refused by the final stop check is archived under
+`group-attempts/unsent/` and can be submitted on resume. Submitted groups with no return evidence block admission.
 Internal worker retries also require
 an unused atomic worker claim. An unreconciled fit or collection retains its spend reservation.
 
 W&B payloads are saved independently of upload status. With W&B credentials available to the local SDK, run
 `bash scripts/stage2_run.sh telemetry` to upload offline or journaled payloads and any available update events
-from interrupted online fits under their existing run IDs. This command can run while a Stage 2 failure record
+from interrupted online fits under their existing run IDs. Workers commit each update to a per-fit journal on
+the `microvla-stage2-fit-journals` Modal Volume. Recovery warns when only a prefix is available and reports
+missing or invalid journals as errors. This command can run while a Stage 2 failure record
 is present. It submits no training or evaluation jobs.
 
 ```bash

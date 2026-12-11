@@ -553,7 +553,6 @@ def log_evaluation(args, summary, rows):
         run.log({"per_task": table, **videos})
 
 
-@stage_step()
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "freeze-selection":
@@ -591,7 +590,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     stage_layout.require_runner_output(args.out)
     step = "pool-sampler-parity" if args.compare_sde else args.lock.stem if args.lock else "evaluation"
-    with stage_step(step, enabled=args.protocol == "stage"):
+    with stage_step(step if args.protocol == "stage" else None):
         return _run_evaluation(args, parser, argv)
 
 
