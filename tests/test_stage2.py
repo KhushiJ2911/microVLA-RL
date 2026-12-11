@@ -454,8 +454,103 @@ def test_all_46_arms_and_stage1_anchor_admission():
         anchor["stage1"] = lineage
 
 
+@pytest.fixture
+def stage2_claims(monkeypatch):
+    from infra import modal_app
+
+    values = {}
+
+    def put(key, value, *, skip_if_exists):
+        assert skip_if_exists and value
+        if key in values:
+            return False
+        values[key] = value
+        return True
+
+    calls = SimpleNamespace(id="fc-original")
+    monkeypatch.setattr(modal_app, "stage2_attempts", lambda **_: SimpleNamespace(put=put, get=values.get))
+    monkeypatch.setattr(modal_app.modal, "current_function_call_id", lambda: calls.id)
+    return calls
+
+
+@pytest.mark.parametrize("kind", ["collection", "evaluation"])
+def test_stage2_bounded_restarts_are_scoped_to_submission_and_run(stage2_claims, kind):
+    from infra.modal_app import claim_stage2_entry
+
+    key = (kind, "run-1", "shard")
+    assert claim_stage2_entry(key) == 1
+    stage2_claims.id = "fc-duplicate"
+    with pytest.raises(RuntimeError, match="Duplicate Stage 2 submission"):
+        claim_stage2_entry(key)
+    stage2_claims.id = "fc-original"
+    assert claim_stage2_entry(key) == 2
+    assert claim_stage2_entry(key) == 3
+    with pytest.raises(RuntimeError, match="exceeds 3 entries"):
+        claim_stage2_entry(key)
+    assert claim_stage2_entry((kind, "run-2", "shard")) == 1
+
+
+def test_stage2_shard_requires_consistent_entry_counts():
+    from infra.modal_app import stage2_shard_entries
+
+    first = (dict(worker_entries=1), None, None)
+    assert stage2_shard_entries([first]) == 1
+    for invalid in ({}, dict(worker_entries=True), dict(worker_entries=0), dict(worker_entries=4),
+                    dict(worker_entries=2)):
+        with pytest.raises(ValueError, match="worker entry count"):
+            stage2_shard_entries([first, (invalid, None, None)])
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_collection_restart_retains_reservation_and_overruns(tmp_path, monkeypatch, stage2_claims, interrupted):
+    from contextlib import nullcontext
+    from decimal import Decimal
+    from core import rollout
+    from core.stage2_collection import ExactGroups
+    from infra import modal_app
+
+    spec = "tiny:mock"
+    jobs = [dict(suite=p.SUITE, task_id=0, init=["random", 23], noise_seed=i, group_id="g", replica_id=i)
+            for i in range(4)]
+    keys = {rollout.job_key(spec, job) for job in jobs}
+    exact = ExactGroups(tmp_path)
+    submitted, returned = exact.paths(keys)
+    entry = ("collection", "source", str(submitted))
+    config = modal_app.RolloutConfig()
+    duration = 2000. if interrupted else 60.
+
+    def run(job, record, success_only):
+        return dict(job, policy_spec=spec, checkpoint_sha256=p.V1_SHA256, success=True), b"episode", None
+
+    def responses(calls, *, order_outputs):
+        assert submitted.is_file() and modal_app.claim_stage2_entry(entry) == 1
+        outputs, _, renderer = modal_app.rollout_shard(spec, jobs, True, entry_key=entry)
+        yield outputs, duration, renderer
+        if interrupted:
+            raise RuntimeError("lost app after return")
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.delenv("MICROVLA_ROLLOUT_COST_FLOOR", raising=False)
+    monkeypatch.setattr(spend, "metered_cost", lambda: Decimal(5))
+    monkeypatch.setattr(modal_app.modal, "App", lambda name: SimpleNamespace(name=name, run=nullcontext))
+    monkeypatch.setattr(modal_app, "_rollout_runtime", lambda *_: ("cpu", None, {}))
+    monkeypatch.setattr(rollout, "Runner", lambda *a, **kw: SimpleNamespace(run=run, close=lambda: None))
+    with rollout.Results(tmp_path) as results:
+        with pytest.raises(RuntimeError, match="lost app") if interrupted else nullcontext():
+            modal_app._collect_waves(results, [((), keys)], lambda _: SimpleNamespace(starmap=responses),
+                                     {spec: (spec, p.V1_SHA256)}, config, True, 10, 1, exact=exact)
+        exact.recover(results, complete=True)
+    rows = [item["row"] for item in s.read_sealed(returned)["entries"]]
+    assert len(rows) == 4 and all(row["worker_entries"] == 2 for row in rows)
+    cost = 2 * duration * config.hourly_cost / 3600
+    assert sum(row["modal_cost"] for row in rows) == pytest.approx(cost)
+    reservation, = json.loads(spend.ledger_path().read_bytes())["pending"].values()
+    assert reservation["complete"] is not interrupted
+    assert float(reservation["dollars"]) == max(cost, modal_app.rollout_reservation(config, 1))
+
+
 @pytest.mark.parametrize("success", [False, True])
-def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch, success):
+def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch, success, stage2_claims):
     """Exercise the runner, dispatcher, journal and video checks with a synthetic Modal response."""
     from contextlib import nullcontext
     from hashlib import sha256
@@ -523,7 +618,7 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch, su
             outputs.append((row, None, video))
         assert bundle[0][1]["_strict_diagnostic"]
         with monkeypatch.context() as worker:
-            worker.setattr(modal_app, "claim_stage2_entry", lambda key: None)
+            assert modal_app.claim_stage2_entry(entry) == 1  # Preempted before returning any rows.
             worker.setattr(modal_app, "_rollout_runtime", lambda *_: ("cpu", None, {}))
             worker.setattr(modal_app, "pin_stage2_cpu_env", lambda: None)
             worker.setattr(modal_app, "stage2_cpu_runtime", lambda: {})
@@ -544,9 +639,10 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch, su
     obj.step = step
     monkeypatch.setattr(modal_app, "microvla_root", lambda: tmp_path)
     monkeypatch.setattr(modal_app, "rollout_function", build)
-    monkeypatch.setattr(modal_app, "modal", SimpleNamespace(enable_output=nullcontext,
-                        App=lambda name: SimpleNamespace(name=name, run=nullcontext)))
-    monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext(lambda cost: None))
+    monkeypatch.setattr(modal_app.modal, "enable_output", nullcontext)
+    monkeypatch.setattr(modal_app.modal, "App", lambda name: SimpleNamespace(name=name, run=nullcontext))
+    charges = []
+    monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext(charges.append))
     options = dict(source_sha256=source, source_files=manifest, practices=practices, spend_cap=10, max_containers=1)
     with pytest.raises(ValueError, match="requires a passing evaluation smoke"):
         ev.evaluate(tmp_path / "final", final, arms, **options)
@@ -581,7 +677,11 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch, su
         with pytest.raises(ValueError, match="strict diagnostic"):
             ev.stage2_diagnostic.evidence(smoke, altered, receipt["run_id"])
     assert gate["elapsed_s"] == 46 and gate["peak_rss_kib"] == 8000000
-    assert gate["estimated_cost_usd"] == pytest.approx(46 * modal_app.RolloutConfig(memory=12288).hourly_cost / 3600)
+    returned, = (smoke / "start-attempts/returned").glob("*.json")
+    assert all(row["worker_entries"] == 2 for row in s.read_sealed(returned)["rows"])
+    cost = 2 * 46 * modal_app.RolloutConfig(memory=12288).hourly_cost / 3600
+    assert gate["estimated_cost_usd"] == pytest.approx(cost)
+    assert charges == pytest.approx([cost])
     assert len(list((smoke / "commits/videos").glob("*.mp4"))) == 46
     audit = s.read_sealed(smoke / "audit-videos/selection.json")
     flagged = [entry for entry in audit["episodes"] if entry["method"] == s.DENSE]
@@ -1073,18 +1173,9 @@ def test_runner_generated_practice_request_reaches_dispatcher(tmp_path, monkeypa
     assert published == [["v1-euler", "v1-flow-sde"]]
 
 
-def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch):
-    from infra import modal_app, modal_stage2
+def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch, stage2_claims):
+    from infra import modal_stage2
     from methods import stage2_online
-
-    values = {}
-
-    def put(key, value, *, skip_if_exists):
-        assert skip_if_exists
-        if key in values:
-            return False
-        values[key] = value
-        return True
 
     calls = []
 
@@ -1094,7 +1185,6 @@ def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch):
         record_event({"step": 1, "loss": 1.})
         output.write_bytes(b"checkpoint")
 
-    monkeypatch.setattr(modal_app, "stage2_attempts", lambda **_: SimpleNamespace(put=put))
     commits = []
     monkeypatch.setattr(modal_stage2, "JOURNAL_ROOT", tmp_path)
     monkeypatch.setattr(modal_stage2, "JOURNALS", SimpleNamespace(
@@ -1108,11 +1198,31 @@ def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch):
     key = ("fit", "fixture")
     metrics, data = modal_stage2.fit_worker(dict(source_sha256="approved", config={"round": 1}), 120, {}, key)
     assert data == b"checkpoint" and metrics["worker_source_sha256"] == "approved"
+    assert metrics["worker_entries"] == 1
     assert metrics["journal_commits"] == 3 and 0 < metrics["journal_seconds"] <= metrics["gpu_seconds"]
     with pytest.raises(RuntimeError, match="reservation stays charged"):
         modal_stage2.fit_worker({}, 120, {}, key)
     assert calls == [1] and [record["complete"] for record in commits] == [False, False, True]
     assert commits[1]["updates"] == [dict(step=1, loss=1.)]
+
+
+def test_dense_fit_reentry_refused_before_training(monkeypatch, stage2_claims):
+    from core import stage_test_evidence
+    from infra import modal_posttrain
+    from scripts import posttrain
+
+    def fail_gate(args):
+        raise posttrain.GateFailure(args.out, "fixture", {}, 0)
+
+    monkeypatch.setattr(stage_test_evidence, "verify_worker_source", lambda _: "source")
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "L4")
+    monkeypatch.setattr(posttrain, "train", fail_gate)
+    settings = dict(mode="recap-dense", stage2_dense=True, source_files={}, stage2_asset_digests={},
+                    worker_entry=["recap-dense", "fixture"])
+    result = modal_posttrain.train_on_gpu(settings, "dense", "L4", False, False)
+    assert result[-1]["worker_entries"] == 1 and result[-1]["worker_source_sha256"] == "source"
+    with pytest.raises(RuntimeError, match="Unsafe Stage 2 fit re-entry"):
+        modal_posttrain.train_on_gpu(settings, "dense", "L4", False, False)
 
 
 def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monkeypatch):
@@ -1130,7 +1240,7 @@ def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monk
     monkeypatch.setattr(fit, "JOURNALS", SimpleNamespace(
         commit=lambda: volume.update({"/" + file.name: file.read_bytes() for file in root.glob("*.json")}),
         read_file=lambda name: [volume[name]]))
-    monkeypatch.setattr(fit, "claim_stage2_entry", lambda _: None)
+    monkeypatch.setattr(fit, "claim_stage2_entry", lambda _: 1)
     monkeypatch.setattr(fit, "verify_worker_source", lambda _: "source")
     monkeypatch.setattr(fit, "worker_sources", dict)
     monkeypatch.setattr(fit, "approved_worker_sources", lambda _: {})
@@ -1269,7 +1379,7 @@ def test_dense_final_guard_only_archives_provably_unsent_fit(tmp_path, stage_fai
     assert s.read_sealed(started) == attempt
 
 
-def test_collection_claims_bind_approved_source_and_submission_path(tmp_path, monkeypatch):
+def test_collection_claims_bind_approved_source_and_submission_path(tmp_path, monkeypatch, stage2_claims):
     from core.rollout import Results
     from core.stage2_collection import ExactGroups
     from core.stage_test_evidence import source_tree_hash
@@ -1278,22 +1388,13 @@ def test_collection_claims_bind_approved_source_and_submission_path(tmp_path, mo
     spec = "tiny:mock"
     jobs = [dict(suite=p.SUITE, task_id=0, init=["random", 23], noise_seed=i, group_id="g", replica_id=i)
             for i in range(4)]
-    claims = set()
-
-    def put(key, value, *, skip_if_exists):
-        assert skip_if_exists and value
-        if key in claims:
-            return False
-        claims.add(key)
-        return True
 
     def submit(results, shards, *args, exact, **kwargs):
         (call, keys), = shards
         entry, manifest = call[-2:]
         assert entry == ("collection", source_tree_hash(manifest=manifest), str(exact.paths(keys)[0]))
-        modal_app.claim_stage2_entry(entry)
+        assert modal_app.claim_stage2_entry(entry) == 1
 
-    monkeypatch.setattr(modal_app, "stage2_attempts", lambda **kwargs: SimpleNamespace(put=put))
     monkeypatch.setattr(modal_app, "_collect_waves", submit)
     monkeypatch.setattr(modal_app, "_mount_policies", lambda *args: (
         {spec: (spec, p.V1_SHA256, p.V1_SHA256)}, {spec: p.V1_SHA256}, []))
@@ -1307,7 +1408,8 @@ def test_collection_claims_bind_approved_source_and_submission_path(tmp_path, mo
     collect(tmp_path, first)
     collect(tmp_path, second)
     collect(tmp_path / "other", second)
-    with pytest.raises(RuntimeError, match="re-entry"):
+    stage2_claims.id = "fc-duplicate"
+    with pytest.raises(RuntimeError, match="Duplicate Stage 2 submission"):
         collect(tmp_path, second)
     with pytest.raises(ValueError, match="approved source"):
         collect(tmp_path, None)

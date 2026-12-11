@@ -82,6 +82,8 @@ def fixture_invocation():
     cases = {
         "test_gae_success_failure_timeout": ("success", "failure", "timeout"),
         "test_zero_step_checks_the_real_method_initializer": s.FLOW_METHODS,
+        "test_stage2_bounded_restarts_are_scoped_to_submission_and_run": ("collection", "evaluation"),
+        "test_collection_restart_retains_reservation_and_overruns": (False, True),
         "test_evaluation_smoke_admission_and_final_refusals": (False, True),
         "test_real_zero_step_production_reload_and_task_keys": s.EULER_METHODS,
         "test_run_updates_accept_journal_and_reject": s.EULER_METHODS,
