@@ -187,10 +187,12 @@ def train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False):
         from scripts.posttrain import train
 
     start = time.perf_counter()
+    metrics = {}
     if settings.get("stage2_dense"):
         from infra.modal_app import claim_stage2_entry
 
-        claim_stage2_entry(tuple(settings["worker_entry"]))
+        metrics.update(worker_source_sha256=verified,
+                       worker_entries=claim_stage2_entry(tuple(settings["worker_entry"])))
         if any(checkpoint_digest(REMOTE_DATA / name) != expected
                for name, expected in settings["stage2_asset_digests"].items()):
             raise ValueError("Stage 2 RECAP-dense worker input digest mismatch")
@@ -223,14 +225,11 @@ def train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False):
             try:
                 path = train(args)
             except GateFailure as failure:
-                metrics = dict(failure.receipt, **({"_stage_metrics": vars(stage_metrics)} if stage_metrics else {}))
-                if settings.get("stage2_dense"):
-                    metrics["worker_source_sha256"] = verified
+                metrics.update(failure.receipt)
+                if stage_metrics is not None:
+                    metrics["_stage_metrics"] = vars(stage_metrics)
                 return None, log.getvalue(), None, time.perf_counter() - start, metrics
         trained, _ = read_tiny(path)
-        metrics = {}
-        if settings.get("stage2_dense"):
-            metrics["worker_source_sha256"] = verified
         if args.mode == "awr":
             metrics["awr_metrics"] = trained["awr"]["metrics"]
         if args.mode == "grpo":

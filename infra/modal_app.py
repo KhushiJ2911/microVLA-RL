@@ -99,6 +99,7 @@ class RolloutConfig:
 HOURLY_COST = RolloutConfig().hourly_cost
 ROLLOUT_TIMEOUT = 2400
 STAGE_EVALUATION_TIMEOUT = 4800
+MAX_ENTRIES = 3  # Total entries of one Stage 2 rollout or evaluation input, including the first.
 AUDIT_RECORDING_SECONDS_PER_EPISODE = 10
 STARTUP_ALLOWANCE = 15
 BASELINE_EPISODE_COST = .00072
@@ -298,9 +299,9 @@ def rollout_shard(policy_spec, jobs, record, success_only=False, config=RolloutC
 
     if any("group_id" in job for job in jobs):
         rollout_groups(jobs)
-    if entry_key is not None:
-        claim_stage2_entry(entry_key)
     metadata = shard_metadata()
+    if entry_key is not None:
+        metadata["worker_entries"] = claim_stage2_entry(entry_key)
     if source_files is not None:
         metadata["worker_source_sha256"] = verified
     with tempfile.TemporaryDirectory(prefix="rollout-egl-") as folder:
@@ -328,10 +329,35 @@ def stage2_attempts(*, create=False):
 
 
 def claim_stage2_entry(key):
+    """Count deliveries of one submitted input. A new submission cannot spend its restart slots."""
     attempts = stage2_attempts(create=True)
-    if not attempts.put((key, "entry"), True, skip_if_exists=True):
-        raise RuntimeError("Unreconciled Stage 2 worker re-entry. The original reservation stays charged.")
-    return attempts
+    # A platform restart belongs to the original call. The exact submission journals
+    # also reject repeated keys within a single starmap before dispatch.
+    call_id = modal.current_function_call_id()
+    if not call_id:
+        raise RuntimeError("Missing Stage 2 Modal call identity")
+    first = (key, "entry")  # Existing boolean claims cannot authorize a restart.
+    if attempts.put(first, call_id, skip_if_exists=True):
+        return 1
+    if attempts.get(first) != call_id:
+        raise RuntimeError("Duplicate Stage 2 submission. The original reservation stays charged.")
+    # Fits would reset the GPU clock and online fits also share a durable update journal.
+    if key[0] not in ("collection", "evaluation"):
+        raise RuntimeError("Unsafe Stage 2 fit re-entry. The original reservation stays charged.")
+    for count in range(2, MAX_ENTRIES + 1):
+        if attempts.put((key, "entry", count), call_id, skip_if_exists=True):
+            return count
+    raise RuntimeError(f"Stage 2 worker re-entry exceeds {MAX_ENTRIES} entries. The original reservation stays charged.")
+
+
+def stage2_shard_entries(outputs):
+    """Every episode in a returned shard must report the same delivery count."""
+    entries = outputs[0][0].get("worker_entries")
+    for row, _, _ in outputs:
+        count = row.get("worker_entries")
+        if type(count) is not int or not 1 <= count <= MAX_ENTRIES or count != entries:
+            raise ValueError("Invalid Stage 2 worker entry count")
+    return entries
 
 
 def submit_stage2_fit(worker, started, *args):
@@ -351,8 +377,7 @@ def evaluation_shard(arms, bundles, config, source_files=None, entry_key=None):
     if source_files is not None:
         pin_stage2_cpu_env()
     start = time.perf_counter()
-    if entry_key is not None:
-        claim_stage2_entry(entry_key)
+    entries = claim_stage2_entry(entry_key) if entry_key is not None else None
     if source_files is not None:
         from core.stage_test_evidence import verify_worker_source
         verified = verify_worker_source(source_files)
@@ -375,6 +400,9 @@ def evaluation_shard(arms, bundles, config, source_files=None, entry_key=None):
             first["strict_diagnostic"], first["_diagnostic_video"] = exercise(
                 first["shard_id"], _worker_signature(config), verified)
     elapsed = time.perf_counter() - start
+    if entries is not None:
+        for row, _, _ in outputs:
+            row["worker_entries"] = entries
     if source_files is not None:
         import resource
 
@@ -465,7 +493,7 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
         calls, keys = zip(*wave)
         pending = set().union(*keys)
         expected_episodes = len(pending)
-        durations = []
+        wave_seconds, returned = 0., 0
         estimated = max(rollout_reservation(config, len(wave), timeout), rollout_charge(config, [], expected_episodes))
         audit_seconds = len(pending.intersection(audit_video_keys | failure_video_keys)) * AUDIT_RECORDING_SECONDS_PER_EPISODE
         estimated += MARGIN * audit_seconds * config.hourly_cost / 3600
@@ -497,9 +525,16 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                         if exact is not None:
                             exact.invalidate("Empty training worker return")
                         raise RuntimeError("Modal returned an empty rollout shard")
-                    durations.append(duration)
-                    seconds += duration
-                    share = duration * config.hourly_cost / (3600 * len(outputs))
+                    # Only the returning entry is timed. Estimate each delivery at that
+                    # duration without changing measured latencies or reducing the reservation.
+                    estimated_seconds = duration * (stage2_shard_entries(outputs) if exact is not None else 1)
+                    returned += 1
+                    wave_seconds += estimated_seconds
+                    if exact is not None:
+                        # The ledger only increases. Retain overruns even if a later input fails.
+                        receipt(wave_seconds * config.hourly_cost / 3600)
+                    seconds += estimated_seconds
+                    share = estimated_seconds * config.hourly_cost / (3600 * len(outputs))
                     arm_seconds = sum(row.get("worker_arm_seconds", 0.) for row, _, _ in outputs)
                     for row, trajectory, video in outputs:
                         if source_sha256 is not None and row.get("worker_source_sha256") != source_sha256:
@@ -534,9 +569,10 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                         episodes += 1
                         if not quiet:
                             print(f"{episodes}/{total} episodes", flush=True)
-                if pending or len(durations) != len(wave):
+                if pending or returned != len(wave):
                     raise RuntimeError("Modal returned an incomplete rollout wave")
-            receipt(sum(durations) * config.hourly_cost / 3600)
+            if exact is None:
+                receipt(wave_seconds * config.hourly_cost / 3600)
     if not quiet:
         throughput = 60 * episodes / (time.perf_counter() - start)
         print(f"{episodes} episodes, {throughput:.2f} episodes/min, "
