@@ -215,7 +215,11 @@ with patch.object(spend.time, "time", return_value=float(sys.argv[1])), \\
             dict(complete=True, completed_at=False), dict(complete=True, completed_at=0),
             dict(dollars="-1"), dict(dollars=None), dict(dollars="NaN"), dict(dollars={"usd": "1"}),
             dict(created_at=True), dict(created_at=float("nan")), dict(pid=False), dict(pid=-1),
-            dict(app_name=[]), dict(app_id=123),
+            dict(app_name=[]), dict(app_id=123), dict(app_id=None),
+            dict(app_name="microvla-fit", app_id="invalid"),
+            dict(app_id="fu-" + "a" * 22), dict(app_id="ap-" + "a" * 21),
+            dict(app_id="ap-" + "a" * 23), dict(app_id="ap-" + "a" * 21 + "_"),
+            dict(app_id="ap-" + "a" * 22 + "\n"),
         ))
         for data in invalid:
             with self.subTest(data=data):

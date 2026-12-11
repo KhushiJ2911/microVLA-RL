@@ -331,6 +331,28 @@ def test_exited_pid_holds_estimate_until_app_is_absent(billing_ledger, monkeypat
         assert json.loads(path.read_text())["pending"] == {}
 
 
+@pytest.mark.parametrize("identity", [
+    {"App ID": "invalid"}, {"App ID": "ap-fit"}, {"id": "ap-" + "a" * 21 + "_"},
+    {"App ID": "", "id": "ap-" + "b" * 22}, {"App ID": None},
+])
+def test_malformed_listed_id_keeps_dead_pid_reservation(billing_ledger, monkeypatch, identity):
+    path, _ = billing_ledger
+    monkeypatch.setattr(spend.time, "time", lambda: 3 * spend.HOUR)
+    monkeypatch.setattr(spend, "pid_exited", lambda _: True)
+    entry = dict(dollars="2", complete=False, created_at=1, pid=12345,
+                 app_name="microvla-fit", app_id="ap-" + "a" * 22)
+    path.write_text(json.dumps(dict(pending={"lost": entry})))
+    app = {**identity, "Description": entry["app_name"]}
+    monkeypatch.setattr(spend, "modal_output", lambda *args: json.dumps([app]))
+
+    for status, tasks in (("running", "1"), ("stopped", "0")):
+        app.update(State=status, Tasks=tasks)
+        assert spend.check(10) == 7
+        state = json.loads(path.read_text())
+        assert state["pending"]["lost"] == entry
+        assert "receipt_audit" not in state
+
+
 @pytest.mark.parametrize("by_id", [False, True], ids=("name", "app-id"))
 def test_dead_pid_settles_in_full_from_observed_stop(billing_ledger, monkeypatch, by_id):
     path, billing = billing_ledger
@@ -338,10 +360,10 @@ def test_dead_pid_settles_in_full_from_observed_stop(billing_ledger, monkeypatch
     monkeypatch.setattr(spend.time, "time", lambda: now)
     monkeypatch.setattr(spend, "pid_exited", lambda pid: pid == 12345)
     entry = dict(dollars="2", complete=False, created_at=1, pid=12345, app_name="microvla-fit")
-    app = {"App ID": "ap-fit", "Description": "microvla-fit", "State": "running", "Tasks": "1"}
-    other = {"App ID": "ap-other", "Description": "other", "State": "running", "Tasks": "1"}
+    app = {"App ID": "ap-" + "Ab3x" + "0" * 18, "Description": "microvla-fit", "State": "running", "Tasks": "1"}
+    other = {"App ID": "ap-" + "b" * 22, "Description": "other", "State": "running", "Tasks": "1"}
     if by_id:
-        entry["app_id"] = "ap-fit"
+        entry["app_id"] = app["App ID"]
         app["Description"] = "renamed"
         other["Description"] = "microvla-fit"
     path.write_text(json.dumps(dict(pending={"lost": entry})))
