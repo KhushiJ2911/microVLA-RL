@@ -14,9 +14,8 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 
-from core.common import MICROVLA_REFERENCE_SOURCES, microvla_root
+from core.common import MICROVLA_REFERENCE_SOURCES, dependency_versions, microvla_root
 from infra.spend import DEFAULT_CAP, DEFAULT_MAX_CONTAINERS
 
 
@@ -96,9 +95,9 @@ def rollout_config(args):
                          args.rollout_lp_threads, not args.render_every_step)
 
 
-def image_for(root, checkpoint, config=RolloutConfig(), noise_checkpoint=None, *, files=(), extra_packages=()):
-    lock = tomllib.loads((root / "uv.lock").read_text())
-    versions = {p["name"]: p["version"] for p in lock["package"]}
+def image_for(root, checkpoint, config=RolloutConfig(), noise_checkpoint=None, *, files=(), extra_packages=(),
+              source_files=None):
+    versions = dependency_versions(root, source_files)
 
     def pins(names):
         return [f"{name}=={versions[name]}" for name in names.split()]
@@ -151,9 +150,13 @@ config.mkdir(parents=True, exist_ok=True)
              .run_commands(f"python -c \"import base64; exec(base64.b64decode({encoded_assets!r}))\""))
     if extra_packages:
         image = image.pip_install(*extra_packages)
-    image = image.add_local_python_source("infra.modal_app", "infra.spend", "core.common", "core.rollout",
-                                          "core.envs", "core.policies", "methods.dsrl", "methods.recap_policy",
-                                          "methods.progress", "methods.stage2_euler_policy", "methods.expo")
+    if source_files is not None:
+        from core.stage_test_evidence import stage2_worker_image
+        image = stage2_worker_image(image)
+    else:
+        image = image.add_local_python_source("infra.modal_app", "infra.spend", "core.common", "core.rollout",
+                                              "core.envs", "core.policies", "methods.dsrl", "methods.recap_policy",
+                                              "methods.progress", "methods.stage2_euler_policy", "methods.expo")
     for path in MICROVLA_REFERENCE_SOURCES:
         image = image.add_local_file(root / path, f"/opt/microvla/{path}")
     if checkpoint is not None:
@@ -246,8 +249,11 @@ def _rollout_runtime(config, folder):
 
 
 def rollout_shard(policy_spec, jobs, record, success_only=False, config=RolloutConfig(), behavior_sha256=None,
-                  mounted_sha256=None, entry_key=None):
+                  mounted_sha256=None, entry_key=None, source_files=None):
     start = time.perf_counter()
+    if source_files is not None:
+        from core.stage_test_evidence import verify_worker_source
+        verified = verify_worker_source(source_files)
     from core.rollout import Runner, VectorRunner, rollout_groups, shard_metadata
 
     if any("group_id" in job for job in jobs):
@@ -255,6 +261,8 @@ def rollout_shard(policy_spec, jobs, record, success_only=False, config=RolloutC
     if entry_key is not None:
         claim_stage2_entry(entry_key)
     metadata = shard_metadata()
+    if source_files is not None:
+        metadata["worker_source_sha256"] = verified
     with tempfile.TemporaryDirectory(prefix="rollout-egl-") as folder:
         device, settings, renderer = _rollout_runtime(config, folder)
         if config.gpu or config.num_envs > 1:
@@ -284,8 +292,11 @@ def claim_stage2_entry(key):
     return attempts
 
 
-def evaluation_shard(arms, bundles, config):
+def evaluation_shard(arms, bundles, config, source_files=None):
     start = time.perf_counter()
+    if source_files is not None:
+        from core.stage_test_evidence import verify_worker_source
+        verified = verify_worker_source(source_files)
     from core.rollout import evaluation_runner
 
     with tempfile.TemporaryDirectory(prefix="rollout-egl-") as folder:
@@ -294,12 +305,17 @@ def evaluation_shard(arms, bundles, config):
         with evaluation_runner(arms, device, config.num_envs, config.render_on_demand, settings,
                                sequential=sequential) as run:
             outputs = list(run(bundles))
+    if source_files is not None:
+        for row, _, _ in outputs:
+            row["worker_source_sha256"] = verified
     return outputs, time.perf_counter() - start, renderer
 
 
 def rollout_function(remote_app, root, checkpoint, config, noise_checkpoint=None, *,
-                     max_containers=DEFAULT_MAX_CONTAINERS, worker=rollout_shard, files=(), timeout=ROLLOUT_TIMEOUT):
-    return remote_app.function(image=image_for(root, checkpoint, config, noise_checkpoint, files=files),
+                     max_containers=DEFAULT_MAX_CONTAINERS, worker=rollout_shard, files=(), timeout=ROLLOUT_TIMEOUT,
+                     source_files=None):
+    return remote_app.function(image=image_for(root, checkpoint, config, noise_checkpoint, files=files,
+                                               source_files=source_files),
                                cpu=config.cpu, memory=config.memory,
                                gpu=config.gpu, timeout=timeout, serialized=True,
                                single_use_containers=True, max_containers=max_containers)(worker)
@@ -362,9 +378,9 @@ def _mount_policies(specs, folder, *, original=False):
 
 def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, max_containers,
                    timeout=ROLLOUT_TIMEOUT, *, audit_video_keys=frozenset(), failure_video_keys=frozenset(),
-                   exact=None):
+                   exact=None, source_sha256=None):
     from core.rollout import job_key
-    from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name, stage_step
+    from infra.spend import MARGIN, SpendRefused, assert_no_failure, reserve, stage_app_name, stage_step
 
     signature = _worker_signature(config)
     start = time.perf_counter()
@@ -386,7 +402,14 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                 if exact is not None:
                     for group_keys in keys:
                         exact.submit(group_keys)
-                for outputs, duration, renderer in remote.starmap(calls, order_outputs=False):
+                try:
+                    assert_no_failure()
+                    responses = remote.starmap(calls, order_outputs=False)
+                except SpendRefused:
+                    if exact is not None:
+                        exact.unsent(keys)
+                    raise
+                for outputs, duration, renderer in responses:
                     if not outputs:
                         if exact is not None:
                             exact.invalidate("Empty training worker return")
@@ -396,6 +419,8 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                     share = duration * config.hourly_cost / (3600 * len(outputs))
                     arm_seconds = sum(row.get("worker_arm_seconds", 0.) for row, _, _ in outputs)
                     for row, trajectory, video in outputs:
+                        if source_sha256 is not None and row.get("worker_source_sha256") != source_sha256:
+                            raise ValueError("Stage 2 rollout worker source disagrees with preflight")
                         spec, digest = policies[row["policy_spec"]]
                         if row["checkpoint_sha256"] != digest:
                             raise ValueError("Rollout worker checkpoint disagrees with the submitted policy")
@@ -435,9 +460,12 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
 
 def collect_modal(results, spec, jobs, record=False, success_only=False, shard_size=10, *, quiet=False,
                   config=RolloutConfig(), spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS,
-                  original=False, expected_sha256=None, exact=None):
+                  original=False, expected_sha256=None, exact=None, source_files=None):
     from core.policies import RECAP_SPECS, TINY_SPECS, tiny_policy_spec, tiny_spec_parts
     from core.rollout import job_key, rollout_groups, same_shard
+    from core.stage_test_evidence import source_tree_hash
+
+    source_sha256 = source_tree_hash(manifest=source_files) if source_files is not None else None
 
     if not spec.startswith((*TINY_SPECS, "dsrl:")):
         raise ValueError("Modal rollout supports TinyVLA checkpoints")
@@ -451,6 +479,8 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
     for job in jobs:
         row = results.rows.get(job_key(spec, job))
         if row is not None:
+            if source_sha256 is not None and row.get("worker_source_sha256") != source_sha256:
+                raise ValueError("Cached Stage 2 rollout source disagrees with preflight")
             worker = row.get("modal_worker")
             legacy = worker is None and not ("group_id" in job or job.get("verify_reset"))
             if not legacy and worker != signature:
@@ -478,7 +508,8 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
             raise ValueError("Stage 2 collection mount disagrees with the admitted checkpoint")
 
         def build(remote_app):
-            return rollout_function(remote_app, microvla_root(), None, config, max_containers=max_containers, files=files)
+            return rollout_function(remote_app, microvla_root(), None, config, max_containers=max_containers, files=files,
+                                    source_files=source_files)
 
         shards = []
         for chunk in chunks:
@@ -489,16 +520,24 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
                     raise ValueError("Stage 2 training submits exactly one four-episode group per call")
                 submitted, _ = exact.paths(keys)
                 call += (("collection", str(submitted)),)
+            if source_files is not None:
+                if exact is None:
+                    call += (None,)
+                call += (source_files,)
             shards.append((call, keys))
         failure_video_keys = {job_key(spec, job) for job in jobs if job.get("_failure_video")}
         _collect_waves(results, shards, build, {worker_spec: (spec, digests[spec])},
-                       config, quiet, spend_cap, max_containers, failure_video_keys=failure_video_keys, exact=exact)
+                       config, quiet, spend_cap, max_containers, failure_video_keys=failure_video_keys, exact=exact,
+                       source_sha256=source_sha256)
 
 
 def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConfig(),
                              spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS, stage=False,
-                             original=False, expected_digests=None):
+                             original=False, expected_digests=None, source_files=None):
     from core.rollout import job_key, pending_evaluation
+    from core.stage_test_evidence import source_tree_hash
+
+    source_sha256 = source_tree_hash(manifest=source_files) if source_files is not None else None
 
     if min(shard_size, max_containers) < 1:
         raise ValueError("Shard size and maximum containers must be positive")
@@ -506,6 +545,9 @@ def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConf
     timeout = STAGE_EVALUATION_TIMEOUT if stage else ROLLOUT_TIMEOUT
     if stage:
         shard_size = 1
+    if source_sha256 is not None and any(row.get("worker_source_sha256") != source_sha256
+                                         for row in results.rows.values()):
+        raise ValueError("Cached Stage 2 evaluation source disagrees with preflight")
     pending = list(pending_evaluation(results, bundles, _worker_signature(config)))
     if not pending:
         return
@@ -518,14 +560,16 @@ def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConf
 
         def build(remote_app):
             return rollout_function(remote_app, microvla_root(), None, config, max_containers=max_containers,
-                                    worker=evaluation_shard, files=files, timeout=timeout)
+                                    worker=evaluation_shard, files=files, timeout=timeout, source_files=source_files)
 
-        shards = [((arms, chunk, config), {job_key(spec, job) for bundle in chunk for spec, job in bundle})
+        extra = (source_files,) if source_files is not None else ()
+        shards = [((arms, chunk, config, *extra), {job_key(spec, job) for bundle in chunk for spec, job in bundle})
                   for chunk in itertools.batched(pending, shard_size)]
         audit_video_keys = {job_key(spec, job) for bundle in pending for spec, job in bundle
                             if stage and job.get("video")}
         _collect_waves(results, shards, build, {spec: (spec, digest) for spec, digest in digests.items()},
-                       config, False, spend_cap, max_containers, timeout, audit_video_keys=audit_video_keys)
+                       config, False, spend_cap, max_containers, timeout, audit_video_keys=audit_video_keys,
+                       source_sha256=source_sha256)
 
 
 @app.local_entrypoint()

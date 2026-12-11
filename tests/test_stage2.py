@@ -49,7 +49,7 @@ def test_ppo_group_folds_and_training_only_transform():
     ("success", 1, [.765, .7]),
     ("failure", 0, [-.185, -.3]),
     ("timeout", 0, [-.185, -.3]),
-])
+], ids=("success", "failure", "timeout"))
 def test_gae_success_failure_timeout(kind, reward, expected):
     # A 220-step timeout has 44 replans. Its last delta has no value bootstrap.
     prefix = 42 if kind == "timeout" else 0
@@ -457,7 +457,7 @@ def test_runner_failure_seals_seed_config_and_source(tmp_path, monkeypatch, stag
 
 def test_launchers_guard_stage2_destinations(tmp_path, monkeypatch, stage_failure_path):
     from core import evaluate
-    from infra import modal_app, modal_cache_check, modal_posttrain, modal_power
+    from infra import modal_app, modal_cache_check, modal_posttrain, modal_power, modal_progress, modal_tests
     from scripts import collect_pool, posttrain, rl_loop
 
     monkeypatch.delenv("MICROVLA_STAGE2_STEP", raising=False)
@@ -472,11 +472,17 @@ def test_launchers_guard_stage2_destinations(tmp_path, monkeypatch, stage_failur
                    lambda: rl_loop.run_loop(SimpleNamespace(out=Path(out))),
                    lambda: modal_app.main("tiny:no", out),
                    lambda: modal_power.write_report(out, 0),
+                   lambda: modal_power.main(["--out", out, "--spend-cap", "1"]),
+                   lambda: modal_progress.main(["--out", out, "--spend-cap", "1"]),
+                   lambda: p.main(["stage-lock", "--stage", "1", "--out", out]),
                    lambda: p.stage_cli(["stage-lock", "--stage", "1", "--out", str(stage2_layout.REGISTRY / "bad")])):
         with pytest.raises(ValueError, match="stage2_run"):
             launch()
     monkeypatch.setenv("MICROVLA_STAGE1_STEP", "fixture")
-    for launch in (lambda: collect_pool.main([*argv, "--practice", "--locks", "no"]),
+    for launch in (lambda: evaluate.main(["--policy", "tiny:no", "--out", out]),
+                   lambda: modal_posttrain.main([*argv, "--mode", "rft", "--steps", "1"]),
+                   lambda: modal_tests.cli(["--stage1-report", out, "--spend-cap", "1"]),
+                   lambda: collect_pool.main([*argv, "--practice", "--locks", "no"]),
                    lambda: modal_cache_check.main(["--v1", "no", "--out", out, "--spend-cap", "1"])):
         with pytest.raises(ValueError, match="stage2_run"):
             launch()
@@ -487,6 +493,16 @@ def test_launchers_guard_stage2_destinations(tmp_path, monkeypatch, stage_failur
         stage2_layout.check_destination(link / "unsafe")
     with pytest.raises(ValueError, match="stage2_run"):
         stage2_layout.check_destination(out, stage2=True)
+
+
+def test_stage1_work_still_records_failure(tmp_path, monkeypatch, stage_failure_path):
+    def fail(*args):
+        raise ValueError("broken exclusions")
+
+    monkeypatch.setattr(p, "stage_exclusions", fail)
+    with pytest.raises(ValueError, match="broken exclusions"):
+        p.main(["stage-lock", "--stage", "1", "--out", str(tmp_path / "locks")])
+    assert json.loads(stage_failure_path.read_bytes())["error"] == "broken exclusions"
 
 
 def test_dense_fit_refuses_to_write_to_stage1(tmp_path, monkeypatch):
@@ -557,13 +573,44 @@ def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch):
         output.write_bytes(b"checkpoint")
 
     monkeypatch.setattr(modal_app, "stage2_attempts", lambda **_: SimpleNamespace(put=put))
+    commits = []
+    monkeypatch.setattr(modal_stage2, "JOURNAL_ROOT", tmp_path)
+    monkeypatch.setattr(modal_stage2, "JOURNALS", SimpleNamespace(
+        commit=lambda: commits.append(s.read_sealed(tmp_path / "fixture.json"))))
     monkeypatch.setattr(modal_stage2, "worker_sources", lambda: {})
     monkeypatch.setattr(stage2_online, "train_round", train)
     key = ("fit", "fixture")
     assert modal_stage2.fit_worker({}, 120, {}, key)[1] == b"checkpoint"
     with pytest.raises(RuntimeError, match="reservation stays charged"):
         modal_stage2.fit_worker({}, 120, {}, key)
-    assert calls == [1] and values[(key, 1)]["loss"] == 1.
+    assert calls == [1] and [record["complete"] for record in commits] == [False, False, True]
+    assert commits[1]["updates"] == [dict(step=1, loss=1.)]
+
+
+def test_durable_fit_journal_recovers_without_dict_and_reports_gaps(tmp_path, monkeypatch, capsys):
+    from infra import modal_app, modal_stage2
+    from scripts import stage2_jobs
+
+    volume = {}
+    monkeypatch.setattr(modal_app, "stage2_attempts", lambda **kw: pytest.fail("expired Dict read"))
+    monkeypatch.setattr(modal_stage2, "JOURNAL_ROOT", tmp_path)
+    monkeypatch.setattr(modal_stage2, "JOURNALS", SimpleNamespace(
+        commit=lambda: volume.update({"/fixture.json": (tmp_path / "fixture.json").read_bytes()}),
+        read_file=lambda path: [volume[path]]))
+    key = ["fit", "fixture"]
+    config = dict(max_attempts=3)
+    start = p.seal_manifest(worker_entry=key, inputs=dict(config=config))
+    out = tmp_path / "fits/trial/round-1"
+    p.write_manifest(out / "started.json", start)
+    with pytest.raises(gates.GateError, match="Incomplete Stage 2 update journal"):
+        stage2_jobs.upload_saved(tmp_path)
+    events = [dict(step=1, loss=.5), dict(step=2, loss=.2)]
+    modal_stage2.commit_events(key, events)
+    assert modal_stage2.saved_events(start) == events
+    assert "Recovered 2 acknowledged updates" in capsys.readouterr().err
+    modal_stage2.commit_events(key, [events[1]])
+    with pytest.raises(gates.GateError, match="Incomplete Stage 2 update journal"):
+        modal_stage2.saved_events(start)
 
 
 def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, monkeypatch):
@@ -595,6 +642,38 @@ def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, m
         fit.fit(tmp_path, inputs, {}, parent=None, spend_cap=1, source_files={})
     assert len(reservations) == remote.call_count == 1
     charge.assert_not_called()
+
+
+def test_stop_during_journaling_archives_unsent_wave(tmp_path, monkeypatch, stage_failure_path):
+    from contextlib import nullcontext
+    from core.rollout import Results
+    from core.stage2_collection import ExactGroups
+    from infra import modal_app
+
+    exact = ExactGroups(tmp_path)
+    original = exact.submit
+    groups = [{(group, replica) for replica in range(4)} for group in range(2)]
+
+    def submit(keys):
+        original(keys)
+        stage_failure_path.parent.mkdir(parents=True, exist_ok=True)
+        stage_failure_path.touch()
+
+    monkeypatch.setattr(exact, "submit", submit)
+    monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(modal_app, "modal", SimpleNamespace(
+        App=lambda name: SimpleNamespace(name=name, run=nullcontext)))
+    remote = SimpleNamespace(starmap=lambda *a, **kw: pytest.fail("wave submitted"))
+    with Results(tmp_path) as results:
+        with pytest.raises(spend.SpendRefused):
+            modal_app._collect_waves(results, [((), keys) for keys in groups], lambda _: remote, {},
+                                     modal_app.RolloutConfig(), True, 1, 2, exact=exact)
+        exact.recover(results)
+        assert len(list((exact.directory / "unsent").glob("*/*.json"))) == 2
+        for keys in groups:
+            original(keys)
+        with pytest.raises(ValueError, match="Unaccounted"):
+            exact.recover(results)
 
 
 def test_exact_group_recovers_partial_commit_and_rejects_uncounted_attempt(tmp_path):
@@ -633,6 +712,61 @@ def test_rollout_mounted_hash_checked_before_episode(monkeypatch):
     assert worker.policy.checkpoint_sha256 == original and worker.policy.mounted_checkpoint_sha256 == mounted
 
 
+def test_preflight_requires_sft_and_every_gate_shard_before_submission(tmp_path):
+    from core.stage2_data import check_stage1_snapshot
+
+    files = [tmp_path / f"sft-continue-{seed}" / name for seed in range(5)
+             for name in ("latest.pt", "training.json")]
+    gate = tmp_path / "gate-decisions"
+    files.extend(gate / name for name in ("manifest.json", "collection.json", "results.jsonl",
+                                          "shards/first.npz", "shards/last.npz"))
+    for path in files:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    receipt = gate / "collection-manifest.json"
+    p.write_manifest(receipt, p.seal_manifest(episodes=2, shard_sha256={"first.npz": "a" * 64, "last.npz": "b" * 64}))
+    check_stage1_snapshot(tmp_path)
+    obj = runner.Runner.__new__(runner.Runner)
+    obj.args = SimpleNamespace(stage1_run=tmp_path)
+    obj.step = lambda *args, **kwargs: pytest.fail("submitted preflight with missing inputs")
+    for path in [*files, receipt]:
+        saved = path.rename(path.with_suffix(".absent"))
+        with pytest.raises(ValueError, match="Missing Stage 1 snapshot"):
+            asyncio.run(obj.preflight())
+        saved.rename(path)
+
+
+def test_dense_and_rollout_workers_reject_late_source_and_lock_edits(tmp_path, monkeypatch):
+    from core import common, stage_test_evidence as evidence
+    from infra import modal_app, modal_posttrain
+
+    root, reference = tmp_path / "project", tmp_path / "upstream"
+    monkeypatch.setattr(evidence, "ROOT", root)
+    monkeypatch.setattr(common, "MICROVLA_ROOT", reference)
+    for path in (root / "pyproject.toml", root / "scripts/posttrain.py", root / "infra/modal_app.py",
+                 root / "scripts/stage2_run.sh", *(reference / name for name in common.MICROVLA_REFERENCE_SOURCES)):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# approved")
+    lock = reference / "uv.lock"
+    lock.write_text('[[package]]\nname="torch"\nversion="1"\n')
+    manifest = evidence.source_tree_manifest(root)
+    assert evidence.verify_worker_source(manifest) == evidence.source_tree_hash(manifest=manifest)
+    assert common.dependency_versions(reference, manifest) == {"torch": "1"}
+    for path in (root / "scripts/posttrain.py", root / "infra/modal_app.py", lock):
+        original = path.read_bytes()
+        path.write_text("# changed")
+        for worker in (lambda: modal_posttrain.train_on_gpu(dict(stage2_dense=True, source_files=manifest),
+                                                            "dense", "L4", True, True),
+                       lambda: modal_app.rollout_shard("tiny:actor", [], False, source_files=manifest),
+                       lambda: modal_app.evaluation_shard({}, [], None, source_files=manifest)):
+            with pytest.raises(ValueError, match="worker source digest mismatch"):
+                worker()
+        if path == lock:
+            with pytest.raises(ValueError, match="dependency lock"):
+                common.dependency_versions(reference, manifest)
+        path.write_bytes(original)
+
+
 def test_preflight_worker_manifest_rejects_source_changes(tmp_path, monkeypatch):
     from core import stage_test_evidence
     from infra import modal_stage2
@@ -662,14 +796,22 @@ def test_repeated_v1_checks_paired_totals_before_freeze():
     assert error.value.measurements["successes"] == [1, 2]
 
 
-def test_round2_pairing_and_replay_are_independent_of_checkpoint_filenames(tmp_path):
+def test_round2_pairing_and_replay_are_independent_of_checkpoint_filenames(tmp_path, monkeypatch):
     from core.replay import RolloutReplay
     from core.stage2_data import verify_collection_pairing
 
-    pairing = dict(manifest_sha256="a" * 64, pairing_sha256="b" * 64)
-    verify_collection_pairing([pairing, dict(pairing, decisions=3)])
+    monkeypatch.setattr(s, "EPISODES", 1)
+
+    def receipt(*draws, settled="same"):
+        return dict(lock_sha256="a" * 64, pairing=[dict(task=0, reset=42, replica=0, noise_seed=3,
+                    settled_obs_sha256=settled, noise_sha256=[value * 64 for value in draws])])
+
+    trials = [receipt("a"), receipt("a", "b", "c"), receipt("a", "b")]
+    verify_collection_pairing(trials)
     with pytest.raises(ValueError, match="settled hashes or noise"):
-        verify_collection_pairing([pairing, dict(pairing, pairing_sha256="c" * 64)])
+        verify_collection_pairing([*trials, receipt("a", "d")])
+    with pytest.raises(ValueError, match="settled hashes or noise"):
+        verify_collection_pairing([*trials, receipt("a", settled="changed")])
     for index, names in enumerate((("z.npz", "a.npz"), ("a.npz", "z.npz"))):
         folder = tmp_path / str(index)
         folder.mkdir()
@@ -733,13 +875,46 @@ def test_zero_step_checks_the_real_method_initializer(tmp_path, monkeypatch, met
     assert not (tmp_path / "latest.pt").exists()
 
 
+def test_fixture_launcher_uses_only_sealed_arguments(tmp_path, monkeypatch):
+    from core import stage_test_evidence as evidence
+    from infra import modal_tests
+
+    monkeypatch.setattr(stage2_layout, "RUN", tmp_path)
+    monkeypatch.setattr(stage2_layout, "STATE", tmp_path / "state")
+    step = stage2_layout.STATE / "steps/fixtures"
+    monkeypatch.setenv("MICROVLA_STAGE2_STATE", str(step))
+    monkeypatch.setenv("MICROVLA_STAGE2_STEP", "fixtures")
+    monkeypatch.setenv("MICROVLA_STAGE2_FAILURE", str(tmp_path / "failure.json"))
+    invocation = evidence.fixture_invocation()
+    request = p.seal_manifest(kind="fixtures", out=str(tmp_path), source_sha256="fixture", parameters=invocation)
+    p.write_manifest(step / "request.json", request)
+    monkeypatch.setattr(evidence, "approved_source", lambda *_: {})
+    submissions = []
+    monkeypatch.setattr(modal_tests, "_submit_tests", lambda args, options: submissions.append(options))
+    argv = ["--stage2-report", str(tmp_path / "pytest.json"), "--spend-cap", "1"]
+    modal_tests.cli(argv)
+    for options in (["-k", "ppo"], ["--collect-only"], ["tests/test_stage2.py"]):
+        with pytest.raises(SystemExit):
+            modal_tests.cli([*argv, "--", *options])
+    assert submissions == [invocation["pytest_args"]]
+
+
 def test_fixture_attempts_adopt_only_success_bound_to_request(tmp_path):
+    from core.stage_test_evidence import fixture_invocation, stage2_fixture_passed
     from infra.modal_tests import adopt_stage2_fixture
 
     dest = tmp_path / "pytest.json"
-    request = p.seal_manifest(kind="fixtures", source_sha256="fixture")
+    invocation = fixture_invocation()
+    request = p.seal_manifest(kind="fixtures", source_sha256="fixture", parameters=invocation)
     values = dict(stage=2, skip_count=0, memory_mib=12288, request_sha256=request["sha256"],
-                  source_tree_sha256="fixture")
+                  source_tree_sha256="fixture", pytest_args=invocation["pytest_args"],
+                  executed_tests=invocation["required_tests"])
+    assert "tests/test_expo.py::test_real_zero_step_production_reload_and_task_keys[expo-ft]" in values["executed_tests"]
+    for i, change in enumerate((dict(executed_tests=[]), dict(executed_tests=values["executed_tests"][:-1]),
+                                dict(pytest_args=["--collect-only"]), dict(pytest_args=["-k", "ppo"]))):
+        report = p.seal_manifest(**(values | change), exit_code=0)
+        p.write_manifest(tmp_path / f"attempts/filtered-{i}.json", report)
+        assert not stage2_fixture_passed(report, request)
     p.write_manifest(tmp_path / "attempts/failed.json", p.seal_manifest(**values, worker_seconds=20, exit_code=1))
     p.write_manifest(tmp_path / "attempts/unrelated.json",
                      p.seal_manifest(**(values | {"request_sha256": "other"}), worker_seconds=10, exit_code=0))
@@ -748,6 +923,30 @@ def test_fixture_attempts_adopt_only_success_bound_to_request(tmp_path):
     p.write_manifest(tmp_path / "attempts/succeeded.json", good)
     assert adopt_stage2_fixture(dest, request) and s.read_sealed(dest) == good
     assert adopt_stage2_fixture(dest, request)
+
+
+def test_fixture_worker_evidence_uses_executed_junit_cases(tmp_path, monkeypatch):
+    from core.stage_test_evidence import fixture_invocation
+    from infra import modal_tests
+
+    invocation = fixture_invocation()
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
+    monkeypatch.setattr(modal_tests, "source_tree_hash", lambda root: "fixture")
+    first, second = invocation["required_tests"][:2]
+
+    def run(command, *, env, **kwargs):
+        assert "PYTEST_ADDOPTS" not in env
+        assert command[command.index("pytest") + 1:-3] == invocation["pytest_args"]
+        report = Path(command[-3].removeprefix("--junitxml="))
+        path, name = first.split("::")
+        other_path, other_name = second.split("::")
+        report.write_text(f'<testsuite><testcase file="{path}" name="{name}"/>'
+                          f'<testcase file="{other_path}" name="{other_name}"><skipped/></testcase></testsuite>')
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(modal_tests.subprocess, "run", run)
+    result, _, skips = modal_tests.run_pytest(invocation["pytest_args"], root=tmp_path)
+    assert result["executed_tests"] == [first] and sum(skips.values()) == 1
 
 
 def test_changed_predecessor_creates_stage2_failure_record(tmp_path, monkeypatch, stage_failure_path):
@@ -923,9 +1122,9 @@ def test_dense_uses_pinned_recipe_and_records_nonqualifying_gates(tmp_path, monk
                        mean_abs_action_delta_vs_v1=.01, mean_abs_good_bad_action_delta=0.,
                        mean_abs_good_null_action_delta=.01, decisions=GATE_DECISIONS, noise_seed=GATE_SEED)
 
-    def train(args, *, stage2_dense):
+    def train(args, *, stage2_dense, source_files):
         assert args.out == out and args.gpu == "L4" and args.pool == tmp_path / "pool"
-        assert stage2_dense == expected
+        assert stage2_dense == expected and source_files == {"approved": "fixture"}
         config = modal_posttrain.offline_settings(args, stage=True)
         assert config == dict(modal_posttrain.OFFLINE_SETTINGS, mode=s.DENSE, seed=0, label_lr=1e-3,
                               label_dropout=.2, **p.STAGE_RECAP_CRITIC)
@@ -935,7 +1134,8 @@ def test_dense_uses_pinned_recipe_and_records_nonqualifying_gates(tmp_path, monk
     monkeypatch.setattr(modal_posttrain, "run_modal_posttrain", train)
     monkeypatch.setattr(stage2_jobs, "publish", lambda out, events, config, cap, **kwargs: uploads.append(config))
     args = {key: str(tmp_path / key) for key in ("base", "demos", "pool", "locks", "gate")}
-    stage2_jobs.execute("recap-dense", out, dict(args, seed=0, expected=expected), 1, 1)
+    stage2_jobs.execute("recap-dense", out, dict(args, seed=0, expected=expected), 1, 1,
+                        source_files={"approved": "fixture"})
     config = uploads[0]["recipe"]
     assert uploads[0]["method"] == s.DENSE_LABEL
     training = dict(expected, config=config, gates=action_gate, completed_steps=400, qualifying=False,

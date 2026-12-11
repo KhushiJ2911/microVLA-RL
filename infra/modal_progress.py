@@ -124,7 +124,6 @@ def audit_demos(per_task, use_local_demos=False):
     return dict(progress_sha256=progress.version_sha256(), dataset=dataset, demos=results), time.perf_counter() - start
 
 
-@stage_step("demo-progress")
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--demos", type=Path, help="local LIBERO-Spatial HDF5 directory (default: download in Modal)")
@@ -135,6 +134,11 @@ def main(argv=None):
     from core.stage2_layout import check_destination
 
     check_destination(args.out)
+    return _write_report(args, parser)
+
+
+@stage_step("demo-progress")
+def _write_report(args, parser):
     if args.per_task < 1:
         parser.error("--per-task must be positive")
     use_local_demos = args.demos is not None

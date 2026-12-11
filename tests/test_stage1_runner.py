@@ -174,7 +174,7 @@ def runner(tmp_path):
     (tmp_path / "demos").mkdir()
     reference = tmp_path / "reference"
     (reference / "bench").mkdir(parents=True)
-    for name in ("train.py", "bench/__init__.py"):
+    for name in ("train.py", "bench/__init__.py", "uv.lock"):
         (reference / name).write_text("# reference fixture\n")
     (reference / "bench/eval_libero.py").write_text("MAX_STEPS = {}\n")
     env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", PYTHONPATH=str(ROOT), CAP="25.50",

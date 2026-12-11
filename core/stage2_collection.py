@@ -1,9 +1,10 @@
 """Exact-budget recovery for Stage 2 four-episode training calls."""
 from hashlib import sha256
 import json
+from uuid import uuid4
 
 from core import protocols as p, stage2_protocol as s
-from core.common import atomic_write
+from core.common import atomic_write, sync_directory
 from core.rollout import artifact_stem, job_key
 
 
@@ -19,6 +20,19 @@ class ExactGroups:
         submitted, _ = self.paths(keys)
         with atomic_write(submitted, "wb", overwrite=False) as file:
             file.write(p.manifest_bytes(p.seal_manifest(keys=sorted(keys))))
+
+    def unsent(self, wave):
+        """Archive only attempts refused before submission. Recovery scans active attempts."""
+        archive = self.directory / "unsent" / uuid4().hex
+        archive.mkdir(parents=True)
+        for keys in wave:
+            submitted, returned = self.paths(keys)
+            if returned.exists():
+                raise ValueError("Cannot cancel a returned Stage 2 group")
+            submitted.rename(archive / submitted.name)
+        sync_directory(archive)
+        sync_directory(archive.parent)
+        sync_directory(self.directory)
 
     def invalidate(self, reason):
         p.write_manifest(self.directory / "invalid", p.seal_manifest(reason=reason))

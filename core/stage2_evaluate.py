@@ -46,10 +46,14 @@ def bundles_for(jobs, arms, audit_starts, *, final=False):
              for arm in arms] for job in jobs]
 
 
-def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, selection=None, practices=None,
+def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, source_files, selection=None, practices=None,
              starts_per_task=20, gate=None):
     from infra.modal_app import RolloutConfig, _worker_signature, collect_evaluation_modal
     from methods.sft import output_lock
+    from core.stage_test_evidence import source_tree_hash
+
+    if not source_files or source_tree_hash(manifest=source_files) != source_sha256:
+        raise ValueError("Stage 2 evaluation source differs from preflight")
 
     final = lock["protocol"] == "stage2-final-v1"
     if final:
@@ -99,7 +103,7 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, selec
                 raise ValueError("Committed Stage 2 results have missing or unpaired rows")
         else:
             collect_evaluation_modal(results, bundles, 1, config=config, spend_cap=spend_cap,
-                                     max_containers=max_containers, stage=True, original=True,
+                                     max_containers=max_containers, stage=True, original=True, source_files=source_files,
                                      expected_digests={arm["spec"]: arm["sha256"] for arm in arms})
         if len(results.rows) != len(arms) * len(jobs):
             raise ValueError("Incomplete Stage 2 evaluation journal")
@@ -109,6 +113,7 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, selec
             for row, arm in zip(pair, arms, strict=True):
                 if (row["arm"] != arm["arm"] or row["checkpoint_sha256"] != arm["sha256"]
                         or row.get("mounted_checkpoint_sha256") != arm["sha256"]
+                        or row.get("worker_source_sha256") != source_sha256
                         or (arm.get("method") in s.EULER_METHODS and (row.get("policy") != arm["method"]
                             or row.get("bundle_components") != arm["bundle_components"]))
                         or row["modal_worker"] != worker or row["device"] != "cpu" or type(row["success"]) is not bool
@@ -126,7 +131,8 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, selec
         summary = dict(metrics, planned_starts=len(jobs), valid_starts=len(jobs) - sum(voided.values()),
                        voided_starts=sum(voided.values()), voided_by_task={str(task): voided[str(task)] for task in p.TASKS},
                        modal_cost=sum(row.get("modal_cost", 0.) for row in rows), checkpoints=arms,
-                       worker=worker, lock_sha256=lock["sha256"], run_id=run["run_id"], gates={})
+                       worker=worker, worker_source_sha256=source_sha256,
+                       lock_sha256=lock["sha256"], run_id=run["run_id"], gates={})
         summary["deployment"] = deployment_metrics(rows, arms)
         failure = None
         try:

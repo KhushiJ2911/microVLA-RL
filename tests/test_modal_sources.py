@@ -41,7 +41,7 @@ def test_modal_pytest_reports_required_node_outcomes_and_source(monkeypatch, tmp
     from infra import modal_tests
 
     reference = tmp_path / "mounted-reference"
-    sources = [reference / name for name in ("train.py", "bench/__init__.py", "bench/eval_libero.py")]
+    sources = [reference / name for name in ("train.py", "bench/__init__.py", "bench/eval_libero.py", "uv.lock")]
     for path in sources:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# original reference\n")

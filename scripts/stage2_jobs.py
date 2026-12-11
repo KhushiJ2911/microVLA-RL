@@ -61,6 +61,7 @@ def upload_saved(root):
     from infra.modal_stage2 import saved_events
 
     fits = root / "fits"
+    incomplete = []
     for started in fits.glob("*/round-*/started.json"):
         out = started.parent
         path = out / "wandb-payload.json"
@@ -74,8 +75,10 @@ def upload_saved(root):
             metrics = receipt["metrics"]
             p.write_manifest(path, telemetry_payload(out, fit_events(metrics), config, axis="step"))
         else:
-            updates = saved_events(start)
-            if not updates:
+            try:
+                updates = saved_events(start)
+            except GateError as exc:
+                incomplete.append(f"{out} — {exc}")
                 continue
             config = start["inputs"]["config"]
             metrics = dict(error_type="interrupted", updates=updates)
@@ -93,6 +96,8 @@ def upload_saved(root):
             stage_wandb.upload(s.read_sealed(path), path.parent, "online")
             with atomic_write(marker, "w") as file:
                 file.write("online\n")
+    if incomplete:
+        raise GateError("\n".join(incomplete))
 
 
 def execute(kind, out, args, cap, concurrency, *, source_files=None):
@@ -118,7 +123,7 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
 
         receipt = collect(out, args["lock"], Path(args["checkpoint"]), args["behavior"],
                           spend_cap=cap, max_containers=concurrency, producer=args.get("producer", "v1"),
-                          sampler=args.get("sampler", "euler"))
+                          sampler=args.get("sampler", "euler"), source_files=source_files)
         publish(out, [dict(flatten(receipt["per_task"], "collect/"))],
                 dict(stage=2, recording_sha256=receipt["sha256"], lock_sha256=receipt["lock_sha256"],
                      config=args.get("trial")), cap)
@@ -150,7 +155,7 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
                                    value_steps=p.STAGE_RECAP_CRITIC["value_steps"], rollouts=[], recap_run=None,
                                    replay_demos_per_task=S1_DEMOS_PER_TASK, save_every=50, group="stage2",
                                    wandb="disabled", spend_cap=cap)
-        metadata = run_modal_posttrain(settings, stage2_dense=args["expected"])
+        metadata = run_modal_posttrain(settings, stage2_dense=args["expected"], source_files=source_files)
         telemetry = json.loads((stage_wandb.runner_state() / "fit-telemetry.json").read_bytes())
         events = [*telemetry["events"], dict(flatten(metadata["gates"], "action_gate/"))]
         publish(out, events, dict(method=s.DENSE_LABEL, checkpoint_sha256=metadata["checkpoint_sha256"],
@@ -161,7 +166,8 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
 
         practices = {int(seed): summary for seed, summary in (args.get("practices") or {}).items()}
         summary, failure = evaluate(out, args["lock"], args["arms"], spend_cap=cap, max_containers=concurrency,
-                                    source_sha256=args["source"], selection=args.get("selection"), practices=practices,
+                                    source_sha256=args["source"], source_files=source_files,
+                                    selection=args.get("selection"), practices=practices,
                                     starts_per_task=args["starts_per_task"], gate=args.get("gate"))
         if failure is not None:
             record_failure(failure)

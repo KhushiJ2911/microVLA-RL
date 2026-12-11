@@ -389,6 +389,13 @@ def stage_cli(argv):
         from core.stage2_layout import check_destination
 
         check_destination(args.out)
+    from infra.spend import stage_step
+
+    with stage_step(args.command):
+        return _stage_command(args)
+
+
+def _stage_command(args):
     exclusions = stage_exclusions(args.recap_run, args.fresh_600, args.fresh_75)
     if args.command == "verify":
         locks = read_stage_locks(args.locks, exclusions=exclusions)
@@ -406,10 +413,7 @@ def stage_cli(argv):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in ("stage-lock", "verify"):
-        from infra.spend import stage_step
-
-        with stage_step(argv[0]):
-            return stage_cli(argv)
+        return stage_cli(argv)
     parser = argparse.ArgumentParser(description="Lock the offline RECAP fresh-test starts before evaluation")
     parser.add_argument("--recap-run", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)

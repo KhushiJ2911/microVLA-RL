@@ -53,6 +53,7 @@ def report(final, lock, admission):
             or run["selection_sha256"] != admission["selection_sha256"]
             or run["practice"] != admission["practice"]
             or run["source_sha256"] != admission["source_sha256"]
+            or summary.get("worker_source_sha256") != run["source_sha256"]
             or run["noise_streams"] != NOISE_STREAMS or run["starts_per_task"] != s.FINAL_PER_TASK
             or run["run_id"] != summary["run_id"] or run["lock_sha256"] != lock["sha256"]
             or (final / "lock.json").read_bytes() != p.manifest_bytes(lock)
@@ -70,6 +71,7 @@ def report(final, lock, admission):
         arm = arms[row["arm"]]
         if (row["run_id"] != run["run_id"] or row["protocol"] != lock["protocol"]
                 or row["lock_sha256"] != lock["sha256"] or row["modal_worker"] != run["worker"]
+                or row.get("worker_source_sha256") != run["source_sha256"]
                 or row["checkpoint_sha256"] != arm["sha256"] or row["policy_spec"] != arm["spec"]
                 or row.get("bundle_components") != arm.get("bundle_components")
                 or row.get("mounted_checkpoint_sha256") != arm["sha256"]

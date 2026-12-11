@@ -13,7 +13,7 @@ import tomllib
 from xml.etree import ElementTree
 
 from core.common import atomic_write, microvla_root
-from core.stage_test_evidence import REQUIRED_TESTS, passed_preflight, source_tree_hash
+from core.stage_test_evidence import FIXTURE_ARGS, REQUIRED_TESTS, passed_preflight, source_tree_hash
 from infra.modal_app import RolloutConfig, image_for, modal
 from infra.spend import MARGIN, assert_no_failure, record_failure, reserve, stage_app_name, stage_step
 
@@ -24,13 +24,14 @@ TIMEOUT = 60 * 60
 CONFIG = RolloutConfig(cpu=4, memory=8192)
 
 
-def image_for_tests():
+def image_for_tests(source_files=None):
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
     pytest_pin = next(spec for spec in project["dependency-groups"]["dev"] if spec.startswith("pytest=="))
     # The subprocess imports the SDK from site-packages with its own PYTHONPATH.
     modal_pin = next(spec for spec in project["project"]["dependencies"] if spec.startswith("modal=="))
-    image = (image_for(microvla_root(), None, CONFIG, extra_packages=(pytest_pin, modal_pin))
-             .add_local_python_source("core.stage_test_evidence"))
+    image = image_for(microvla_root(), None, CONFIG, extra_packages=(pytest_pin, modal_pin), source_files=source_files)
+    if source_files is None:
+        image = image.add_local_python_source("core.stage_test_evidence")
     image = image.add_local_dir(
         REPO_ROOT, REMOTE_ROOT,
         # The runner's exclusion events cite live receipts under runs/, which is omitted here.
@@ -59,6 +60,9 @@ def run_pytest(pytest_args, root=REMOTE_ROOT):
     start = time.perf_counter()
     source_before = source_tree_hash(root)
     env = dict(os.environ, PYTHONPATH=str(root), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+    if tuple(pytest_args) == FIXTURE_ARGS:
+        env.pop("PYTEST_ADDOPTS", None)
+    executed = []
     required = {test: [] for test in REQUIRED_TESTS}
     with TemporaryDirectory(prefix="modal-pytest-") as directory:
         report = Path(directory) / "results.xml"
@@ -71,10 +75,12 @@ def run_pytest(pytest_args, root=REMOTE_ROOT):
                                  for node in suite.iter("skipped") if node.get("type") != "pytest.xfail"))
             for case in suite.iter("testcase"):
                 nodeid = f"{case.get('file')}::{case.get('name')}"
+                outcome = next((status for tag, status in (("error", "ERROR"), ("failure", "FAILED"),
+                                                           ("skipped", "SKIPPED"))
+                                if case.find(tag) is not None), "PASSED")
+                if outcome == "PASSED":
+                    executed.append(nodeid)
                 if nodeid in required:
-                    outcome = next((status for tag, status in (("error", "ERROR"), ("failure", "FAILED"),
-                                                               ("skipped", "SKIPPED"))
-                                    if case.find(tag) is not None), "PASSED")
                     required[nodeid].append(outcome)
         except (OSError, ElementTree.ParseError):
             skips = None
@@ -84,10 +90,11 @@ def run_pytest(pytest_args, root=REMOTE_ROOT):
                 for test, statuses in required.items()}
     evidence = dict(exit_code=exit_code, source_tree_sha256=source_before if source_before == source_after else None,
                     required_tests=outcomes)
+    if tuple(pytest_args) == FIXTURE_ARGS:
+        evidence.update(pytest_args=pytest_args, executed_tests=sorted(executed))
     return evidence, time.perf_counter() - start, skips
 
 
-@stage_step()
 def cli(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--spend-cap", type=float, required=True, help="cumulative Modal compute cap in USD")
@@ -102,18 +109,20 @@ def cli(argv=None):
         if args.stage1_report is not None:
             parser.error("Select only one stage report")
         check_destination(args.stage2_report, stage2=True)
-    with stage_step("tests", enabled=args.stage1_report is not None or args.stage2_report is not None):
+    with stage_step("tests" if args.stage1_report is not None or args.stage2_report is not None else None):
         if args.stage2_report is not None:
             from core.stage2_layout import STATE
             from core.stage2_protocol import read_sealed
-            from core.stage_test_evidence import approved_source
+            from core.stage_test_evidence import approved_source, fixture_invocation
 
             step = Path(os.environ["MICROVLA_STAGE2_STATE"])
             args.stage2_request = read_sealed(step / "request.json")
-            if (not step.is_relative_to(STATE) or args.stage2_request["kind"] != "fixtures"
+            if (pytest_args or step != STATE / "steps/fixtures" or args.stage2_request["kind"] != "fixtures"
+                    or args.stage2_request["parameters"] != fixture_invocation()
                     or args.stage2_report != Path(args.stage2_request["out"]) / "pytest.json"):
                 parser.error("Stage 2 fixtures require the runner's approved request")
-            approved_source(STATE, args.stage2_request["source_sha256"])
+            pytest_args = args.stage2_request["parameters"]["pytest_args"]
+            args.source_files = approved_source(STATE, args.stage2_request["source_sha256"])
             if adopt_stage2_fixture(args.stage2_report, args.stage2_request):
                 return 0
         return _submit_tests(args, pytest_args)
@@ -146,7 +155,7 @@ def _submit_tests(args, pytest_args):
         pytest_args.extend(("-o", "xfail_strict=true"))
 
     app = modal.App(stage_app_name("microvla-tests"))
-    image, env = image_for_tests()
+    image, env = image_for_tests(getattr(args, "source_files", None))
     config = replace(CONFIG, memory=12288) if args.stage2_report is not None else CONFIG
     worker = app.function(name="run_pytest", image=image, env=env, cpu=config.cpu, memory=config.memory,
                           timeout=TIMEOUT, max_containers=1, single_use_containers=True, retries=0,
@@ -185,7 +194,7 @@ def _submit_tests(args, pytest_args):
 
         report = protocols.seal_manifest(
             stage=2, exit_code=exit_code, skip_count=skip_count, worker_seconds=seconds,
-            memory_mib=config.memory,
+            memory_mib=config.memory, pytest_args=evidence["pytest_args"], executed_tests=evidence["executed_tests"],
             request_sha256=args.stage2_request["sha256"], source_tree_sha256=evidence["source_tree_sha256"])
         protocols.write_manifest(args.stage2_report.parent / "attempts" / f"{uuid4().hex}.json", report)
         if stage2_fixture_passed(report, args.stage2_request):
