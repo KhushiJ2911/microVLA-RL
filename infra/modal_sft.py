@@ -124,16 +124,19 @@ def main(demos_per_task: str, out: str, cache: str | None = None, gpu: str = "L4
         raise ValueError("--compile requires L4 or A10G because the T4 is outside Triton's GPU support")
     if wandb not in ("disabled", "online"):
         raise ValueError("--wandb must be disabled or online")
-    secrets = wandb_secrets(wandb)
 
     # A standalone Modal CLI can use microVLA's local NumPy and Torch installation.
     root = microvla_root()
     if find_spec("torch") is None:
         site.addsitedir(str(root / ".venv/lib/python3.12/site-packages"))
+    from core import stage_layout
+
+    out_path = Path(out).expanduser().resolve()
+    stage_layout.require_runner_output(out_path)
+    secrets = wandb_secrets(wandb)
     from methods.sft import output_lock, pack_subset
 
     cache_path = Path(cache).expanduser() if cache else DEMO_CACHE
-    out_path = Path(out).expanduser().resolve()
     settings = dict(steps=steps, distill_steps=distill_steps, batch_size=batch_size,
                     distill_batch_size=distill_batch_size, lr=lr, ema=ema,
                     color_jitter=color_jitter, seed=seed, compile=compile, wandb=wandb)

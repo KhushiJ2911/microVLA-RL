@@ -1,6 +1,6 @@
 """Pack local replay data and run TinyVLA post-training on an ephemeral Modal GPU."""
 import argparse
-from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, nullcontext, redirect_stderr, redirect_stdout
 from dataclasses import asdict
 import fcntl
 from hashlib import sha256
@@ -34,6 +34,7 @@ from scripts.posttrain import GateFailure, add_training_args, validate_training_
 
 REMOTE_DATA = Path("/opt/posttrain-data")
 GPU_TIMEOUT, DSRL_TIMEOUT = 3600, 3600
+STAGE_POLICY_PRECISION = "bf16"
 OFFLINE_SETTINGS = dict(steps=400, batch_size=64, demo_frac=.25, lr=1e-4, freeze="vision+prefix", ema=.999)
 STAGE_MODES = protocols.STAGE_METHODS
 STAGE_LRS = protocols.STAGE_LRS
@@ -246,13 +247,15 @@ def load_training_result(out):
     return json.loads((out / "training.json").read_text())
 
 
-def publish_training_result(out, metadata, log, checkpoint):
+def publish_training_result(out, metadata, log, checkpoint, *, excluded=False):
     with atomic_write(out / "train.log", "w") as output:
         output.write(log)
     with atomic_write(out / "training.json", "w") as output:
         json.dump(metadata, output, indent=2, allow_nan=False)
         output.write("\n")
     if metadata.get("gates", {}).get("passed") is False:
+        if excluded:
+            return
         raise SystemExit(f"{metadata['gates']['reason']}. See {out / 'training.json'}.")
     if checkpoint is None:
         raise RuntimeError("Training returned no checkpoint")
@@ -264,8 +267,7 @@ def publish_stage_fit(args, out, locks, metadata, compute, telemetry):
     from core.stage_reporting import fit_payload
 
     variant = ("smoke" if getattr(args, "smoke_gates", False) else "zero" if not args.steps else
-               "pilot" if args.seed == protocols.STAGE_SEEDS[0] else
-               "tuned" if getattr(args, "tuned_recipe", False) else "primary")
+               "pilot" if args.seed == protocols.STAGE_SEEDS[0] else "primary")
     axes = {metric: "policy/step" for metric in ("policy/*", "compute/gpu_seconds", "compute/gpu_seconds_cap")}
     for fold in range(protocols.STAGE_RECAP_CRITIC["critic_folds"]):
         axes[f"critic/fold_{fold}/*"] = f"critic/fold_{fold}/step"
@@ -274,10 +276,16 @@ def publish_stage_fit(args, out, locks, metadata, compute, telemetry):
                         local_only=metadata.get("gates", {}).get("passed") is False)
 
 
-def stage_fit_gate(out, metrics, checkpoint, seconds, steps):
+def stage_fit_gate(out, metrics, checkpoint, seconds, steps, *, excludable_mode=None):
+    from core.stage_evidence import is_flip_failure
+
     gate = metrics.get("gates", {})
     if seconds > GPU_TIMEOUT:
         gate = dict(gate, passed=False, reason=f"Stage 1 exceeded the {GPU_TIMEOUT}-second GPU time cap")
+    elif is_flip_failure(excludable_mode, steps, gate):
+        if checkpoint is None and metrics.get("completed_steps") == steps:
+            return gate
+        gate = dict(gate, reason="inconsistent RECAP flip-gate evidence")
     elif not (gate.get("passed") is False and gate.get("reason")) and (
             gate.get("passed") is not True or checkpoint is None or metrics.get("completed_steps") != steps):
         gate = dict(gate, passed=False, reason="missing passed action gates or complete checkpoint")
@@ -287,9 +295,9 @@ def stage_fit_gate(out, metrics, checkpoint, seconds, steps):
 
 
 def run_modal_posttrain(args, *, quiet=False, check=False):
+    from core import stage_evidence, stage_exclusions
     from infra.modal_app import import_modal, slim_weights
 
-    modal = import_modal()
     from infra.modal_sft import CPU, CPU_RATE, GPU_RATES, MEMORY_MIB, MEMORY_RATE, training_image, wandb_secrets
 
     gpu = args.gpu.upper()
@@ -307,6 +315,8 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
     smoke = bool(getattr(args, "smoke_gates", False))
     if stage and (not getattr(args, "locks", None) or bool(practice) == smoke):
         raise ValueError("Stage 1 requires --locks and exactly one of --gate-decisions or --smoke-gates")
+    if stage and args.seed not in (stage_exclusions.PILOT, *protocols.ANALYSIS_SEEDS):
+        raise ValueError("Training requires a Stage 1 pilot or analysis seed")
     demo_only = args.mode in ("demo", "sft-continue")
     offline_mode = stage or args.mode in OFFLINE_MODES
     if offline_mode:
@@ -314,27 +324,27 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
             raise ValueError("Offline training requires L4, --pool or --recap-run, and demo replay")
         config = offline_settings(args, stage=stage)
     locks = protocols.read_stage_locks(args.locks) if stage else None
+    trial = (args.mode, args.seed, args.lr) if stage and args.steps == OFFLINE_SETTINGS["steps"] else None
+    if out is not None and stage_exclusions.registered_output(out, trial=trial, locks=locks):
+        return
     selection = None
-    recipe = args.mode
-    tuned = getattr(args, "tuned_recipe", False)
-    if tuned and (not stage or smoke or args.seed == protocols.STAGE_SEEDS[0]):
-        raise ValueError("Tuned recipes require a qualifying Stage 1 analysis-seed fit")
-    if stage and args.seed != protocols.STAGE_SEEDS[0] and not smoke:
+    if stage and args.seed != stage_exclusions.PILOT and not smoke:
         selection = protocols.read_stage_selection(locks)
-        recipe = f"{args.mode}-tuned" if tuned else args.mode
-        if protocols.stage_recipes(selection["learning_rates"]).get(recipe) != (args.mode, args.lr):
-            raise ValueError("Training LR differs from the frozen Stage 1 selection")
-
+    recipe = args.mode
     state = stage_wandb.runner_state() if stage and not smoke else None
     telemetry_path = state / "fit-telemetry.json" if state is not None else None
-    with (nullcontext() if check else output_lock(out)), TemporaryDirectory(
-            prefix="posttrain-packs-") as folder, stage_step():
+    with (nullcontext() if check else output_lock(out)), stage_step(), ExitStack() as stack:
+        # Recheck under the destination lock before creating packs or publishing output.
+        if out is not None and stage_exclusions.registered_output(out, trial=trial, locks=locks):
+            return
+        if selection is not None:
+            stage_evidence.check_frozen_pilot_exclusions(selection, stage_exclusions.read(locks=locks))
+            if selection["learning_rates"].get(recipe) != args.lr:
+                raise ValueError("Training LR differs from the frozen Stage 1 selection")
         if out is not None and (out / "latest.pt").exists():
             path = out / "latest.pt"
             if state is None:
                 raise FileExistsError(f"{path} exists. Choose another --out.")
-            from core import stage_evidence
-
             metadata = load_training_result(out)
             receipt, _ = stage_evidence.read_training(path, checkpoint_digest(path))
             stage_evidence.validate_training(receipt, locks, seed=args.seed, steps=args.steps)
@@ -353,7 +363,8 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
             gate = json.loads(failed.read_text()).get("gates", {})
             if gate.get("passed") is False:
                 raise ValueError(f"Stage 1 fit already failed its action gate. See {failed}.")
-        work = Path(folder)
+        modal = import_modal()
+        work = Path(stack.enter_context(TemporaryDirectory(prefix="posttrain-packs-")))
         ckpt, digest = read_tiny(source)
         if stage and digest != protocols.V1_SHA256:
             raise ValueError("--base must be the preregistered v1 checkpoint")
@@ -449,8 +460,10 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
             settings.update(config, original_base_sha256=digest, stage_pool=stage)
             if stage:
                 settings["progress_sha256"] = metadata["progress_sha256"]
-            metadata["config"] = dict(config, precision="bf16", gpu_seconds_cap=GPU_TIMEOUT) if stage else config
+            metadata["config"] = dict(config, precision=STAGE_POLICY_PRECISION,
+                                      gpu_seconds_cap=GPU_TIMEOUT) if stage else config
         rate = GPU_RATES[gpu] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
+        excludable_mode = args.mode if state is not None else None
         with reserve(getattr(args, "spend_cap", DEFAULT_CAP), GPU_TIMEOUT * rate * MARGIN,
                      app_name=app.name) as receipt:
             tick = time.perf_counter()
@@ -464,7 +477,8 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
                     checkpoint, log, offline, seconds, metrics = remote.remote(
                         settings, out.name, gpu, use_rollouts, use_demos)
                     if stage:
-                        gate = stage_fit_gate(out, metrics, checkpoint, seconds, args.steps)
+                        gate = stage_fit_gate(out, metrics, checkpoint, seconds, args.steps,
+                                              excludable_mode=excludable_mode)
                         if gate["passed"] is False:
                             checkpoint = None
                         metrics.update(gates=gate, qualifying=not smoke and args.steps > 0 and gate["passed"])
@@ -503,14 +517,15 @@ def run_modal_posttrain(args, *, quiet=False, check=False):
             with atomic_write(telemetry_path, "w") as output:
                 json.dump(telemetry, output)
         try:
-            publish_training_result(out, metadata, log, checkpoint)
+            excluded = stage_evidence.is_flip_failure(excludable_mode, args.steps, metadata.get("gates", {}))
+            publish_training_result(out, metadata, log, checkpoint, excluded=excluded)
         except SystemExit as exc:
             gate_exit = exc
     if stage and args.wandb != "disabled":
         publish_stage_fit(args, out, locks, metadata, compute, telemetry)
     if gate_exit is not None:
         raise gate_exit
-    if not quiet:
+    if not quiet and not excluded:
         print(f"Wrote {out} in {seconds:.1f} GPU seconds, estimated compute ${cost:.4f} ({gpu} + CPU/memory)",
               flush=True)
     return metadata
@@ -522,16 +537,19 @@ def run_modal_dsrl(args, *, quiet=False):
     from infra.modal_app import import_modal, slim_checkpoint
     from infra.modal_sft import CPU_RATE, MEMORY_RATE, training_image
     from core.policies import checkpoint_digest, dsrl_digest, dsrl_paths
+    from core import stage_exclusions
 
-    modal = import_modal()
     cpu, memory = 4, 6144
     out = Path(args.out)
-    base, noise = dsrl_paths(args.base)
-    base_digest = checkpoint_digest(base)
-    with output_lock(out), TemporaryDirectory(prefix="dsrl-pack-") as folder:
+    with output_lock(out), ExitStack() as stack:
+        if stage_exclusions.registered_output(out):
+            return
         if (out / "latest.pt").exists():
             raise FileExistsError(out / "latest.pt")
-        work = Path(folder)
+        modal = import_modal()
+        base, noise = dsrl_paths(args.base)
+        base_digest = checkpoint_digest(base)
+        work = Path(stack.enter_context(TemporaryDirectory(prefix="dsrl-pack-")))
         snapshot = work / "noise.pt"
         shutil.copyfile(noise, snapshot)
         behavior_digest = dsrl_digest(base_digest, checkpoint_digest(snapshot))
@@ -604,6 +622,8 @@ def add_modal_args(parser, *, grpo=False, dsrl=False, offline=False):
 
 @stage_step()
 def main(argv=None):
+    from core import stage_layout
+
     parser = argparse.ArgumentParser(description=__doc__)
     add_modal_args(parser, offline=True)
     parser.add_argument("--rollouts", type=Path, nargs="+", default=[])
@@ -611,7 +631,6 @@ def main(argv=None):
     pool.add_argument("--recap-run", type=Path, help="recorded phase-1 run supplying all four offline pools")
     pool.add_argument("--pool", type=Path, help="recorded stage-1 pool for --seed")
     parser.add_argument("--locks", type=Path, help="directory containing the Stage 1 locks")
-    parser.add_argument("--tuned-recipe", action="store_true", help="fit a separately selected Stage 1 RECAP variant LR")
     gates = parser.add_mutually_exclusive_group()
     gates.add_argument("--gate-decisions", type=Path, help="recorded v1 rollouts from the locked practice starts")
     gates.add_argument("--smoke-gates", action="store_true", help="use pool decisions for a non-qualifying smoke run")
@@ -619,6 +638,7 @@ def main(argv=None):
     parser.add_argument("--group", default="posttrain")
     argv = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(argv)
+    stage_layout.require_runner_output(args.out)
     args._stage_cli_argv = argv
     args.wandb = args.wandb or ("online" if args.pool else "disabled")
     with stage_step("fit", enabled=bool(args.pool)):

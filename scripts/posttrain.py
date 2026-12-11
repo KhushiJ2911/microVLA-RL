@@ -344,7 +344,13 @@ def main(argv=None):
     parser.add_argument("--group", default="posttrain")
     args = parser.parse_args(argv)
     validate_training_args(parser, args)
-    return train(args)
+    from core import stage_exclusions
+    from methods.sft import output_lock
+
+    with output_lock(args.out):
+        if stage_exclusions.registered_output(args.out):
+            return
+        return train(args)
 
 
 if __name__ == "__main__":

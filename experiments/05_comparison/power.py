@@ -1,4 +1,4 @@
-"""Compute the Stage 1 A5 power sensitivity and cost estimate."""
+"""Compute the Stage 1 A7 power sensitivity and cost estimate."""
 from math import exp, gamma, sqrt
 
 from scipy.integrate import quad
@@ -7,10 +7,10 @@ from scipy.special import ndtr
 from scipy.stats import t
 
 
-SEEDS, STARTS = 7, 400
+SEEDS, STARTS = 5, 400
 DF = SEEDS - 1
 DISCORDANCE = .20
-ALPHAS = {"main": .010, "D": .025}
+ALPHAS = {"main": .05 / 3}
 CHI_NORMALIZER = 2**(1 - DF / 2) / gamma(DF / 2)
 
 
@@ -44,25 +44,29 @@ def power_table():
             for shared in (0., .5, 1.) for sd in (2, 3, 4, 5) for family, alpha in ALPHAS.items()]
 
 
-def stage_cost(tuned_recipes):
-    if tuned_recipes not in (0, 1, 2):
-        raise ValueError("Stage 1 allows up to two tuned RECAP recipes")
+def stage_cost(recap_variants):
+    if recap_variants not in (0, 1, 2):
+        raise ValueError("A7 cost scenarios cover zero to two surviving shaped RECAP variants")
     eval_rate, collect_rate, fit_rate = .00056, .00069, .13
-    methods, variants, rates = 5, 3, 3
+    pilot_methods, rates = 5, 3
     pool, practice, full_practice = 1600, 100, 200
-    final_arms = 1 + SEEDS * (methods + tuned_recipes)
-    practice_arms = 1 + methods + variants + 2 * tuned_recipes
-    pilot_arms = 1 + methods + (methods + variants) * rates
+    final_arms = 1 + SEEDS * (2 + recap_variants)
+    practice_arms = 1 + 2 + 2 * recap_variants
+    # The two shaped variants' remaining gates are pending. Budget their complete
+    # pilot and allow a late gate failure after all five analysis fits and practice.
+    pilot_arms = 1 + 4 + (4 + 2) * rates
+    analysis_methods = 4
+    analysis_practice_arms = 1 + analysis_methods + 2
     counts = {
         "pilot_pool": (pool, collect_rate),
-        "pilot_lr_fits": (methods * rates, fit_rate),
-        "pilot_zero_step_exports": (methods, fit_rate),
+        "pilot_lr_fits": (pilot_methods * rates, fit_rate),
+        "pilot_zero_step_exports": (pilot_methods, fit_rate),
         "pilot_practice": (pilot_arms * full_practice, eval_rate),
         "sampler_parity": (2 * full_practice, eval_rate),
         "action_gate_recording": (full_practice, collect_rate),
         "analysis_pools": (SEEDS * pool, collect_rate),
-        "analysis_fits": (SEEDS * (methods + tuned_recipes), fit_rate),
-        "analysis_practice": (SEEDS * practice_arms * practice, eval_rate),
+        "analysis_fits": (SEEDS * analysis_methods, fit_rate),
+        "analysis_practice": (SEEDS * analysis_practice_arms * practice, eval_rate),
         "final_test": (final_arms * STARTS, eval_rate),
     }
     items = {name: dict(count=count, rate_usd=rate, usd=count * rate) for name, (count, rate) in counts.items()}
@@ -71,10 +75,13 @@ def stage_cost(tuned_recipes):
     # starts to retain any failure. Rates use 2 CPUs and 3/6 GiB for pool/final work.
     recording = 10 / 3600 * (pool * (2 * .0473 + 3 * .008) + 40 * final_arms * (2 * .0473 + 6 * .008))
     overhead, cpu_tests_cap = 1.3, .50
-    return dict(tuned_recipes=tuned_recipes, final_arms=final_arms, pilot_practice_arms=pilot_arms,
-                analysis_practice_arms=practice_arms, items=items, subtotal_usd=subtotal,
+    early_savings = (analysis_methods - 2 - recap_variants) * SEEDS * fit_rate
+    early_savings += (analysis_practice_arms - practice_arms) * SEEDS * practice * eval_rate
+    return dict(recap_variants_in_final=recap_variants, final_arms=final_arms, pilot_practice_arms=pilot_arms,
+                analysis_practice_arms=analysis_practice_arms, items=items, subtotal_usd=subtotal,
                 video_allowance_before_overhead_usd=recording, overhead_factor=overhead, cpu_tests_cap_usd=cpu_tests_cap,
-                total_usd=(subtotal + recording) * overhead + cpu_tests_cap)
+                total_usd=(subtotal + recording) * overhead + cpu_tests_cap,
+                total_usd_if_excluded_before_seed_fits=(subtotal + recording - early_savings) * overhead + cpu_tests_cap)
 
 
 def report():

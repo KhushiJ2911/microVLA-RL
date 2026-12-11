@@ -55,9 +55,9 @@ def publication_complete(publication):
 
 
 def missing_analysis_publications(out, results_digest):
-    from core.protocols import STAGE_SEEDS
+    from core.protocols import ANALYSIS_SEEDS
 
-    return [seed for seed in STAGE_SEEDS[1:]
+    return [seed for seed in ANALYSIS_SEEDS
             if not publication_complete(analysis_publication(out, results_digest, seed))]
 
 

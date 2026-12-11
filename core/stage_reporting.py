@@ -135,21 +135,31 @@ def final_payload(args, final, selection, report, arms, seed, seed_cis):
     for arm, stats in report["descriptive"].items():
         if arm == "v1" or arm.endswith(suffix):
             event.update({f"final/arm/{arm.partition(':')[0]}/{metric}": value for metric, value in stats.items()})
-    for family in ("main", "D"):
+    for family in ("main", "descriptive"):
         rows = []
+        columns = ["method", "comparator", "seed", "d_s", "within_seed_ci_low", "within_seed_ci_high",
+                   "mean_difference", "seed_t_low", "seed_t_high", "seed_start_low", "seed_start_high"]
+        if family == "main":
+            columns += ["mcnemar_exact_p", "p_holm", "verdict"]
         for comparison in report["comparisons"]:
             if comparison["family"] != family:
                 continue
             method, comparator = comparison["method"], comparison["comparator"]
             paired = comparison["per_seed"][str(seed)]
-            comparator_label = protocols.TIME_ONLY_CONTROL_LABEL if comparator == "recap-time-potential" else comparator
-            rows.append([method, comparator_label, seed, paired["d_s"], *seed_cis[method, comparator],
-                         paired["mcnemar_exact_p"], comparison["estimate"], *comparison["conditional_seed_t_ci95"],
-                         *comparison["seeds_and_starts_bootstrap_ci95"], comparison["p_holm"], comparison["verdict"]])
-        event[f"final/paired/{family}"] = wb.table(
-            ["method", "comparator", "seed", "d_s", "within_seed_ci_low", "within_seed_ci_high", "mcnemar_exact_p",
-             "mean_difference", "seed_t_low", "seed_t_high", "seed_start_low", "seed_start_high", "p_holm", "verdict"],
-            rows)
+            label = protocols.TIME_ONLY_CONTROL_LABEL if method == "recap-time-potential" else method
+            row = [label, comparator, seed, paired["d_s"], *seed_cis[method, comparator],
+                   comparison["estimate"], *comparison["conditional_seed_t_ci95"],
+                   *comparison["seeds_and_starts_bootstrap_ci95"]]
+            if family == "main":
+                row += [paired["mcnemar_exact_p"], comparison["p_holm"], comparison["verdict"]]
+            rows.append(row)
+        if rows:
+            event[f"final/paired/{family}"] = wb.table(columns, rows)
+    if report["exclusions"]:
+        event["final/exclusions"] = wb.table(["variant", "status", "seed", "lr", "gate", "values", "receipt"], [
+            [variant, data["status"], failure["seed"], failure["lr"], failure["gate"],
+             json.dumps(failure["values"], sort_keys=True), failure["receipt"]]
+            for variant, data in report["exclusions"].items() for failure in data["failures"]])
     manifest = final / report["video_audit"]["selection"]
     for row in json.loads(manifest.read_bytes())["episodes"]:
         if row["seed"] == seed:

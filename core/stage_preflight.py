@@ -19,12 +19,12 @@ def demo_manifest(path):
 def validate_power_report(report, path):
     rows = report.get("power", [])
     scenarios = {(row["sd_pp"], row["shared_fraction"], row["family"], row["alpha"]) for row in rows}
-    if not ((report.get("seeds"), report.get("df"), report.get("starts")) == (7, 6, 400)
-            and len(rows) == 24 and scenarios == {
-                (sd, shared, family, alpha) for sd in (2, 3, 4, 5) for shared in (0., .5, 1.)
-                for family, alpha in (("main", .010), ("D", .025))}
+    if not ((report.get("seeds"), report.get("df"), report.get("starts")) == (5, 4, 400)
+            and len(rows) == 12 and scenarios == {
+                (sd, shared, "main", .05 / 3) for sd in (2, 3, 4, 5) for shared in (0., .5, 1.)}
             and all(isfinite(row[key]) for row in rows for key in ("null_rejection", "power_at_4pp", "mde_80_pp"))
-            and [row["tuned_recipes"] for row in report.get("cost", [])] == [0, 1, 2]):
+            and [(row["recap_variants_in_final"], row["final_arms"], row["pilot_practice_arms"])
+                 for row in report.get("cost", [])] == [(0, 11, 23), (1, 16, 23), (2, 21, 23)]):
         raise ValueError(f"Invalid Stage 1 power report at {path}")
 
 

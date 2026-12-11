@@ -15,7 +15,7 @@ from methods.recap import stage_recording
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     split = parser.add_mutually_exclusive_group(required=True)
-    split.add_argument("--seed", type=int, choices=protocols.STAGE_SEEDS)
+    split.add_argument("--seed", type=int, choices=(protocols.STAGE_SEEDS[0], *protocols.ANALYSIS_SEEDS))
     split.add_argument("--practice", action="store_true")
     parser.add_argument("--locks", type=Path, required=True)
     parser.add_argument("--base", required=True, help="tiny:PATH to the preregistered v1")

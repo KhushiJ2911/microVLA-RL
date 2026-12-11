@@ -177,10 +177,9 @@ The critic fit counts against the GPU-seconds cap. The policy budget stays at 40
 
 ## 3. Power analysis (stage 1)
 
-The calculations below describe the original design. Before the Stage 1 pilot, add the A5 table from
-[`power.py`](power.py) for seven training seeds and 400 final starts. The table reports conditional power and
-shared-start sensitivity at the first Holm thresholds for main and D. The CPU command is in the
-[Stage 1 usage guide](../../docs/usage.md#stage-1-comparison).
+The calculations below describe the original design and the A5 power calculation. A7 sets the active Stage 1
+power design. The A7 Modal CPU report is produced by the runner in the
+[Stage 1 usage guide](../../docs/usage.md#parallel-runner).
 
 The quantity that matters is the seed-to-seed variability of the **paired difference** d_s, not the raw success
 rate. Its SD is sqrt(τ² + q/N):
@@ -220,7 +219,7 @@ Power to detect a +4-point effect, two-sided, unadjusted α = .05 / worst-case H
   Σ_t w_t² (q_t − δ_t²)/n_t. Reusing starts and v1 induces covariance across seeds, hence the conditional scope above.
 - Proposed: **N = 600 final-test starts** (60 per task).
 
-**A5 power (Modal CPU report `runs/stage1/power-cost.json`, sha256 `4a4383ca39a20a9b…`).** S = 7 seeds (df = 6), N = 400 final starts, discordance q = 0.2. First Holm thresholds: main α = .010, D α = .025. `shared` is the fraction of the within-seed sampling variance q/N common to all seeds because they share one locked start set (it does not shrink with more seeds and cancels out of the seed SD). Null rejection above α at shared > 0, judged against a fresh lock, is why the seed-t interval is conditional on this lock and the two-way bootstrap is reported alongside (§1.6).
+**A5 power (superseded by A7).** The historical Modal CPU report is `runs/stage1/power-cost.json` (sha256 `4a4383ca39a20a9b…`). S = 7 seeds (df = 6), N = 400 final starts, discordance q = 0.2. First Holm thresholds: main α = .010, D α = .025. `shared` is the fraction of the within-seed sampling variance q/N common to all seeds because they share one locked start set (it does not shrink with more seeds and cancels out of the seed SD). Null rejection above α at shared > 0, judged against a fresh lock, is why the seed-t interval is conditional on this lock and the two-way bootstrap is reported alongside (§1.6).
 
 | SD of d_s (pp) | shared | family | α | null rejection | power at +4 pp | 80% MDE (pp) |
 |---:|---:|---|---:|---:|---:|---:|
@@ -251,8 +250,8 @@ Power to detect a +4-point effect, two-sided, unadjusted α = .05 / worst-case H
 
 ## 4. Stage 1 cost estimate
 
-The counts below describe the original design. Before the Stage 1 pilot, add the A5 cost estimate for 36 primary
-arms and up to 14 tuned arms from the same Modal CPU report. It uses the measured rates below and the A2 video allowance.
+The counts below describe the original design and the A5 cost calculation. A7 uses the measured rates below
+and the A2 video allowance, with five seeds and the surviving variants.
 
 Measured phase-1 container rates:
 - evaluation: $0.00056 per episode (recap test: $1.32 / 2,400 episodes)
@@ -288,7 +287,7 @@ Frugal levers, with what each costs in rigour:
 - **Tune on seed 0 instead of a separate pilot seed:** saves $1.10. Seed 0's chosen config was selected on its own
   practice score, which is a mild optimistic bias, equal across methods.
 
-**A5 cost (same report).** Measured rates as listed in this section; ×1.3 overhead and the A2 video allowance included, plus the CPU-tests cap.
+**A5 cost (superseded by A7).** The historical report includes the measured rates in this section, ×1.3 overhead, the A2 video allowance and the CPU-tests cap.
 
 | Item | 0 tuned | 1 tuned | 2 tuned |
 |---|---:|---:|---:|
@@ -485,3 +484,38 @@ difference is disclosed and applies to all three arms equally.)
   Each group includes its pad and finger body. A2 strict success requires no bowl contact with either group.
   The stored `bowl_pad_contacts` field carries the left and right whole-finger flags.
 - The new Φ hash is recorded in demo-progress.json. Weights, thresholds, and gate logic are unchanged.
+
+**A7 (2026-12-11, user decisions, before any practice- or final-test outcome)**
+
+Stage 1 is run only through `scripts/stage1_runner.py` (`scripts/stage1_run.sh`); standalone launchers
+(`infra.modal_posttrain`, `infra.modal_sft`, `core.evaluate` CLIs) are not used for Stage 1 trials, and
+committed evidence files are never edited by hand.
+
+1. Stage 1 uses five analysis seeds, 0–4, and pilot seed 100. Seeds 5–6 remain reserved in the original locks.
+   Use the existing lock files and SHA-256 pins. The paired seed-t interval and test use df = 4.
+2. A pilot RECAP flip failure excludes that lr from practice and selection. A variant with flip failures at all three
+   nonzero pilot rates is excluded entirely. A variant whose selected lr fails good > bad on pilot practice is likewise
+   excluded. Collapse, zero-update and sampler parity failures, non-RECAP gate failures, and errors stop Stage 1.
+   All gates, thresholds, budgets and pilot lr trials retain their pre-registered values.
+3. Sparse RECAP failed the flip gate at every rate. The deployed EMA good–bad action deltas were **0.0070 at 3e-5,
+   0.0079 at 1e-4 and 0.0053 at 3e-4**, against the **0.01** threshold. The runner records the original failed receipts
+   and their hashes in `stage1/exclusions.json`, sealed by `stage1/exclusions.sha256`. Reuse prior qualifying receipts
+   and zero-step exports. Excluded sparse RECAP skips pilot practice, analysis fits, analysis practice and final evaluation.
+4. Select each surviving variant's pilot rate by highest practice success among passing rates, with the smaller lr
+   winning ties. When sparse RECAP survives, retain its common rate for shaped variants whose trial at that rate passed
+   the flip gate, and apply the practice gates to the deployed rate. Otherwise use the variant's own selection.
+   Report each surviving shaped variant descriptively against v1 and RFT, with seed-t and two-way bootstrap intervals.
+   Retire family D and train one recipe per variant.
+5. A RECAP flip or good > bad failure on any analysis seed excludes that variant from the final test across all five
+   seeds. Record the seed, lr, gate measurements, source receipt and digest in the same exclusion ledger and report
+   the variant as **failed gate**. Seed substitution is prohibited.
+6. Filter the original five main contrasts to the admitted methods. For the observed sparse exclusion the three
+   contrasts are SFT-continue − v1, RFT − v1 and SFT-continue − RFT. Holm controls family-wise α = .05. If sparse
+   RECAP survives in a Stage 1 run, both of its original main contrasts remain in the family.
+7. Recompute the power and cost tables on Modal CPU via `infra.modal_power` into `runs/stage1/power-cost-a7.json`.
+   The power table uses S = 5, df = 4, N = 400, q = .20 and the first Holm threshold .05/3. The cost table uses
+   five seed workflows and 11, 16 or 21 final arms, depending on how many of the two shaped variants pass.
+   Budget up to 23 pilot practice arms. The cost scenarios include late exclusions and show the savings when the
+   variants are excluded before the seed fits. Publish both tables and the Modal compute charge after the Modal run.
+
+**A7 power and cost tables** are pending the Modal CPU report.
