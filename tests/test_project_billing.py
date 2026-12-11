@@ -173,14 +173,57 @@ with patch.object(spend.time, "time", return_value=float(sys.argv[1])), \\
                 self.fail("lower billing report admitted an over-cap job")
         self.assertEqual(json.loads(self.ledger.read_bytes())["pending"], {})
 
-    def test_missing_project_high_water_refuses_without_resetting_ledger(self):
+    def test_legacy_project_ledger_admits_with_meter_and_full_reservation(self):
+        self.state.mkdir()
+        original = ('{"pending": {"d966cea2…": {"dollars": "0.35447999999999996", "complete": false, '
+                    '"created_at": 1797020325.86, "pid": 131040, "app_name": "microvla-tests"}}}')
+        self.ledger.write_text(original)
+        self.now.return_value = datetime(2026, 12, 11, 22, 6, tzinfo=timezone.utc).timestamp()
+        apps = '[{"State":"stopped","Description":"microvla-tests","Tasks":"0"}]'
+        self.report.side_effect = [REPORT, apps]
+        with patch.object(os, "kill", side_effect=ProcessLookupError) as probe:
+            projected = spend.check(4, 1, reservation_id="next", app_name="microvla-next")
+        probe.assert_called_once_with(131040, 0)
+        self.assertEqual(projected, Decimal("3.35447999999999996"))
+        state = json.loads(self.ledger.read_bytes())
+        self.assertEqual(Decimal(state["billed_high_water"]), 2)
+        interrupted = json.loads(original)["pending"]["d966cea2…"]
+        self.assertEqual(state["pending"]["d966cea2…"],
+                         dict(interrupted, complete=True, completed_at=self.now.return_value))
+        self.assertEqual(state["pending"]["next"]["dollars"], "1")
+
+    def test_legacy_project_ledger_still_requires_verified_billing(self):
         self.state.mkdir()
         original = b'{"pending":{}}'
         self.ledger.write_bytes(original)
-        self.report.return_value = REPORT
-        with self.assertRaises(spend.SpendRefused):
+        self.report.return_value = "[]"
+        with self.assertRaisesRegex(spend.SpendRefused, "project billing"):
             spend.check(10)
         self.assertEqual(self.ledger.read_bytes(), original)
+        self.report.return_value = REPORT
+        self.assertEqual(spend.check(10), 2)
+
+    def test_corrupt_project_ledger_refuses_without_rewriting(self):
+        self.state.mkdir()
+        entry = dict(dollars="1", complete=False, created_at=1, pid=12345)
+        invalid = ["unreadable", "[]", "{}", '{"pending":[]}', '{"pending":{"x":{}},"pending":{}}',
+                   '{"pending":{},"receipt_audit":{}}', '{"pending":{},"receipt_audit":[{}]}']
+        invalid.extend(json.dumps(dict(pending={}, billed_high_water=value))
+                       for value in (None, True, [], {"amount": "5"}, "-1", "NaN", "Infinity", "bad"))
+        invalid.extend(json.dumps(dict(pending={"x": dict(entry, **bad)})) for bad in (
+            dict(complete="false"), dict(complete=1), dict(complete=True),
+            dict(complete=True, completed_at=False), dict(complete=True, completed_at=0),
+            dict(dollars="-1"), dict(dollars=None), dict(dollars="NaN"), dict(dollars={"usd": "1"}),
+            dict(created_at=True), dict(created_at=float("nan")), dict(pid=False), dict(pid=-1),
+            dict(app_name=[]), dict(app_id=123),
+        ))
+        for data in invalid:
+            with self.subTest(data=data):
+                self.ledger.write_text(data)
+                with self.assertRaisesRegex(spend.SpendRefused, "modal-spend-project.json"):
+                    spend.check(10, 1, reservation_id="next")
+                self.assertEqual(self.ledger.read_text(), data)
+        self.report.assert_not_called()
 
     def test_any_incomplete_or_recent_old_reservation_blocks_each_submission(self):
         self.report.return_value = REPORT

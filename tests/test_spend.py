@@ -331,6 +331,55 @@ def test_exited_pid_holds_estimate_until_app_is_absent(billing_ledger, monkeypat
         assert json.loads(path.read_text())["pending"] == {}
 
 
+@pytest.mark.parametrize("by_id", [False, True], ids=("name", "app-id"))
+def test_dead_pid_settles_in_full_from_observed_stop(billing_ledger, monkeypatch, by_id):
+    path, billing = billing_ledger
+    now = 3 * spend.HOUR
+    monkeypatch.setattr(spend.time, "time", lambda: now)
+    monkeypatch.setattr(spend, "pid_exited", lambda pid: pid == 12345)
+    entry = dict(dollars="2", complete=False, created_at=1, pid=12345, app_name="microvla-fit")
+    app = {"App ID": "ap-fit", "Description": "microvla-fit", "State": "running", "Tasks": "1"}
+    other = {"App ID": "ap-other", "Description": "other", "State": "running", "Tasks": "1"}
+    if by_id:
+        entry["app_id"] = "ap-fit"
+        app["Description"] = "renamed"
+        other["Description"] = "microvla-fit"
+    path.write_text(json.dumps(dict(pending={"lost": entry})))
+    monkeypatch.setattr(spend, "modal_output", lambda *args: json.dumps([app, other]))
+
+    assert spend.check(10) == 7
+    assert json.loads(path.read_text())["pending"]["lost"] == entry
+    now += 3 * spend.HOUR
+    app["State"] = "stopped"
+    for tasks in ("1", "unknown", None):
+        app["Tasks"] = tasks
+        assert spend.check(10) == 7
+        assert json.loads(path.read_text())["pending"]["lost"] == entry
+
+    app["Tasks"] = "0"
+    billing.actual = Decimal(6)
+    assert spend.check(10) == 8
+    state = json.loads(path.read_text())
+    assert state["pending"]["lost"] == dict(entry, complete=True, completed_at=now)
+    event, = state["receipt_audit"]
+    assert event["before"] == event["after"] == "2"
+    now += 2 * spend.HOUR - 1
+    assert spend.check(10) == 8
+    now += 1
+    assert spend.check(10) == 6
+    assert json.loads(path.read_text())["pending"] == {}
+
+
+def test_unknown_pid_cannot_establish_client_exit(billing_ledger, monkeypatch):
+    path, _ = billing_ledger
+    entry = dict(dollars="2", complete=False, created_at=1, app_name="microvla-fit")
+    path.write_text(json.dumps(dict(pending={"lost": entry})))
+    monkeypatch.setattr(spend.time, "time", lambda: 4 * spend.HOUR)
+    monkeypatch.setattr(spend, "active_apps", lambda: [])
+    assert spend.check(10) == 7
+    assert json.loads(path.read_text())["pending"]["lost"] == entry
+
+
 def test_interrupted_job_expiry_starts_after_absence_is_observed(billing_ledger, monkeypatch):
     path, _ = billing_ledger
     now = 3 * spend.HOUR - 1
