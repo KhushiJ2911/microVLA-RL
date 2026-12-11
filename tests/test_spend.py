@@ -271,9 +271,10 @@ def test_old_named_reservations_match_app_description(billing_ledger, monkeypatc
     monkeypatch.setattr(spend.time, "time", lambda: now)
     monkeypatch.setattr(spend, "pid_exited", lambda _: True)
     original = dict(dollars="1", complete=False, created_at=now - spend.RESERVATION_GRACE - 1, pid=12345)
-    path.write_text(json.dumps(dict(pending={"named": dict(original, app_name="microvla-rl"),
-                                             "other": dict(original, app_name="microvla-sft"),
-                                             "unnamed": original})))
+    pending = {"named": dict(original, app_name="microvla-rl"),
+               "other": dict(original, app_name="microvla-sft"),
+               "unnamed": original}
+    path.write_text(json.dumps(dict(pending=pending, billed_high_water="5")))
 
     def list_apps(command, **kwargs):
         assert command == APPS
@@ -299,8 +300,8 @@ def test_exited_pid_holds_estimate_until_app_is_absent(billing_ledger, monkeypat
     path, billing = billing_ledger
     now = 10000
     monkeypatch.setattr(spend.time, "time", lambda: now)
-    path.write_text(json.dumps(dict(pending={"exited": dict(dollars="2", complete=False, created_at=now,
-                                                            pid=12345, app_name="fit")})))
+    exited = dict(dollars="2", complete=False, created_at=now, pid=12345, app_name="fit")
+    path.write_text(json.dumps(dict(pending={"exited": exited}, billed_high_water="5")))
     calls = []
 
     def kill(pid, signal):
@@ -364,7 +365,7 @@ def test_billing_unavailable_refuses(monkeypatch, failure):
     monkeypatch.setattr(subprocess, "run", billing)
     with pytest.raises(spend.SpendRefused, match="Cannot verify"):
         spend.check(25.5)
-    assert not spend.ledger_path().exists()
+    assert json.loads(spend.ledger_path().read_bytes()) == {"pending": {}, "billed_high_water": "0"}
 
 
 def test_fixed_stratified_audit_covers_rare_strata_and_has_no_duplicates():
