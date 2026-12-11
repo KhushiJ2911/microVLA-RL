@@ -47,6 +47,9 @@ class ProjectBillingTests(TestCase):
         self.report = cli.start()
         self.addCleanup(cli.stop)
 
+    def assert_empty_ledger(self):
+        self.assertEqual(json.loads(self.ledger.read_bytes()), {"pending": {}, "billed_high_water": "0"})
+
     def test_only_project_apps_across_hours(self):
         self.report.return_value = REPORT
         self.assertEqual(spend.metered_cost(), Decimal("2"))
@@ -92,7 +95,7 @@ class ProjectBillingTests(TestCase):
                 with self.assertRaises(spend.SpendRefused):
                     with spend.reserve(10, 1):
                         self.fail("entered paid context with incomplete billing")
-                self.assertFalse(self.ledger.exists())
+                self.assert_empty_ledger()
 
     def test_delayed_report_never_offsets_current_receipt(self):
         rows = [dict(description="microvla-previous", object_id="ap-1", cost="200",
@@ -133,7 +136,7 @@ with patch.object(spend.time, "time", return_value=float(sys.argv[1])), \\
 
     def test_empty_history_refused_before_and_after_restart(self):
         self.assertIn("Cannot verify", self.restarted_check("[]"))
-        self.assertFalse(self.ledger.exists())
+        self.assert_empty_ledger()
         self.assertEqual(Decimal(self.restarted_check(REPORT)), 2)
         original = self.ledger.read_bytes()
         self.assertIn("Cannot verify", self.restarted_check("[]"))
@@ -154,12 +157,63 @@ with patch.object(spend.time, "time", return_value=float(sys.argv[1])), \\
         self.now.return_value += 1
         self.assertEqual(spend.check(10), 2)
 
-    def test_workspace_ledger_and_override_untouched(self):
+    def test_existing_project_high_water_never_decreases(self):
+        self.state.mkdir()
+        self.ledger.write_text(json.dumps(dict(pending={}, billed_high_water="7")))
+        self.report.side_effect = [REPORT, REPORT.replace("1.25", "7.25"), REPORT]
+        for expected in (7, 8, 8):
+            self.assertEqual(spend.check(10), expected)
+            self.assertEqual(Decimal(json.loads(self.ledger.read_bytes())["billed_high_water"]), expected)
+
+    def test_decreasing_report_does_not_reopen_capacity(self):
+        self.report.side_effect = [REPORT.replace("1.25", "6.25"), REPORT]
+        self.assertEqual(spend.check(10, 3), 10)
+        with self.assertRaisesRegex(spend.SpendRefused, "exceeds cap"):
+            with spend.reserve(10, "3.01"):
+                self.fail("lower billing report admitted an over-cap job")
+        self.assertEqual(json.loads(self.ledger.read_bytes())["pending"], {})
+
+    def test_missing_project_high_water_refuses_without_resetting_ledger(self):
+        self.state.mkdir()
+        original = b'{"pending":{}}'
+        self.ledger.write_bytes(original)
+        self.report.return_value = REPORT
+        with self.assertRaises(spend.SpendRefused):
+            spend.check(10)
+        self.assertEqual(self.ledger.read_bytes(), original)
+
+    def test_any_incomplete_or_recent_old_reservation_blocks_each_submission(self):
+        self.report.return_value = REPORT
+        self.assertEqual(spend.check(10), 2)
+        project = self.ledger.read_bytes()
+        old = self.state / "modal-spend.json"
+        cutoff = self.now.return_value - 3 * spend.HOUR
+        stale = dict(complete=True, dollars="999", completed_at=cutoff)
+        for entry, reason in (
+            (dict(complete=False, created_at=cutoff - 1, app_name="sob-old", dollars="1"), "incomplete"),
+            (dict(complete=True, completed_at=cutoff + 1, dollars="0"), "less than 3 hours"),
+        ):
+            with self.subTest(entry=entry):
+                data = json.dumps(dict(pending=dict(stale=stale, blocked=entry))).encode()
+                old.write_bytes(data)
+                with self.assertRaisesRegex(spend.SpendRefused, f"modal-spend.json.*{reason}"):
+                    with spend.reserve(10, 1):
+                        self.fail("entered paid context with outstanding old charges")
+                self.assertEqual(self.ledger.read_bytes(), project)
+                self.assertEqual(old.read_bytes(), data)
+                self.assertFalse(old.with_suffix(".json.lock").exists())
+        self.assertEqual(self.report.call_count, 1)
+
+    def test_stale_workspace_ledger_ignored_and_untouched(self):
         self.state.mkdir()
         old = self.state / "modal-spend.json"
         custom = self.state / "custom.json"
-        old.write_bytes(b'{"compute":"999","pending":{}}')
-        custom.write_bytes(b'{"compute":"200","pending":{}}')
+        cutoff = self.now.return_value - 3 * spend.HOUR
+        old.write_text(json.dumps(dict(
+            compute="999", billed_high_water="999",
+            pending=dict(stale=dict(complete=True, completed_at=cutoff, dollars="300")),
+            receipt_audit=[dict(id="removed", action="billed", before="100", after="0", at=self.now.return_value)])))
+        custom.write_bytes(b'{"pending":{"other":{"complete":false}}}')
         original = [(path, path.read_bytes(), path.stat()) for path in (old, custom)]
         os.environ["MICROVLA_SPEND_LEDGER"] = str(custom)
         self.report.return_value = REPORT
@@ -167,57 +221,46 @@ with patch.object(spend.time, "time", return_value=float(sys.argv[1])), \\
             receipt(1)
         self.assertEqual(spend.check(10), 4)
         self.assertEqual(spend.ledger_path(), self.ledger)
-        self.assertTrue(self.ledger.is_file())
+        state = json.loads(self.ledger.read_bytes())
+        self.assertEqual(set(state), {"pending", "billed_high_water"})
+        self.assertEqual(len(state["pending"]), 1)
+        self.assertEqual(Decimal(state["billed_high_water"]), 2)
         for path, data, stat in original:
             self.assertEqual(path.read_bytes(), data)
             self.assertEqual(path.stat().st_ino, stat.st_ino)
             self.assertEqual(path.stat().st_mtime_ns, stat.st_mtime_ns)
             self.assertFalse(path.with_suffix(".json.lock").exists())
 
-    def test_read_only_handoff_keeps_delayed_receipts_and_active_estimates(self):
+    def test_old_group_blocks_until_three_elapsed_hours(self):
         self.state.mkdir()
-        now = self.now.return_value
-        old, custom = self.state / "modal-spend.json", self.state / "custom.json"
-        os.environ["MICROVLA_SPEND_LEDGER"] = str(custom)
-        old.write_text(json.dumps(dict(compute="999", pending=dict(
-            running=dict(complete=False, dollars="1", billed_while_running="1", created_at=now,
-                         pid=os.getpid(), app_name="microvla-old"),
-            unrelated=dict(complete=False, dollars="100", created_at=now, app_name="sob-old"),
-            recent=dict(complete=True, dollars=".25", completed_at=now),
-            stale=dict(complete=True, dollars="300", completed_at=now - 4 * spend.HOUR)),
-            receipt_audit=[dict(id="recent", action="credited", before="2", after=".25", at=now),
-                           dict(id="removed", action="billed", before="1", after="0", at=now)])))
-        custom.write_text(json.dumps(dict(pending={}, inflight=dict(
-            measured="2", billed="50", receipt_id="group", completed_at=now, released={}))))
-        original = [(path, path.read_bytes(), path.stat().st_mtime_ns) for path in (old, custom)]
+        old = self.state / "modal-spend.json"
+        group = dict(measured="2", billed="50", receipt_id="group", released={},
+                     completed_at=self.now.return_value - 3 * spend.HOUR + 1)
+        data = json.dumps(dict(pending={}, inflight=group)).encode()
+        old.write_bytes(data)
         self.report.return_value = REPORT
-        self.assertEqual(spend.check(10), 9)
-        self.assertIn("exceeds cap", self.restarted_check(REPORT, 2))
-        self.now.return_value += 2 * spend.HOUR
-        self.report.return_value = REPORT.replace("1.25", "6.25")
-        self.assertEqual(spend.check(20), 14)
-        self.now.return_value += 45 * 60
-        self.assertEqual(spend.check(20), 9)
-        for path, data, timestamp in original:
-            self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), (data, timestamp))
-            self.assertFalse(path.with_suffix(".json.lock").exists())
-        old.write_bytes(b'{"pending":{}}')
-        with self.assertRaisesRegex(spend.SpendRefused, "handoff"):
-            spend.check(20)
+        with self.assertRaisesRegex(spend.SpendRefused, "less than 3 hours"):
+            spend.check(10)
+        self.assert_empty_ledger()
+        self.now.return_value += 1
+        self.assertEqual(spend.check(10), 2)
+        self.assertEqual(old.read_bytes(), data)
 
-    def test_unverifiable_legacy_reservations_refuse_handoff(self):
+    def test_unverifiable_old_reservations_refuse(self):
         self.state.mkdir()
         old = self.state / "modal-spend.json"
         self.report.return_value = REPORT
-        for data in (b"unreadable", b'{"pending":[]}', b'{"pending":{"x":{"complete":false}}}',
+        for data in (b"unreadable", b'{"pending":[]}', b'{"pending":{"x":{"complete":true}}}',
+                     b'{"pending":{"x":{"complete":true,"completed_at":NaN}}}',
                      b'{"pending":{},"inflight":{"released":{"client":{}}}}'):
             old.write_bytes(data)
-            with self.assertRaises(spend.SpendRefused):
+            with self.assertRaisesRegex(spend.SpendRefused, "modal-spend.json"):
                 spend.check(10)
             self.assertEqual(old.read_bytes(), data)
-            self.assertFalse(self.ledger.exists())
+            self.assert_empty_ledger()
+        self.report.assert_not_called()
 
-    def test_legacy_writer_blocks_handoff_without_changing_its_lock(self):
+    def test_old_writer_blocks_submission_without_changing_its_lock(self):
         import fcntl
 
         self.state.mkdir()
@@ -230,7 +273,17 @@ with patch.object(spend.time, "time", return_value=float(sys.argv[1])), \\
             fcntl.flock(writer, fcntl.LOCK_EX)
             with self.assertRaises(spend.SpendRefused):
                 spend.check(10)
-            self.assertFalse(self.ledger.exists())
+            self.assert_empty_ledger()
         self.assertEqual(spend.check(10), 2)
         self.assertEqual(lock.read_bytes(), b"legacy lock")
         self.assertEqual(old.read_bytes(), b'{"pending":{}}')
+
+    def test_old_ledger_cannot_alias_project_ledger_at_creation(self):
+        self.state.mkdir()
+        old = self.state / "modal-spend.json"
+        old.symlink_to(self.ledger)
+        with self.assertRaisesRegex(spend.SpendRefused, "must be separate"):
+            spend.check(10)
+        self.assertTrue(old.is_symlink())
+        self.assertFalse(self.ledger.exists())
+        self.report.assert_not_called()
