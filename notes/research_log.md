@@ -592,3 +592,19 @@ and independent review remain pending.
 - Cost model (800 starts, 46 arms): $132.01 (910 L4-s/round) to $164.00 (1800 L4-s cap). Project spend before Stage 2 ≈ $24.93 (+ ~$0.1 tests/preflight). Within the $210 project cap.
 - Preflight attempts 1–4 archived in ../stage2-failures/ (env pin, EMA rounding-order fixture, required-list IDs, legacy ledger) — all fixed in code (S3n–S3r) and reviewed.
 - Full suite on frozen ab44762 (Modal, $0.15, 35.6 min): 601 passed, 1 skipped (legacy phase-1 checkpoint libero_tiny_v3 not mounted; unrelated), 3 failed = the EMA rounding-order fixtures later fixed in S3q (cf573d0 chain). No Stage 1 regressions.
+
+## 2026-12-12 — A9 S3s round-one collection amendment
+
+Claude, under user-delegated authority, amended A9 after the 2026-12-11 22:58 UTC smoke stopped before
+online fitting (`runs/stage2-smoke.log`, `notes/briefs/coder_s3s.md`). Comparing the pairing rows in
+`runs/stage2/imports/pool-100/index.json` and `runs/stage2/recordings/v1-euler-100/index.json` showed
+800/800 matches on task, reset, replica, group, noise seed and settled pose. Observation hashes differed
+on 172/800 episodes, all four replicas of 43/200 starts across all ten tasks. Rendering or preprocessing
+differences between environments are possible causes. The specific cause remains unverified.
+
+Collect one fresh v1 Flow-SDE recording per seed in Stage 2 alongside Euler on the same locked groups.
+Seal the Stage 1 identity comparison and observation mismatch count, then enforce strict Stage 2 pairing.
+Offline inputs and learner budgets stay fixed. The brief estimates about $0.69 per recording, roughly $4
+extra. At the `stage2_power.py:costs` rate, 6 × 800 × $0.00069 × 1.3 adds $4.31 to the preflight model
+(`runs/stage2/preflight/power/power.json`), projecting $136.31–168.30 for Stage 2. These are estimates.
+Independent review and fresh preflight and smoke evidence remain pending.
