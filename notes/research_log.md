@@ -529,3 +529,13 @@ within ~0.3% (0.00789 vs 0.00789; 0.01019 vs 0.01017; 0.02026 vs 0.02027; GPU no
 - Freeze stopped on `zero-step rollout parity failed for sft-continue`: v1 vs the bit-identical 0-step export gave 147/1/1/51 on 200 pilot starts (148 vs 148 successes). S2g showed 0 differing tensors and bitwise-equal gate actions; rollout evaluation itself is not bitwise repeatable (181/200 identical action sequences on the same worker; v1 vs its own earlier run differed on 1 outcome).
 - User approved A8: pass = complete pairs, equal success counts, consistent table, bit-identical weights/gate actions still required. Discordant starts are recorded in selection.json and W&B (2 per method here: sft, rft, dense).
 - Sol S2h; Astra round 1 MUST-FIX (Modal .git stub in a test; int type checks on pair counters), round 2 PASS.
+
+## 2026-12-12 — Cap raised to $100 (user-approved)
+- Seeds phase stopped at practice-3: projected $85.23 > $85 cap (compute $74.55 + $10.68 conservative reservation). Our seeds-phase containers measured only ~$3–4 (pools ~$0.13, fits $0.03–0.08, practice $0.13 each); workspace billing also includes an unrelated detached app `sob-sft` (running since 2026-12-11 18:39 IST, not ours, not touched). User raised the cap to $100.
+
+## 2026-12-12 — Stage 1 400-start final stopped (user decision)
+- All five analysis-seed practice gates passed (100 starts; v1 74–77, RFT 70–76, SFT 69–73; collapse bound met).
+- User decided the 400-start Stage 1 final is not needed: the official comparison is one combined 1,600-start final with v1, SFT, RFT, GRPO, PPO (5 seeds). Stage 1 final interrupted (SIGINT) and its Modal app stopped; no Stage 1 final outcomes were read or used.
+
+## 2026-12-12 — Spend correction and integrity rules
+- Correction: earlier "our spend" figures were the workspace-wide meter (includes `sob-*`, `advaitic-*`). Per-app billing: Stage 1 ≈ $24.93; earlier project work ≈ $33.30; project total ≈ $58. See notes/INTEGRITY.md (user rules, binding).
