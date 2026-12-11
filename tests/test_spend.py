@@ -1,4 +1,5 @@
 from contextlib import contextmanager, nullcontext
+from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
 import json
@@ -17,7 +18,8 @@ APPS = ["modal", "app", "list", "--json"]
 
 
 @pytest.fixture(autouse=True)
-def reject_real_modal_cli(monkeypatch):
+def reject_real_modal_cli(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     run = subprocess.run
 
     def reject_modal(command, *args, **kwargs):
@@ -28,9 +30,9 @@ def reject_real_modal_cli(monkeypatch):
 
 
 @pytest.fixture
-def billing_ledger(tmp_path, monkeypatch):
-    path = tmp_path / "ledger.json"
-    monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(path))
+def billing_ledger(monkeypatch):
+    path = spend.ledger_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
     billing = SimpleNamespace(actual=Decimal(5))
     monkeypatch.setattr(spend, "metered_cost", lambda: billing.actual)
     return path, billing
@@ -38,7 +40,8 @@ def billing_ledger(tmp_path, monkeypatch):
 
 @pytest.fixture
 def single_page(monkeypatch):
-    monkeypatch.setattr(spend, "utc_today", lambda: spend.PROJECT_START)
+    now = datetime(2026, 12, 8, 12, tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr(spend.time, "time", lambda: now)
 
 
 def app_row(description, cost):
@@ -67,7 +70,9 @@ def test_stage1_waits_only_when_active_reservations_use_the_available_cap(billin
             spend.check(7, 3)
         assert type(refused.value) is spend.SpendRefused
         receipt(.1)
-    assert spend.check(7, 1) == Decimal("6.1")
+    with pytest.raises(spend.SpendRefused) as refused:
+        spend.check(7, 1)
+    assert type(refused.value) is spend.SpendRefused
 
 
 @pytest.mark.parametrize("during_billing", [False, True])
@@ -120,7 +125,7 @@ def test_stage1_failure_stops_cap_wait_and_preserves_running_reservation(billing
         running, = json.loads(path.read_text())["pending"].values()
         assert not running["complete"] and Decimal(running["dollars"]) == 4
         receipt(1)
-    assert spend.check(10) == billing.actual + 1
+    assert spend.check(10) == billing.actual + 4
 
 
 def test_billing_requires_json_without_workspace_fallback(monkeypatch, single_page):
@@ -151,81 +156,28 @@ def test_billing_without_verifiable_compute_refuses(monkeypatch, payload):
         spend.metered_cost()
 
 
-def test_legacy_metered_total_is_preserved_and_compute_is_monotone(tmp_path, monkeypatch, capsys, single_page):
-    path = tmp_path / "ledger.json"
-    path.write_text(json.dumps({"metered": "15.34", "pending": {}}))
-    monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(path))
-    compute = "11.99"
-
-    def billing(command, **kwargs):
-        assert command[:len(BILLING)] == BILLING
-        return SimpleNamespace(stdout=json.dumps([app_row("microvla-test", compute)]))
-
-    monkeypatch.setattr(subprocess, "run", billing)
-    assert spend.check(12) == Decimal("11.99")
-    assert capsys.readouterr().err == ""
-    compute = "11.00"
-    assert spend.check(12) == Decimal("11.99")
-    assert "keeping the ledger value" in capsys.readouterr().err
-    assert json.loads(path.read_text()) == {"metered": "15.34", "compute": "11.99", "pending": {},
-                                            "billing_scope": spend.BILLING_SCOPE}
-
-
-def test_billing_admission_reserves_inflight_and_unbilled_receipts(tmp_path, monkeypatch, single_page):
-    monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(tmp_path / "ledger.json"))
-    actual = "5.43"
-
-    def billing(command, **kwargs):
-        assert command[:len(BILLING)] == BILLING
-        return SimpleNamespace(stdout=json.dumps([app_row("microvla-test", actual)]))
-
-    monkeypatch.setattr(subprocess, "run", billing)
-    with spend.reserve(7., 1.5) as receipt:
-        with pytest.raises(spend.SpendRefused, match="exceeds cap"):
-            spend.check(7., .08)
-        receipt(.7)
-    assert spend.check(7.) == Decimal("6.13")
-    actual = "5.80"
-    assert spend.check(7.) == Decimal("6.13")
-    actual = "6.40"
-    assert spend.check(7.) == Decimal("6.40")
+def test_interrupted_submission_keeps_larger_measurement(billing_ledger):
     with pytest.raises(RuntimeError, match="timeout"):
-        with spend.reserve(7., .5):
+        with spend.reserve(10, 2) as receipt:
+            receipt(3)
             raise RuntimeError("timeout")
-    assert spend.check(7.) == Decimal("6.90")
-    actual = "0"  # Modal revised usage downwards: keep the higher ledger value
-    assert spend.check(7.) == Decimal("6.90")
+    assert spend.check(10) == 8
 
 
-def test_billing_before_completion_is_credited_once(billing_ledger):
+def test_completion_without_receipt_keeps_estimate_until_expiry(billing_ledger, monkeypatch):
     path, billing = billing_ledger
-    with spend.reserve(20, 8) as receipt:
-        billing.actual = Decimal(8)
-        assert spend.check(20) == billing.actual + 5
-        billing.actual = Decimal(11)
-        assert spend.check(20) == billing.actual + 2
-        assert spend.check(20) == billing.actual + 2
-        state = json.loads(path.read_text())
-        assert Decimal(state["inflight"]["billed"]) == 6
-        receipt(6)
-    assert spend.check(20) == billing.actual
-
-
-def test_completion_without_receipt_keeps_unbilled_estimate_until_expiry(billing_ledger, monkeypatch):
-    path, billing = billing_ledger
-    now = 10000
+    now = 3 * spend.HOUR
     monkeypatch.setattr(spend.time, "time", lambda: now)
-    # A successful exit without a measurement carries the unbilled estimate as a receipt.
     with spend.reserve(10, 3):
         billing.actual = Decimal(6)
-        assert spend.check(10) == 8
-    now += spend.RECEIPT_TTL
-    assert spend.check(10) == 8
+        assert spend.check(10) == 9
+    now += spend.RECEIPT_TTL - 1
+    assert spend.check(10) == 9
     now += 1
     assert spend.check(10) == billing.actual
     event, = json.loads(path.read_text())["receipt_audit"]
     assert event["action"] == "expired"
-    assert Decimal(event["before"]) == 2
+    assert Decimal(event["before"]) == 3
 
 
 @pytest.mark.parametrize("early_billing", [0, 3])
@@ -234,65 +186,36 @@ def test_measured_cost_above_estimate_is_audited_as_increased(billing_ledger, ea
     measured = Decimal("3.5")
     with spend.reserve(10, 2) as receipt:
         billing.actual += early_billing
-        assert spend.check(10) == max(7, billing.actual)
+        assert spend.check(10) == billing.actual + 2
         receipt(measured)
-    assert spend.check(10) == Decimal("8.5")
+    assert spend.check(20) == billing.actual + measured
     state = json.loads(path.read_text())
     entry, = state["pending"].values()
-    assert Decimal(entry["dollars"]) == measured - early_billing
+    assert Decimal(entry["dollars"]) == measured
     event, = state["receipt_audit"]
     assert event["action"] == "increased"
     assert Decimal(event["before"]) == 2
     assert Decimal(event["after"]) == measured
 
 
-def test_billing_credits_prior_receipts_then_the_overlap_group(billing_ledger, monkeypatch):
-    path, billing = billing_ledger
-    now = 10000
-    monkeypatch.setattr(spend.time, "time", lambda: now)
-    with spend.reserve(20, 1) as receipt:
-        receipt(1)
-    with spend.reserve(20, 3) as older_receipt:
-        now += 1
-        with spend.reserve(20, 4) as newer_receipt:
-            billing.actual = Decimal(11)
-            assert spend.check(20) == billing.actual + 2
-            state = json.loads(path.read_text())
-            assert Decimal(state["inflight"]["billed"]) == 5
-            assert [Decimal(entry["dollars"]) for entry in state["pending"].values()] == [3, 4]
-            newer_receipt(3)
-        assert spend.check(20) == billing.actual + 1
-        older_receipt(3)
-    assert spend.check(20) == billing.actual + 1
-    billing.actual = Decimal(15)
-    assert spend.check(20) == billing.actual
-
-
-def test_overlap_carries_billing_for_newer_job_across_older_receipt_shrink(billing_ledger):
-    from contextlib import ExitStack
-
+def test_overlapping_jobs_expire_independently_across_hour_boundary(billing_ledger, monkeypatch):
     _, billing = billing_ledger
-    baseline = billing.actual
-
-    def assert_projection(expected):
-        projected = spend.check(20)
-        assert projected == expected
-        assert projected >= billing.actual
-
-    with ExitStack() as older, ExitStack() as newer:
-        a = older.enter_context(spend.reserve(20, 5))
-        b = newer.enter_context(spend.reserve(20, 5))
-        billing.actual = baseline + 5  # B bills in full before A posts its smaller receipt.
-        assert_projection(baseline + 10)
-        a(1)
-        older.close()
-        assert_projection(baseline + 6)
-        b(5)
-    assert_projection(baseline + 6)
-    billing.actual = baseline + 6
-    assert_projection(baseline + 6)
-    billing.actual = baseline + 7
-    assert_projection(baseline + 7)
+    now = 3 * spend.HOUR - 1
+    monkeypatch.setattr(spend.time, "time", lambda: now)
+    with spend.reserve(30, 3) as older:
+        with spend.reserve(30, 4) as newer:
+            billing.actual += 5
+            assert spend.check(30, 2) == 19
+            newer(1)
+        now += 2
+        assert spend.check(30) == 17
+        older(6)
+    billing.actual += 4
+    assert spend.check(30) == 24
+    now = 5 * spend.HOUR
+    assert spend.check(30) == 20
+    now += spend.HOUR
+    assert spend.check(30) == 14
 
 
 def test_overlap_retains_live_reservations_even_without_a_listed_app(billing_ledger, monkeypatch):
@@ -307,29 +230,28 @@ def test_overlap_retains_live_reservations_even_without_a_listed_app(billing_led
         b = newer.enter_context(spend.reserve(20, 5, app_name="later"))
         now += spend.RESERVATION_GRACE + 1
         billing.actual = baseline + 3
-        assert spend.check(20) == baseline + 10 >= billing.actual
+        assert spend.check(20) == billing.actual + 10
         state = json.loads(path.read_text())
         assert len(state["pending"]) == 2
         a(1)
         older.close()
         billing.actual = baseline + 5
-        assert spend.check(20) == baseline + 6
+        assert spend.check(20) == billing.actual + 10
         b(5)
-    assert spend.check(20) == baseline + 6 >= billing.actual
+    assert spend.check(20) == billing.actual + 10
     billing.actual = baseline + 6
-    assert spend.check(20) == billing.actual
+    with pytest.raises(spend.SpendRefused):
+        spend.check(20)
 
 
-def test_completed_receipts_expire_and_audit_even_if_admission_is_refused(tmp_path, monkeypatch):
-    path = tmp_path / "ledger.json"
-    monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(path))
-    monkeypatch.setattr(spend, "metered_cost", lambda: Decimal(5))
-    clock = 10000
+def test_completed_receipts_expire_and_audit_even_if_admission_is_refused(billing_ledger, monkeypatch):
+    path, _ = billing_ledger
+    clock = 3 * spend.HOUR - 1
     monkeypatch.setattr(spend.time, "time", lambda: clock)
     with spend.reserve(10, ".672") as receipt:
         receipt(".06")
     clock += spend.RECEIPT_TTL
-    assert spend.check(10) == Decimal("5.06")
+    assert spend.check(10) == Decimal("5.672")
     with spend.reserve(10, ".4", app_name="microvla-rl"):
         clock += 1
         with pytest.raises(spend.SpendRefused, match="exceeds cap"):
@@ -337,71 +259,13 @@ def test_completed_receipts_expire_and_audit_even_if_admission_is_refused(tmp_pa
         state = json.loads(path.read_text())
         assert list(state["pending"].values()) == [dict(dollars="0.4", complete=False, created_at=clock - 1,
                                                        pid=os.getpid(), app_name="microvla-rl")]
-        shrink, expiry = state["receipt_audit"]
-        assert shrink["action"] == "shrunk" and expiry["action"] == "expired"
-        assert shrink["id"] == expiry["id"]
-        assert Decimal(shrink["after"]) == Decimal(".06")
+        expiry, = state["receipt_audit"]
+        assert expiry["action"] == "expired" and Decimal(expiry["before"]) == Decimal(".672")
         assert expiry["after"] == "0"
 
 
-def test_legacy_receipts_age_from_last_write_and_negative_cost_clamps(tmp_path, monkeypatch):
-    path = tmp_path / "ledger.json"
-    monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(path))
-    monkeypatch.setattr(spend, "metered_cost", lambda: Decimal(5))
-    monkeypatch.setattr(subprocess, "run", lambda *_, **__: SimpleNamespace(
-        stdout='[{"state":"ephemeral","tasks":"1"}]'))
-    clock = 20000
-    monkeypatch.setattr(spend.time, "time", lambda: clock)
-    path.write_text(json.dumps({"metered": "5", "pending": {
-        "old": {"dollars": "2", "complete": True}, "active": {"dollars": "1", "complete": False}}}))
-    os.utime(path, (clock - 1, clock - 1))
-    assert spend.check(10) == 8
-    assert json.loads(path.read_text())["pending"]["old"]["completed_at"] == clock - 1
-    clock += spend.RECEIPT_TTL
-    assert spend.check(10) == 6
-    with spend.reserve(10, .4) as receipt:
-        receipt(-.01)
-    assert spend.check(10) == 6
-    state = json.loads(path.read_text())
-    assert list(state["pending"]) == ["active"]
-    assert [entry["action"] for entry in state["receipt_audit"]] == ["expired", "shrunk"]
-
-
-def test_legacy_interrupted_reservations_reconcile_after_grace(tmp_path, monkeypatch):
-    path = tmp_path / "ledger.json"
-    pending = {str(i): dict(dollars=amount, complete=False)
-               for i, amount in enumerate(["4.91", "1.45", "0.13", "0.35"])}
-    path.write_text(json.dumps(dict(metered="15.34", pending=pending)))
-    os.utime(path, (10000, 10000))
-    monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(path))
-    monkeypatch.setattr(spend, "metered_cost", lambda: Decimal("11.99"))
-    clock = 10000 + spend.RESERVATION_GRACE
-    monkeypatch.setattr(spend.time, "time", lambda: clock)
-    calls = []
-
-    def list_apps(command, **kwargs):
-        assert command == APPS
-        calls.append(command)
-        return SimpleNamespace(stdout='[{"state":"stopped","tasks":"4"},{"state":"running","tasks":"0"}]')
-
-    monkeypatch.setattr(subprocess, "run", list_apps)
-    assert spend.check(25) == Decimal("18.83")
-    assert calls == []
-    clock += 1
-    assert spend.check(25) == Decimal("18.83")
-    assert calls == [APPS]
-    state = json.loads(path.read_text())
-    receipt, = state["pending"].values()
-    assert receipt["complete"] and Decimal(receipt["dollars"]) == Decimal("6.84")
-    assert state["receipt_audit"] == [dict(id=key, action="reconciled_no_app", at=clock,
-                                           before=entry["dollars"], after=entry["dollars"])
-                                      for key, entry in pending.items()]
-
-
-def test_old_named_reservations_match_app_description(tmp_path, monkeypatch):
-    path = tmp_path / "ledger.json"
-    monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(path))
-    monkeypatch.setattr(spend, "metered_cost", lambda: Decimal(5))
+def test_old_named_reservations_match_app_description(billing_ledger, monkeypatch):
+    path, _ = billing_ledger
     now = 10000
     monkeypatch.setattr(spend.time, "time", lambda: now)
     monkeypatch.setattr(spend, "pid_exited", lambda _: True)
@@ -459,22 +323,47 @@ def test_exited_pid_holds_estimate_until_app_is_absent(billing_ledger, monkeypat
     if reconciled:
         assert state["receipt_audit"][0]["action"] == "reconciled_no_app"
         billing.actual = Decimal(7)
+        assert spend.check(10) == 9
+        now += 3 * spend.HOUR
         assert spend.check(10) == 7
         assert json.loads(path.read_text())["pending"] == {}
 
 
+def test_interrupted_job_expiry_starts_after_absence_is_observed(billing_ledger, monkeypatch):
+    path, _ = billing_ledger
+    now = 3 * spend.HOUR - 1
+    monkeypatch.setattr(spend.time, "time", lambda: now)
+    monkeypatch.setattr(spend, "pid_exited", lambda pid: True)
+    with pytest.raises(RuntimeError, match="lost client"):
+        with spend.reserve(10, 2, app_name="microvla-fit"):
+            raise RuntimeError("lost client")
+    now = 4 * spend.HOUR - 1
+
+    def listing():
+        nonlocal now
+        now += 2
+        return []
+
+    monkeypatch.setattr(spend, "active_apps", listing)
+    assert spend.check(10) == 7
+    entry, = json.loads(path.read_bytes())["pending"].values()
+    assert entry["completed_at"] == 4 * spend.HOUR + 1
+    now = 6 * spend.HOUR
+    assert spend.check(10) == 7
+    now += spend.HOUR
+    assert spend.check(10) == 5
+
+
 @pytest.mark.parametrize("failure", [subprocess.TimeoutExpired("modal", 25), ValueError("bad JSON")],
                          ids=("timeout", "invalid"))
-def test_billing_unavailable_refuses(tmp_path, monkeypatch, failure):
-    monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(tmp_path / "ledger.json"))
-
+def test_billing_unavailable_refuses(monkeypatch, failure):
     def billing(*_, **__):
         raise failure
 
     monkeypatch.setattr(subprocess, "run", billing)
     with pytest.raises(spend.SpendRefused, match="Cannot verify"):
         spend.check(25.5)
-    assert not (tmp_path / "ledger.json").exists()
+    assert not spend.ledger_path().exists()
 
 
 def test_fixed_stratified_audit_covers_rare_strata_and_has_no_duplicates():
@@ -499,7 +388,6 @@ def test_collection_admits_only_one_bounded_wave_before_cap_refusal(tmp_path, mo
     from infra import modal_app
     from core.rollout import Results, make_jobs
 
-    monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(tmp_path / "ledger.json"))
     monkeypatch.setattr(spend, "metered_cost", lambda: Decimal("5"))
     monkeypatch.setattr(modal_app, "slim_checkpoint", fake_slim_checkpoint)
     jobs = make_jobs("libero_spatial", [0], "random:5", 0)

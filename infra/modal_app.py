@@ -333,11 +333,16 @@ def evaluation_shard(arms, bundles, config, source_files=None):
         with evaluation_runner(arms, device, config.num_envs, config.render_on_demand, settings,
                                sequential=sequential) as run:
             outputs = list(run(bundles))
+    elapsed = time.perf_counter() - start
     if source_files is not None:
+        import resource
+
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         for row, _, _ in outputs:
             row["worker_source_sha256"] = verified
             row["cpu_inference"] = runtime
-    return outputs, time.perf_counter() - start, renderer
+            row.update(worker_peak_rss_kib=peak, worker_elapsed_s=elapsed)
+    return outputs, elapsed, renderer
 
 
 def rollout_function(remote_app, root, checkpoint, config, noise_checkpoint=None, *,

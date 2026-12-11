@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from core import protocols as p, stage2_evidence as gates, stage2_protocol as s, stage_evidence
 from core.policies import tiny_policy_spec
+from core.stage2_evaluate import EVALUATION_SMOKE, require_evaluation_smoke
 from core.stage2_layout import REGISTRY, ROOT, RUN, STATE, input_path
 from core.stage_test_evidence import fixture_invocation, source_tree_hash, source_tree_manifest
 from infra.spend import assert_no_failure, record_failure
@@ -409,7 +410,7 @@ class Runner:
             lock = self.locks()["final" if final else "practice"]
         files = ["summary.json", "results.jsonl", "arms.json", "run-id.json", "lock.json",
                  "commits/results.jsonl", "operation.json", "wandb-payload.json"]
-        if final:
+        if final or name == EVALUATION_SMOKE:
             files.append("audit-videos/selection.json")
         await self.step(name, "evaluate", out, dict(lock=lock, arms=arms, gate=gate, starts_per_task=starts,
                                                    source=self.source, selection=selection, practices=practices),
@@ -649,14 +650,21 @@ class Runner:
                                     lock_sha256=self.locks()["final"]["sha256"])
         return admission, selection, practices
 
+    def with_evaluation_smoke(self, admission):
+        digest = require_evaluation_smoke(RUN / EVALUATION_SMOKE, self.locks()["practice"],
+                                          admission["arms"], self.source)
+        return p.seal_manifest(**admission, evaluation_smoke_sha256=digest)
+
     async def admission(self):
-        admission, _, _ = self.final_evidence()
-        p.write_manifest(ADMISSION, admission)
+        admission, selection, practices = self.final_evidence()
+        await self.evaluation(EVALUATION_SMOKE, admission["arms"], gate=EVALUATION_SMOKE, starts=None,
+                              selection=selection, practices={str(seed): summary for seed, summary in practices.items()})
+        p.write_manifest(ADMISSION, self.with_evaluation_smoke(admission))
         self.artifacts.add(ADMISSION)
 
     async def final(self):
         admission, selection, practices = self.final_evidence()
-        if s.read_sealed(ADMISSION) != admission:
+        if s.read_sealed(ADMISSION) != self.with_evaluation_smoke(admission):
             raise ValueError("Stage 2 final admission changed")
         await self.evaluation("final", admission["arms"], gate=None, selection=selection,
                               practices={str(seed): summary for seed, summary in practices.items()})
