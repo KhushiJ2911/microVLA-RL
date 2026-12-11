@@ -570,3 +570,24 @@ record the CLI failure after the Stage 1 destination check.
 Kept the A9 design in PLAN §6 and the project scope in notes/INTEGRITY.md. Smoke retains the cross-worker
 replay before training and now reports the time spent writing fit journals within the existing allowance.
 Static inspection only. Actual cross-worker parity, timing and memory remain unverified.
+
+## 2026-12-12 — S3q EMA fixture correction
+
+The DSRL, EXPO and EXPO-FT fixtures failed on the accepted update before exercising rejection
+(`runs/stage2/logs/fixtures.log:83–90,157–164,231–238`). The fixture mistakenly expected the
+separately rounded weighted sum to match interpolation bit for bit. The preflight upload
+(`fixtures.log:7`, `../Mujuco/train.py:608–612`) uses in-place interpolation with weight
+`1 - decay`. Both Stage 2 trainers now call that Stage 1 updater with the protocol decay
+(`core/stage2_protocol.py:36`). Euler computes candidates on cloned shadows and commits
+only on acceptance. Critic targets and RECAP's raw label embedding retain their own rules.
+
+The fixture applies the Stage 1 updater directly to independent shadows of the deployment
+modules and checks parameter identity and byte equality. Static review only. Modal verification
+and independent review remain pending.
+
+## 2026-12-12 ~04:10 IST — Stage 2 combined preflight reviewed (Claude)
+- Fixtures: 182/182 passed, 0 skipped, 12 GiB worker, sealed (preflight/fixtures/pytest.json).
+- Edit-noise host/worker agreement sealed; pinned CPU env identical (AVX2, 2 threads, highest fp32 precision, torch 2.15.0).
+- Power (A9, 800 starts, 5 seeds, Holm 6 at α=.05 → first threshold .0083): MDE80 5.2 pp at τ=1, 7.0 pp at τ=2; power at 4 pp 0.56 (τ=1).
+- Cost model (800 starts, 46 arms): $132.01 (910 L4-s/round) to $164.00 (1800 L4-s cap). Project spend before Stage 2 ≈ $24.93 (+ ~$0.1 tests/preflight). Within the $210 project cap.
+- Preflight attempts 1–4 archived in ../stage2-failures/ (env pin, EMA rounding-order fixture, required-list IDs, legacy ledger) — all fixed in code (S3n–S3r) and reviewed.
