@@ -174,9 +174,11 @@ def stage_demo_ids(cache, ids, checkpoint):
 
 def train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False):
     if settings.get("stage2_dense"):
-        from core.stage_test_evidence import verify_worker_source
+        raise ValueError("Stage 2 RECAP-dense requires a claimed worker entry")
+    return _train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check, metrics={})
 
-        verified = verify_worker_source(settings["source_files"])
+
+def _train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check, *, metrics):
     if settings.get("stage_pool") and settings.get("progress_sha256") != version_sha256():
         raise ValueError("Modal worker progress implementation differs from the Stage 1 receipt")
     from infra.modal_app import slim_weights
@@ -187,12 +189,7 @@ def train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False):
         from scripts.posttrain import train
 
     start = time.perf_counter()
-    metrics = {}
     if settings.get("stage2_dense"):
-        from infra.modal_app import claim_stage2_entry
-
-        metrics.update(worker_source_sha256=verified,
-                       worker_entries=claim_stage2_entry(tuple(settings["worker_entry"])))
         if any(checkpoint_digest(REMOTE_DATA / name) != expected
                for name, expected in settings["stage2_asset_digests"].items()):
             raise ValueError("Stage 2 RECAP-dense worker input digest mismatch")
@@ -310,7 +307,7 @@ def stage_fit_gate(out, metrics, checkpoint, seconds, steps, *, excludable_mode=
 
 def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, source_files=None):
     from core import stage_evidence, stage_exclusions
-    from infra.modal_app import import_modal, slim_weights, submit_stage2_fit
+    from infra.modal_app import import_modal, slim_weights, stage2_dense_worker, submit_stage2_fit
 
     from infra.modal_sft import CPU, CPU_RATE, GPU_RATES, MEMORY_MIB, MEMORY_RATE, training_image, wandb_secrets
 
@@ -486,8 +483,9 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
         if demo_pack is not None and demo_pack.parent != work:
             image = image.add_local_file(demo_pack, str(REMOTE_DATA / "demos.npz"), copy=False)
         app = modal.App(stage_app_name("microvla-posttrain"))
+        worker = stage2_dense_worker if stage2_dense is not None else train_on_gpu
         remote = app.function(image=image, gpu=gpu, cpu=CPU, memory=MEMORY_MIB, timeout=GPU_TIMEOUT,
-                              secrets=[] if stage else wandb_secrets(args.wandb), serialized=True)(train_on_gpu)
+                              secrets=[] if stage else wandb_secrets(args.wandb), serialized=True)(worker)
         settings = dict(mode="grpo", seed=args.seed, wandb="disabled") if check else {
             key: getattr(args, key) for key in (
             "mode", "steps", "lr", "batch_size", "ema", "freeze", "demo_frac", "seed", "save_every", "wandb", "group")}

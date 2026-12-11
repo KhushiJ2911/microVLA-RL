@@ -57,8 +57,8 @@ def commit_events(entry_key, events, *, complete=False, zero_progress=None):
 
 def fit_worker(inputs, limit, source_files, entry_key):
     pin_stage2_cpu_env()
-    started = time.perf_counter()
     entries = claim_stage2_entry(entry_key)
+    started = time.perf_counter()
     from core import stage2_evidence as gates
 
     metrics = dict(gpu="L4", worker_entries=entries)

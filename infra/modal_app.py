@@ -291,6 +291,7 @@ def rollout_shard(policy_spec, jobs, record, success_only=False, config=RolloutC
                   mounted_sha256=None, entry_key=None, source_files=None):
     if source_files is not None:
         pin_stage2_cpu_env()
+    entries = claim_stage2_entry(entry_key) if entry_key is not None else None
     start = time.perf_counter()
     if source_files is not None:
         from core.stage_test_evidence import verify_worker_source
@@ -300,8 +301,8 @@ def rollout_shard(policy_spec, jobs, record, success_only=False, config=RolloutC
     if any("group_id" in job for job in jobs):
         rollout_groups(jobs)
     metadata = shard_metadata()
-    if entry_key is not None:
-        metadata["worker_entries"] = claim_stage2_entry(entry_key)
+    if entries is not None:
+        metadata["worker_entries"] = entries
     if source_files is not None:
         metadata["worker_source_sha256"] = verified
     with tempfile.TemporaryDirectory(prefix="rollout-egl-") as folder:
@@ -376,8 +377,8 @@ def submit_stage2_fit(worker, started, *args):
 def evaluation_shard(arms, bundles, config, source_files=None, entry_key=None):
     if source_files is not None:
         pin_stage2_cpu_env()
-    start = time.perf_counter()
     entries = claim_stage2_entry(entry_key) if entry_key is not None else None
+    start = time.perf_counter()
     if source_files is not None:
         from core.stage_test_evidence import verify_worker_source
         verified = verify_worker_source(source_files)
@@ -412,6 +413,19 @@ def evaluation_shard(arms, bundles, config, source_files=None, entry_key=None):
             row["cpu_inference"] = runtime
             row.update(worker_peak_rss_kib=peak, worker_elapsed_s=elapsed)
     return outputs, elapsed, renderer
+
+
+def stage2_dense_worker(settings, name, gpu, has_rollouts, has_demos):
+    # modal_posttrain imports Torch at module scope. Load it only after admission.
+    pin_stage2_cpu_env()
+    entries = claim_stage2_entry(tuple(settings["worker_entry"]))
+    from core.stage_test_evidence import verify_worker_source
+
+    verified = verify_worker_source(settings["source_files"])
+    from infra.modal_posttrain import _train_on_gpu
+
+    return _train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False,
+                         metrics=dict(worker_source_sha256=verified, worker_entries=entries))
 
 
 def rollout_function(remote_app, root, checkpoint, config, noise_checkpoint=None, *,
