@@ -93,6 +93,9 @@ def fixture_invocation():
         "test_billing_without_verifiable_compute_refuses": ("volumes", "total", "partial"),
         "test_measured_cost_above_estimate_is_audited_as_increased": (0, 3),
         "test_exited_pid_holds_estimate_until_app_is_absent": ("missing", "running", "stopping", "active", "absent"),
+        "test_malformed_listed_id_keeps_dead_pid_reservation": (
+            "identity0", "identity1", "identity2", "identity3", "identity4"),
+        "test_dead_pid_settles_in_full_from_observed_stop": ("app-id", "name"),
         "test_billing_unavailable_refuses": ("timeout", "invalid"),
         "test_rollouts_block_wave_when_stop_marker_appears_during_setup": (False, True),
     }
