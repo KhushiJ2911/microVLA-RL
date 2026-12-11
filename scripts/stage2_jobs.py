@@ -127,6 +127,10 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
         publish(out, [dict(flatten(receipt["per_task"], "collect/"))],
                 dict(stage=2, recording_sha256=receipt["sha256"], lock_sha256=receipt["lock_sha256"],
                      config=args.get("trial")), cap)
+    elif kind == "cross-worker-replay":
+        from infra.modal_stage2_replay import cross_worker_replay
+
+        cross_worker_replay(out, args, cap, source_files)
     elif kind == "fit":
         from infra.modal_stage2 import fit
 

@@ -136,9 +136,12 @@ def train_round(inputs, assets, output, started, limit, metrics, *, record_event
     setup_threads(2)
     torch.set_float32_matmul_precision("highest")
     if config["method"] in s.EULER_METHODS:
+        from core.policies import count_feature_rows
         from methods.stage2_euler_train import train_euler_round
 
-        return train_euler_round(inputs, assets, output, started, limit, metrics, record_event=record_event)
+        # The caller starts the L4 allowance at worker entry, including CPU replay and export.
+        with count_feature_rows(metrics):
+            return train_euler_round(inputs, assets, output, started, limit, metrics, record_event=record_event)
     v1_path, actor_path = assets / "v1.pt", assets / "actor.pt"
     gate_path = assets / "gate.npz"
     v1 = TinyVLA.load(v1_path)

@@ -333,6 +333,8 @@ def _decide(policy, traces):
         output = policy.act(batch, **kwargs, task_ids=[trace.job["task_id"] for trace in traces], record=record)
     elif sde is not None:
         output = policy.act(batch, **kwargs, generator=generators, sde=sde)
+    elif shared:
+        output = policy.act(batch, **kwargs, record_features=True)
     else:
         output = policy.act(batch, **kwargs)
     latency = time.perf_counter() - tick
@@ -345,8 +347,8 @@ def _decide(policy, traces):
 
         eps = kwargs["noise"].float()
         zero = torch.zeros_like(eps)
-        output = (*output, dict(features=policy.features(batch), z=eps, mean_old=zero, log_std_old=zero,
-                                logp_old=logprob(eps, zero, zero), base_prefix=proposals[:, :5].float()))
+        output[2].update(z=eps, mean_old=zero, log_std_old=zero,
+                         logp_old=logprob(eps, zero, zero), base_prefix=proposals[:, :5].float())
     if (dsrl or euler or shared or sde is not None) and record:
         fields = {k: v.cpu().numpy() for k, v in output[2].items()}
         records = [{**{k: v[i] for k, v in fields.items()},

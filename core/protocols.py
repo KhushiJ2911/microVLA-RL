@@ -372,6 +372,8 @@ def read_stage_selection(locks):
 
 
 def stage_cli(argv):
+    from infra.spend import stage_step
+
     parser = argparse.ArgumentParser(description="Create or verify the Stage 1 locks")
     sub = parser.add_subparsers(dest="command", required=True)
     for command in ("stage-lock", "verify"):
@@ -384,13 +386,12 @@ def stage_cli(argv):
         action.add_argument("--fresh-75", type=Path, default=FRESH_75)
     sub.choices["stage-lock"].add_argument("--final-per-task", type=int, choices=(FINAL_PER_TASK,),
                                           default=FINAL_PER_TASK)
-    args = parser.parse_args(argv)
+    with stage_step(argv[0] if argv else "stage-lock"):
+        args = parser.parse_args(argv)
     if args.command == "stage-lock":
         from core.stage2_layout import check_destination
 
         check_destination(args.out)
-    from infra.spend import stage_step
-
     with stage_step(args.command):
         return _stage_command(args)
 

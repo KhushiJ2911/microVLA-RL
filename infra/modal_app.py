@@ -41,6 +41,23 @@ MOUNTED_CHECKPOINT = "/checkpoints/tiny.pt"
 MOUNTED_NOISE = "/checkpoints/noise.pt"
 ASSET_REVISION = "0b3ea86be5fe169d0fd036ae63d1070ec09e90f6"
 MESA_VENDOR = "/usr/share/glvnd/egl_vendor.d/50_mesa.json"
+STAGE2_CPU_ENV = {
+    "ATEN_CPU_CAPABILITY": "avx2", "MKL_CBWR": "AVX2", "MKL_NUM_THREADS": "2",
+    "ONEDNN_MAX_CPU_ISA": "AVX2", "DNNL_MAX_CPU_ISA": "AVX2", "OMP_NUM_THREADS": "2",
+    "OMP_DYNAMIC": "FALSE", "MKL_DYNAMIC": "FALSE", "OPENBLAS_NUM_THREADS": "1",
+    "OPENBLAS_CORETYPE": "HASWELL",
+}
+
+
+def stage2_cpu_runtime():
+    import torch
+
+    if any(os.environ.get(key) != value for key, value in STAGE2_CPU_ENV.items()):
+        raise RuntimeError("Stage 2 CPU inference environment differs from the pinned image")
+    torch.set_num_threads(2)
+    torch.set_float32_matmul_precision("highest")
+    return dict(env=STAGE2_CPU_ENV, torch=str(torch.__version__), threads=torch.get_num_threads(),
+                precision=torch.get_float32_matmul_precision())
 
 
 @dataclass(frozen=True)
@@ -127,13 +144,19 @@ config.mkdir(parents=True, exist_ok=True)
     image = (modal.Image.debian_slim(python_version="3.12")
              .apt_install("libegl1", "libegl-mesa0", "libgl1", "libgl1-mesa-dri", "libosmesa6",
                           "libopengl0", "libglib2.0-0", "libgomp1", "cmake", "build-essential"))
-    if config.gpu:
+    # The Stage 2 CPU collector and the L4 worker's CPU replay must use the same Torch build.
+    if source_files is not None:
+        image = (image.pip_install(*pins("torch torchvision wandb safetensors"), index_url="https://pypi.org/simple")
+                 .env(STAGE2_CPU_ENV))
+    elif config.gpu:
         image = image.pip_install(*pins("torch torchvision"), index_url="https://pypi.org/simple")
-        renderer_env = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility,graphics"}
     else:
         image = image.pip_install(f"torch=={versions['torch']}+cpu", f"torchvision=={versions['torchvision']}+cpu",
                           index_url="https://download.pytorch.org/whl/cpu",
                           extra_index_url="https://pypi.org/simple")
+    if config.gpu:
+        renderer_env = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility,graphics"}
+    else:
         renderer_env = {
             "LIBGL_ALWAYS_SOFTWARE": "1", "__EGL_VENDOR_LIBRARY_FILENAMES": MESA_VENDOR,
             # Keep llvmpipe on its 256-bit shader path even on AVX-512 hosts.
@@ -146,7 +169,8 @@ config.mkdir(parents=True, exist_ok=True)
                    "LIBERO_CONFIG_PATH": "/opt/libero-config", "MICROVLA_ROOT": "/opt/microvla",
                    # OSC torques during LIBERO settling depend on OpenBLAS's CPU dispatch.
                    "OPENBLAS_CORETYPE": "HASWELL",
-                   "NUMBA_CACHE_DIR": "/tmp/numba", "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"})
+                   "NUMBA_CACHE_DIR": "/tmp/numba", "OPENBLAS_NUM_THREADS": "1",
+                   "OMP_NUM_THREADS": "1" if source_files is None else STAGE2_CPU_ENV["OMP_NUM_THREADS"]})
              .run_commands(f"python -c \"import base64; exec(base64.b64decode({encoded_assets!r}))\""))
     if extra_packages:
         image = image.pip_install(*extra_packages)
@@ -265,6 +289,8 @@ def rollout_shard(policy_spec, jobs, record, success_only=False, config=RolloutC
         metadata["worker_source_sha256"] = verified
     with tempfile.TemporaryDirectory(prefix="rollout-egl-") as folder:
         device, settings, renderer = _rollout_runtime(config, folder)
+        if source_files is not None:
+            metadata["cpu_inference"] = stage2_cpu_runtime()
         if config.gpu or config.num_envs > 1:
             runner = VectorRunner(policy_spec, device, config.num_envs, render_on_demand=config.render_on_demand,
                                   render_env=settings, base_sha256=behavior_sha256, mounted_sha256=mounted_sha256)
@@ -301,6 +327,8 @@ def evaluation_shard(arms, bundles, config, source_files=None):
 
     with tempfile.TemporaryDirectory(prefix="rollout-egl-") as folder:
         device, settings, renderer = _rollout_runtime(config, folder)
+        if source_files is not None:
+            runtime = stage2_cpu_runtime()
         sequential = bool(bundles[0][0][1].get("_deployment_metrics"))
         with evaluation_runner(arms, device, config.num_envs, config.render_on_demand, settings,
                                sequential=sequential) as run:
@@ -308,6 +336,7 @@ def evaluation_shard(arms, bundles, config, source_files=None):
     if source_files is not None:
         for row, _, _ in outputs:
             row["worker_source_sha256"] = verified
+            row["cpu_inference"] = runtime
     return outputs, time.perf_counter() - start, renderer
 
 
@@ -399,15 +428,22 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
         with reserve(spend_cap, estimated, app_name=remote_app.name) as receipt:
             with (nullcontext() if quiet else modal.enable_output()), remote_app.run(), stage_step():
                 assert_no_failure()
-                if exact is not None:
-                    for group_keys in keys:
-                        exact.submit(group_keys)
+                journaled = []
+                try:
+                    if exact is not None:
+                        for group_keys in keys:
+                            exact.submit(group_keys)
+                            journaled.append(group_keys)
+                except Exception:
+                    if journaled:
+                        exact.unsent(journaled)
+                    raise
                 try:
                     assert_no_failure()
                     responses = remote.starmap(calls, order_outputs=False)
                 except SpendRefused:
-                    if exact is not None:
-                        exact.unsent(keys)
+                    if journaled:
+                        exact.unsent(journaled)
                     raise
                 for outputs, duration, renderer in responses:
                     if not outputs:

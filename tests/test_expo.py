@@ -1,17 +1,20 @@
 """CPU fixtures for the combined experiment's Euler learners and production bundles."""
 from dataclasses import asdict
 from hashlib import sha256
+import json
+import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
 
 from core import protocols as p, rollout, stage2_evidence as gates, stage2_protocol as s
-from core.policies import TinyVLA, load_policy, read_tiny, torch_save
+from core.policies import TinyVLA, count_feature_rows, load_policy, read_tiny, torch_save
 from core.stage2_euler_data import OBS, validate_shard
-from core.stage2_evaluate import bundles_for
+from core.stage2_evaluate import bundles_for, deployment_metrics, pairing_reasons
 from infra.modal_app import _mount_policies
-from methods import expo
+from methods import dsrl, expo, stage2_euler_train as train
 from methods.recap import GATE_SEED
 from methods.recap_policy import RecapVLA
 from methods.stage2_euler_policy import EulerPolicy, bitwise, weights_hash
@@ -139,6 +142,54 @@ def test_td_success_failure_timeout_and_environment_step_discount():
                                torch.tensor([1., 0., 0., 2 * .99**2, 2 * .99**5]))
 
 
+def test_nonfinite_losing_candidate_and_individual_target_heads(tiny_euler):
+    path, obs = tiny_euler
+    batch = {key: torch.from_numpy(value[:1]) for key, value in obs.items()}
+    policy = EulerPolicy(TinyVLA.load(path), "expo", 24)
+    eps = policy.sample_noise(1, torch.Generator().manual_seed(9))
+    eta = rollout.edit_draw(8)
+    # Corrupt just the edited row, which loses the tie even with a finite score.
+    def corrupt(_, inputs, scores):
+        scores[1, 0] = float("nan")
+
+    with policy.critics.register_forward_hook(corrupt), pytest.raises(expo.NonfiniteCandidate):
+        policy.act(batch, noise=eps, task_ids=[0], edit_noise=eta)
+    values = dict(reward=torch.zeros(1), done=torch.tensor([False]), m=torch.tensor([5]))
+    pair = ([0], torch.zeros(1, 34), eps[:, :5], eta)
+    for head in (policy.target.first, policy.target.second):
+        with torch.no_grad():
+            head[-1].bias.fill_(float("inf"))
+        with pytest.raises(expo.NonfiniteCandidate):
+            train.targets_for(policy, values, pair)
+        with torch.no_grad():
+            head[-1].bias.zero_()
+    with torch.no_grad():
+        policy.actor.net[-1].bias[0] = float("nan")
+    with pytest.raises(expo.NonfiniteCandidate):
+        policy.act(batch, noise=eps, task_ids=[0], edit_noise=eta)
+
+
+def test_ft_editor_motion_holds_base_features_and_draws_fixed(tmp_path, tiny_euler, monkeypatch):
+    path, obs = tiny_euler
+    gate_path = tmp_path / "gate.npz"
+    np.savez(gate_path, **obs, m=np.full(64, 5))
+    keys = dict(decisions=[dict(task=i % 10, reset=i, decision=0, chunk_seed=i, edit_seed=rollout.edit_seed(i))
+                           for i in range(64)])
+    gate = DeploymentGate(gate_path, keys, TinyVLA.load(path))
+    policy = EulerPolicy(TinyVLA.load(path), "expo-ft", 24)
+    with torch.no_grad():
+        policy.actor.net[-1].weight.fill_(.01)
+    initial = gate.measure(policy)
+    original = policy.euler
+    monkeypatch.setattr(policy, "euler", lambda *args: original(*args) + .125)
+    movement = gate.movement(gate.measure(policy), initial)
+    assert movement["actor_delta"] == 0 and movement["common_noise_base_delta"] > 0
+    assert movement["parent_delta"] > 0
+    with torch.no_grad():
+        policy.actor.net[-1].bias[0] += 1
+    assert gate.movement(gate.measure(policy), initial)["actor_delta"] > 0
+
+
 def test_ft_masks_tail_and_owns_only_the_action_expert(tiny_euler):
     path, obs = tiny_euler
     policy = EulerPolicy(TinyVLA.load(path), "expo-ft", 24)
@@ -210,8 +261,74 @@ def test_expo_atomic_rollback_includes_critic_and_expert(tiny_euler):
     assert reason == "kl_overshoot" and policy.component_hashes() == before
 
 
+@pytest.mark.parametrize("method", s.EULER_METHODS)
+def test_run_updates_accept_journal_and_reject(tiny_euler, monkeypatch, method):
+    path, obs = tiny_euler
+    policy = EulerPolicy(TinyVLA.load(path), method, 24)
+    config = s.fit_config(method, 0, s.METHOD_RATES[method][0], 1)
+    groups = components(policy, config["components"])
+    size = 2 * s.ROLLOUT_BATCH
+
+    class Replay:
+        def rows(self, indices):
+            return ((dict(chunk_seed=int(i)), 0) for i in indices)
+
+        def batch(self, model, indices):
+            batch = {key: torch.from_numpy(value[indices % 64]) for key, value in obs.items()}
+            tasks = torch.as_tensor(indices % 10)
+            z = torch.cat([train.base_draw(model, i) for i in indices])
+            zero = torch.zeros_like(z)
+            values = dict(features=model.base.features(batch), task_id=tasks, base_prefix=z[:, :5],
+                          selected_prefix=z[:, :5], m=torch.full_like(tasks, 5), reward=torch.ones_like(tasks),
+                          done=tasks != 0, z=z, mean_old=zero, log_std_old=zero, logp_old=dsrl.logprob(z, zero, zero),
+                          advantage=torch.ones(len(indices)))
+            return batch, values
+
+    def demos(count, rng, **kwargs):
+        for i in range(count):
+            batch = {key: value[i] for key, value in obs.items()}
+            yield dict(batch, task_id=i % 10, executed_count=5, demo_index=i), np.zeros((16, 7), np.float32), i
+
+    replay = Replay()
+    audit = train.CandidateAudit(policy, replay, np.arange(size))
+    real_measure = audit.measure
+    initial = policy.component_hashes()
+    params = [param for name, group in groups.items() if name != "twin_q" for param in group]
+    start = [param.detach().clone() for param in params]
+    monkeypatch.setattr(s, "STEPS", 1)
+    for reject in (False, True):
+        before = policy.component_hashes()
+        optimizer = torch.optim.Adam([dict(params=group, lr=config["components"][key]) for key, group in groups.items()])
+        events = []
+        metrics = dict(gpu="L4", decisions=size)
+        monkeypatch.setattr(audit, "measure", (lambda: dict(real_measure(), kl=.0201)) if reject else real_measure)
+
+        def run():
+            return train.run_updates(policy, replay, SimpleNamespace(sample=demos), config, optimizer, groups,
+                                     audit, time.perf_counter(), s.ROUND_SECONDS, metrics,
+                                     lambda event: events.append(json.loads(json.dumps(event, allow_nan=False))))
+
+        if reject:
+            with pytest.raises(gates.GateError, match="accepted updates"):
+                run()
+            assert policy.component_hashes() == before
+            assert events[0]["stop_reason"] == "kl_overshoot" and metrics["accepted_steps"] == 0
+        else:
+            trained, ema = run()
+            assert all(torch.equal(value, old * .999 + param.detach() * .001)
+                       for value, old, param in zip(ema, start, trained, strict=True))
+            assert policy.component_hashes()["actor"] != initial["actor"]
+            if method != "dsrl":
+                assert policy.component_hashes()["target_q"] != initial["target_q"]
+        assert events == metrics["updates"] and len(events) == 1
+        event, = events
+        key = "prior_kl" if method == "dsrl" else "edit_saturation"
+        assert key in event and key in event["minibatch"] and event["accepted"] is (not reject)
+        assert metrics["component_seconds"] == event["component_seconds"]
+
+
 def test_production_digest_and_41_arm_sequential_loader(tmp_path, tiny_euler, monkeypatch):
-    path, _ = tiny_euler
+    path, obs = tiny_euler
     ckpt, _ = read_tiny(path)
     arms = []
     for label in s.FINAL_ARMS:
@@ -228,23 +345,54 @@ def test_production_digest_and_41_arm_sequential_loader(tmp_path, tiny_euler, mo
         arms.append(dict(arm=label, method=method, spec=f"{kind}:{output}", sha256=s.digest(output)))
     mounts, digests, _ = _mount_policies([arm["spec"] for arm in arms], tmp_path, original=True)
     local = {spec: (spec, *mounts[spec][1:]) for spec in mounts}
-    job = dict(suite=p.SUITE, task_id=0, init=["random", 42], noise_seed=17)
+    job = dict(suite=p.SUITE, task_id=0, init=["random", 42], noise_seed=17, verify_reset=True)
     bundle = bundles_for([job], arms, set(), final=True)
     seen = {}
 
-    def observe_loaded(runner, spec, policy, job):
-        seen[job["_arm"]] = (policy.name, id(policy.base if isinstance(policy, EulerPolicy) else policy))
-        return dict(checkpoint_sha256=policy.checkpoint_sha256), None, None
+    class FixtureEnv:
+        def call(self, name):
+            assert name == "_max_episode_steps"
+            return [2]
 
-    monkeypatch.setattr(rollout.Runner, "run_policy", observe_loaded)
-    with rollout.evaluation_runner(local, "cpu", 1, True, sequential=True) as run:
+        def step(self, action):
+            assert action.shape == (1, 7) and np.isfinite(action).all()
+            return None, 0., [False], [False], {}
+
+        def close(self):
+            pass
+
+    def observe(policy, raw, text):
+        seen[len(seen)] = id(policy)
+        return {key: value[0] for key, value in obs.items()}
+
+    monkeypatch.setattr(TinyVLA, "observe", observe)
+    monkeypatch.setattr(rollout.envs, "make_env", lambda *_: FixtureEnv())
+    monkeypatch.setattr(rollout.envs, "reset", lambda *_: {"pixels": {"front": obs["images"][0, 0]}})
+    monkeypatch.setattr(rollout.envs, "task_text", lambda _: "pick")
+    monkeypatch.setattr(rollout.envs, "settled_pose_hash", lambda _: "fixture-pose")
+    monkeypatch.setattr(rollout.envs, "progress_reader", lambda _: None)
+    with rollout.evaluation_runner(local, "cpu", 1, False, sequential=True) as run:
         rows = list(run(bundle))
-    assert list(seen) == list(s.FINAL_ARMS) and len(rows) == 41
-    for arm, row in zip(arms, rows, strict=True):
-        assert row[0]["checkpoint_sha256"] == digests[arm["spec"]]
+    episodes = [row for row, _, _ in rows]
+    assert [row["arm"] for row in episodes] == list(s.FINAL_ARMS) and len(seen) == 41
+    assert not pairing_reasons(episodes, job)
+    for i, (arm, row) in enumerate(zip(arms, episodes, strict=True)):
+        assert row["checkpoint_sha256"] == digests[arm["spec"]]
+        assert row["episode_length"] == 2 and row["policy_calls"] == 1 and row["actions_sha256"]
+        row["deployment"]["allocated_worker_seconds"] = row["worker_arm_seconds"]
         method = arm["method"]
         if method in ("dsrl", "expo"):
-            assert seen[arm["arm"]] == (method, seen["v1"][1])
+            assert seen[i] == seen[0]
+        if method in s.EULER_METHODS:
+            assert row["policy"] == method
+    totals = deployment_metrics(episodes, arms)
+    for arm in arms:
+        method = arm["method"]
+        info = totals[s.display_arm(arm["arm"])]
+        assert info["prefix_passes"] == 1 and info["expert_calls"] == 10
+        assert info["noise_head_calls"] == int(method == "dsrl")
+        assert info["editor_calls"] == int(method in ("expo", "expo-ft"))
+        assert info["q_scores"] == 4 * info["editor_calls"] and info["p50_decision_s"] > 0
 
     original = arms[-1]["spec"].partition(":")[2]
     state, _ = read_tiny(original)
@@ -271,6 +419,10 @@ def test_euler_shard_terminal_and_replica_identity(tiny_euler, monkeypatch):
         trace.accept(prepared[0], proposals[0], actions[0], result, records[0])
     row, shard = trace.finish(policy)
     validate_shard(shard, job, row, "v1")
+    bad = shard["edit_noise_sha256"].copy()
+    bad[1] = "0" * 64
+    with pytest.raises(ValueError, match="edit noise"):
+        validate_shard(dict(shard, edit_noise_sha256=bad), job, row, "v1")
     assert shard["selected_prefix"].dtype == np.float32 and "images" in shard and "z" in shard
     changed = dict(shard, successor_seed=shard["successor_seed"][::-1])
     with pytest.raises(ValueError, match="successor"):
@@ -287,6 +439,62 @@ def test_euler_shard_terminal_and_replica_identity(tiny_euler, monkeypatch):
 
     eps = policy.sample_noise(1, torch.Generator().manual_seed(rollout.chunk_seed(job, 0)))
     assert row["noise_sha256"][0] == sha256(eps.numpy().tobytes()).hexdigest()
+
+
+def test_shared_recording_uses_one_prefix_and_counts_fit_extractions(tiny_euler, monkeypatch):
+    path, obs = tiny_euler
+    v1 = TinyVLA.load(path)
+    job = dict(suite=p.SUITE, task_id=0, init=["random", 42], noise_seed=17, _stage2_euler=True)
+    trace = rollout._Trace(job, True)
+    trace.text, trace.obs = "pick", {key: value[0] for key, value in obs.items()}
+    monkeypatch.setattr(v1, "observe", lambda raw, _: raw)
+    batch = v1.collate([trace.obs])
+    noise = train.base_draw(v1, rollout.chunk_seed(job, 0))
+    native, commands = v1.act(batch, noise=noise)
+    original = v1.model.prefix_cache
+    calls = []
+
+    def prefix(*args):
+        assert not trace.latencies
+        calls.append(True)
+        return original(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(v1.model, "prefix_cache", prefix)
+        _, proposal, actions, records = rollout._decide(v1, [trace])
+    assert calls == [True] and len(trace.latencies) == 1
+    assert bitwise(native, proposal) and bitwise(commands[:, :5], actions)
+    metrics = {}
+    with count_feature_rows(metrics):
+        assert bitwise(v1.features(batch)[0], records[0]["features"])
+        TinyVLA.load(path).features(batch)
+    v1.features(batch)
+    assert metrics["fit_feature_rows"] == dict(cpu=2, cuda=0)
+
+
+def test_cross_worker_replay_binds_gate_and_real_exports(tmp_path, tiny_euler):
+    from infra.modal_stage2_replay import check_replay, singleton_hashes
+
+    path, obs = tiny_euler
+    np.savez(tmp_path / "gate.npz", **obs, m=np.full(64, 5))
+    keys = p.seal_manifest(decisions=[dict(task=i % 10, chunk_seed=i, edit_seed=rollout.edit_seed(i))
+                                     for i in range(64)])
+    p.write_manifest(tmp_path / "gate-keys.json", keys)
+    for method in s.EULER_METHODS:
+        EulerPolicy(TinyVLA.load(path), method, 24).save(tmp_path / f"{method}.pt", {})
+    digests = {name: s.digest(tmp_path / name) for name in (
+        "gate.npz", "gate-keys.json", *(method + ".pt" for method in s.EULER_METHODS))}
+    hashes = singleton_hashes(tmp_path, digests)
+    result = dict(source_sha256="approved", artifacts=digests, cpu_inference={"threads": 2}, hashes=hashes)
+    workers = {role: dict(result, role=role) for role in ("collector", "l4")}
+    check_replay(workers, digests, "approved")
+    changed = dict(hashes, expo=[*hashes["expo"][:-1], "f" * 64])
+    for mismatch in (dict(hashes=changed), dict(cpu_inference={"threads": 1}), dict(source_sha256="changed"),
+                     dict(artifacts={}), dict(role="collector")):
+        with pytest.raises(ValueError, match="replay mismatch"):
+            check_replay(dict(workers, l4=workers["l4"] | mismatch), digests, "approved")
+    with pytest.raises(ValueError, match="artifact digest"):
+        singleton_hashes(tmp_path, digests | {"expo.pt": "f" * 64})
 
 
 def test_base_and_edit_streams_ignore_batch_order_and_prior_episode_length(tiny_euler, monkeypatch):

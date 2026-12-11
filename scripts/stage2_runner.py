@@ -224,13 +224,15 @@ class Runner:
             raise ValueError("Stage 1 locks changed after Stage 2 lock creation")
         return first
 
-    def s1_selection(self):
+    def s1_selection(self, locks=None):
+        if locks is None:
+            locks = self.s1_locks()
         selection_path = input_path(self.stage1 / "selection.json")
         input_path(selection_path.with_suffix(".sha256"))
         selection = s.read_pin(selection_path)
         if (selection.get("stage") != 1 or selection.get("pilot_seed") != s.PILOT
-                or selection.get("lock_file_sha256") != p.stage_lock_file_digests(self.s1_locks())
-                or selection.get("practice_lock_sha256") != self.s1_locks()["practice"]["sha256"]
+                or selection.get("lock_file_sha256") != p.stage_lock_file_digests(locks)
+                or selection.get("practice_lock_sha256") != locks["practice"]["sha256"]
                 or selection.get("learning_rates", {}).get("rft") not in p.STAGE_LRS
                 or selection.get("learning_rates", {}).get("sft-continue") != 1e-4
                 or any(not stage_evidence.is_digest(selection.get(key)) for key in stage_evidence.COMMON_DIGESTS)):
@@ -238,9 +240,12 @@ class Runner:
         return selection
 
     async def preflight(self):
-        from core.stage2_data import check_stage1_snapshot
+        from core.stage2_data import check_stage1_snapshot, verify_stage1_snapshot
 
         check_stage1_snapshot(self.args.stage1_run)
+        s.prior_exclusions(self.stage1 / "locks", self.args.recap_run, self.args.fresh_600, self.args.fresh_75)
+        locks = p.read_stage_locks(self.stage1 / "locks")
+        verify_stage1_snapshot(self.args.stage1_run, locks, self.s1_selection(locks))
         base = RUN / "preflight"
         await self.parallel(
             self.step("power", "power", base / "power", {}, ["power.json", "operation.json"],
@@ -355,7 +360,8 @@ class Runner:
             directory = self.trial_dir(method, seed, lr) / "collection"
             receipt = s.read_sealed(directory / "collection-manifest.json")
             index = s.read_sealed(directory / "index.json")
-            if (index["recording_sha256"] != receipt["sha256"]
+            if (receipt.get("producer") != method or receipt.get("worker_source_sha256") != self.source
+                    or index["recording_sha256"] != receipt["sha256"]
                     or index["manifest_sha256"] != receipt["lock_sha256"]
                     or index["pairing_sha256"] != p.manifest_sha256(dict(pairing=receipt["pairing"]))):
                 raise ValueError("Stage 2 pairing evidence disagrees with the replay index")
@@ -417,6 +423,19 @@ class Runner:
             raise ValueError(f"Stage 2 practice/final evidence changed or failed in {out}")
         return summary
 
+    async def cross_worker_replay(self):
+        gate = RUN / "gate-decisions"
+        receipt = s.read_sealed(gate / "gate.json")
+        paths = {key: str(gate / key) for key in ("gate.npz", "gate-keys.json")}
+        digests = {"gate.npz": receipt["gate_pack_sha256"], "gate-keys.json": receipt["gate_keys_sha256"]}
+        for method in s.EULER_METHODS:
+            folder = self.trial_dir(method, s.PILOT, s.METHOD_RATES[method][0])
+            paths[method + ".pt"] = str(folder / "round-0/latest.pt")
+            digests[method + ".pt"] = self.round_receipt(folder, 0)["checkpoint_sha256"]
+        await self.step("cross-worker-replay", "cross-worker-replay", RUN / "cross-worker-replay",
+                        dict(paths=paths, digests=digests), ["collector.json", "l4.json", "replay.json", "operation.json"],
+                        source_receipt="replay.json")
+
     async def smoke(self):
         from core.stage2_resources import SmokeResources
 
@@ -436,6 +455,7 @@ class Runner:
                                                dict(self.v1, arm="v1-flow-sde", sampler="flow-sde")], gate="sampler"))
         trials = [(method, s.METHOD_RATES[method][0]) for method in s.METHODS]
         await self.parallel(*(self.fit(method, s.PILOT, lr, 0) for method, lr in trials))
+        await self.cross_worker_replay()
         await self.evaluation("zero-parity", [self.v1, *(self.online_arm(method, s.PILOT, lr, zero=True)
                                                         for method, lr in trials)], gate="zero")
         resource_path = RUN / "smoke-resources.json"
@@ -463,6 +483,7 @@ class Runner:
                      for name in ("round-0", "round-1", "collection", "round-2")
                      for file in ("operation.json", "collection-manifest.json" if name == "collection" else "training.json"))
         files.append(resource_path)
+        files.append(RUN / "cross-worker-replay/replay.json")
         await self.review("smoke", "Review all five first fits, round-2 replay, practice collapse, deployment metrics, "
                           f"and aggregate local RSS and minimum free disk in {resource_path}. At smoke collection "
                           f"sizes the remaining collections require about "

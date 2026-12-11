@@ -54,7 +54,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--spend-cap", type=float, required=True)
-    args = parser.parse_args(argv)
+    with stage_step("power"):
+        args = parser.parse_args(argv)
     write_report(args.out, args.spend_cap)
 
 

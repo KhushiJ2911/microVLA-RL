@@ -250,7 +250,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
             if not same_shard(members) or any(len({row[field] for row in members}) != 1 for field in SETTLED_FIELDS):
                 raise ValueError(f"Stage 1 replicas disagree on the settled reset for {group[0]['group_id']}")
 
-    episodes, digests, failure_videos = [], {}, []
+    episodes, digests, failure_videos, edits = [], {}, [], {}
     per_task = {str(task): dict(episodes=0, successes=0) for task in protocols.TASKS}
     for key, job in expected.items():
         row = rows[key]
@@ -267,7 +267,9 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                         if stage2:
                             from core.stage2_euler_data import validate_shard
 
-                            validate_shard(data, job, row, config["producer"])
+                            edit_stream = validate_shard(data, job, row, config["producer"])
+                            if edit_stream is not None:
+                                edits[key] = edit_stream
                     if stage2:
                         if data["done"].dtype != np.bool_ or not np.isin(data["reward"], (0, 1)).all():
                             raise ValueError("Stage 2 requires Boolean terminals and binary rewards")
@@ -304,6 +306,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
             dict(task=job["task_id"], reset=job["reset_seed"], replica=job["replica_id"],
                  noise_seed=job["noise_seed"], first_chunk_seed=chunk_seed(job, 0),
                  noise_sha256=rows[key]["noise_sha256"],
+                 **({"edit_noise_sha256": edits[key]} if key in edits else {}),
                  **{field: rows[key][field] for field in SETTLED_FIELDS})
             for key, job in expected.items()
         ], key=lambda row: (row["task"], row["reset"], row["replica"]))

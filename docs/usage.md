@@ -369,15 +369,17 @@ This runs one bench and one reserved random dev job for each arm. Check that the
 
 Run from the root of the `phase2-stage2` worktree. Supply a read-only Stage 1 artifact snapshot with these directories.
 
-- Include `pool-100` and `pool-0` through `pool-4` with shard files and pilot failure videos.
-- Include `rft-0` through `rft-4` and `practice-0` through `practice-4` with their practice summaries.
+- Include `pool-100` and `pool-0` through `pool-4`. Each needs `manifest.json`, `collection.json`,
+  `collection-manifest.json`, `results.jsonl` and its original `shards/`. Keep the pilot failure videos in `pool-100/videos/`.
+- Include `latest.pt` and `training.json` in `rft-0` through `rft-4` and `summary.json` in `practice-0` through `practice-4`.
 - Include both `latest.pt` and `training.json` in each of `sft-continue-0`, `sft-continue-1`,
   `sft-continue-2`, `sft-continue-3` and `sft-continue-4`.
 - Include the Stage 1 `gate-decisions/` recording with `manifest.json`, `collection.json`, `results.jsonl`,
   `collection-manifest.json` and every `shards/*.npz` file listed in the collection manifest.
 
-The runner reads Stage 1's pinned locks and selection from the
-registry in this worktree by default. Use `--stage1-registry` for an independent snapshot of those files. Set
+The Stage 1 registry must contain `selection.json`, `selection.sha256`, and a `locks/` directory containing
+`practice.json`, `pools.json`, `final.json` and `locks.sha256`. The runner uses this worktree's registry by default.
+Use `--stage1-registry` for an independent snapshot of those files. Set
 `--recap-run`, `--fresh-600` and `--fresh-75` to the original phase-1 source manifests and locks if the
 defaults are unavailable. Paths into the live Stage 1 checkout are refused.
 
@@ -393,20 +395,26 @@ bash scripts/stage2_run.sh all --max-parallel 3 --max-containers 64 \
   --fresh-75 /absolute/path/to/fresh-lock-75-unused.json
 ```
 
-Replace the cap placeholder with a number before running. `CAP` applies to cumulative workspace Modal compute.
-Each submission prints its reservation and the projected workspace total. Large waves reserve against the full
+Replace the cap placeholder with the approved project cap from `notes/INTEGRITY.md`. Before launch verify that
+the installed spend guard counts only `microvla-*` apps from 2026-12-08 onward as required by that decision.
+Each submission prints its reservation and projected total. Large waves reserve against the full
 per-container timeout, so projected spend may temporarily exceed the run's expected measured cost. Lower
 `--max-containers` if a smaller rollout wave fits under the approved cap. This does not affect start assignment.
 W&B uses the same credentials and Modal CPU uploader as Stage 1.
 
 Use `all` in an interactive terminal, or run each phase in order with the same input paths.
 
-1. `preflight` checks the SFT pairs and gate recording before submitting the Modal CPU power and cost calculation
+1. `preflight` validates prior locks and exclusions, selection, pools, both anchor recipes, practice summaries
+   and the gate recording before submitting the Modal CPU power and cost calculation
    and the full `tests/test_stage2.py`, `tests/test_dsrl.py` and `tests/test_expo.py` suite. Review the reports in
    `runs/stage2/preflight/` and enter `reviewed`.
 2. `locks` verifies the phase-1 and Stage 1 reset exclusions, then seals the new practice, round-2 and final jobs.
 3. `smoke` verifies the pilot pool and demos, records the Euler action-gate inputs, evaluates sampler parity,
-   exports five zero-step checkpoints and evaluates A8. It runs each method's first learning rate through its own
+   and exports five zero-step checkpoints. Before training, a collector and an L4 worker independently replay
+   the three Euler exports on CPU with the same pinned image. They compare exact hashes of all 64 singleton
+   decisions, including features, proposals, commands, candidate scores and winners. Inspect both worker
+   receipts and `replay.json` under `runs/stage2/cross-worker-replay/`. A mismatch stops smoke.
+   After A8 parity, smoke runs each method's first learning rate through its own
    round-2 collection, L4 fit and 200-start paired practice gate. Review `practice-smoke/summary.json`,
    `zero-parity/summary.json`, the five trial directories under `fits/` and their `training.json` and
    `operation.json` receipts. `smoke-resources.json` gives sampled aggregate runner process-tree RSS,
@@ -424,12 +432,17 @@ Use `all` in an interactive terminal, or run each phase in order with the same i
    It verifies pairing across all arms and publishes the 32,800 paired results,
    void counts and preselected video audit under `runs/stage2/final/`.
 9. `analysis` writes `runs/stage2/analysis/analysis.json` and publishes the five-contrast Holm family,
-   descriptive contrasts for the offline anchors and RECAP-dense, online-vs-SFT estimates, and A2 metrics to W&B.
+   descriptive contrasts for the offline anchors and `recap-dense (failed pre-registered gates)`,
+   online-vs-SFT estimates, and A2 metrics to W&B.
 
 The laptop keeps compressed rollout shards, recoverable group receipts and canonical evidence. Online
 fit clients mount the selected shards directly. Demo admission reproduces and verifies the frozen Stage 1 pack
 digest. Online L4 workers build and verify the same pack from mounted cache files and remove it after unpacking.
-RECAP-dense uses the existing Stage 1 packer and trainer with temporary packs and Stage 2 output paths.
+The shared v1 Euler recording pools features during the action prefix pass. Each Euler fit reports
+`fit_feature_rows` for CPU and CUDA extractions within its worker clock. The raw and EMA `actor_delta`
+for each EXPO variant uses fixed v1 features, base prefixes and edit draws. `parent_delta` measures the
+full deployed action change from the round's starting policy.
+`recap-dense (failed pre-registered gates)` uses the Stage 1 packer and trainer with temporary packs and Stage 2 output paths.
 
 If a phase fails, wait for its active jobs to drain, then inspect `runs/stage2/failure.json`, its cited source
 receipt and `runs/stage2/logs/`. After resolving a recoverable problem, archive the failure record under the

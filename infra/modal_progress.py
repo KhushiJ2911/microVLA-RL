@@ -130,7 +130,8 @@ def main(argv=None):
     parser.add_argument("--per-task", type=int, default=2)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--spend-cap", required=True, type=float)
-    args = parser.parse_args(argv)
+    with stage_step("demo-progress"):
+        args = parser.parse_args(argv)
     from core.stage2_layout import check_destination
 
     check_destination(args.out)
