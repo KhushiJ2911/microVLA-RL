@@ -26,7 +26,7 @@ MODULES = (
     "core.common", "core.envs", "core.policies", "core.protocols", "core.replay",
     "core.rollout", "core.stage2_evidence", "core.stage2_layout", "core.stage2_protocol", "core.stage2_euler_data",
     "core.stage_evidence", "core.stage_exclusions", "core.stage_layout", "core.update_audit", "core.value",
-    "methods.awr", "methods.grpo", "methods.ppo", "methods.progress", "methods.recap", "methods.recap_policy",
+    "methods.awr", "methods.grpo", "methods.ppo", "methods.ppo_dense", "methods.progress", "methods.recap", "methods.recap_policy",
     "methods.rft", "methods.sft", "methods.stage2_online", "methods.dsrl", "methods.expo",
     "methods.stage2_euler_policy", "methods.stage2_euler_train",
 )
@@ -65,19 +65,29 @@ def fit_worker(inputs, limit, source_files, entry_key):
                 raise gates.GateError("Stage 2 L4 worker source digest mismatch")
             from methods.stage2_online import train_round
 
-            metrics.update(worker_sources=sources, worker_source_sha256=verified)
+            metrics.update(worker_sources=sources, worker_source_sha256=verified,
+                           journal_seconds=0., journal_commits=0)
             events = []
-            commit_events(entry_key, events)
+
+            def persist(*, complete=False):
+                # Include serialization, local writes and synchronous Volume commits in the fit clock.
+                tick = time.perf_counter()
+                try:
+                    commit_events(entry_key, events, complete=complete)
+                    metrics["journal_commits"] += 1
+                finally:
+                    metrics["journal_seconds"] += time.perf_counter() - tick
 
             def record_event(event):
                 if event["step"] != len(events) + 1:
                     raise gates.GateError("Stage 2 update journal is out of order")
                 events.append(event)
-                commit_events(entry_key, events)
+                persist()
 
+            persist()
             metrics["cpu_inference"] = stage2_cpu_runtime()
             train_round(inputs, ASSETS, path, started, limit, metrics, record_event=record_event)
-            commit_events(entry_key, events, complete=True)
+            persist(complete=True)
             checkpoint = path.read_bytes()
         except Exception as exc:
             import traceback

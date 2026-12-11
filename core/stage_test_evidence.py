@@ -9,7 +9,8 @@ from core.common import MICROVLA_REFERENCE_SOURCES, microvla_root
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER_PACKAGES = ("core", "infra", "methods", "scripts")
-FIXTURE_ARGS = ("-q", "tests/test_stage2.py", "tests/test_dsrl.py", "tests/test_expo.py")
+FIXTURE_ARGS = ("-q", "tests/test_stage2.py", "tests/test_dsrl.py", "tests/test_expo.py",
+                "tests/test_ppo_dense_rewards.py", "tests/test_project_billing.py", "tests/test_spend.py")
 REQUIRED_TESTS = (
     "tests/test_rollout.py::test_spatial_drawer_progress_uses_existing_named_bodies_and_collision_geoms",
     "tests/test_policies.py::test_tiny_matches_eval[libero_tiny/latest.pt]",
@@ -74,18 +75,33 @@ def verify_worker_source(manifest):
 
 
 def fixture_invocation():
-    """Pin every test ID in the three flat fixture modules, including each parameter case."""
+    """Pin each pytest parameter case and unittest method in the approved modules."""
     from core import stage2_protocol as s
+    from methods import progress
 
     cases = {
         "test_gae_success_failure_timeout": ("success", "failure", "timeout"),
         "test_zero_step_checks_the_real_method_initializer": s.FLOW_METHODS,
         "test_real_zero_step_production_reload_and_task_keys": s.EULER_METHODS,
         "test_run_updates_accept_journal_and_reject": s.EULER_METHODS,
+        "test_ppo_dense_ema_euler_with_strict_scoring_only": (False, True),
+        "test_pbrs_telescopes_from_each_decision": tuple(f"{n}-{success}" for n in (1, 4, 44)
+                                                       for success in (True, False)),
+        "test_every_decision_needs_geometry": tuple(progress.FIELDS),
+        "test_stage1_checks_failure_before_entering_paid_context": (False, True),
+        "test_billing_without_verifiable_compute_refuses": ("volumes", "total", "partial"),
+        "test_measured_cost_above_estimate_is_audited_as_increased": (0, 3),
+        "test_exited_pid_holds_estimate_until_app_is_absent": ("missing", "running", "stopping", "active", "absent"),
+        "test_billing_unavailable_refuses": ("timeout", "invalid"),
+        "test_rollouts_block_wave_when_stop_marker_appears_during_setup": (False, True),
     }
     required = []
     for path in FIXTURE_ARGS[1:]:
         for node in ast.parse((ROOT / path).read_bytes()).body:
+            if isinstance(node, ast.ClassDef) and any(isinstance(base, ast.Name) and base.id == "TestCase"
+                                                       for base in node.bases):
+                required.extend(f"{path}::{node.name}::{method.name}" for method in node.body
+                                if isinstance(method, ast.FunctionDef) and method.name.startswith("test_"))
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
                 name = f"{path}::{node.name}"
                 if node.name in cases:

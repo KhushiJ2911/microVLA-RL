@@ -28,7 +28,7 @@ No single difference is statistically conclusive: at this success rate, about 60
 ## Combined Stages 2–4 official comparison
 
 The user stopped the Stage 1 400-start final before completion and read no outcomes. The combined experiment has
-one final with 41 arms on 800 locked starts, 80 per task, for 32,800 arm-episodes. All arms of each start share one
+one final with 46 arms on 800 locked starts, 80 per task, for 36,800 arm-episodes. All arms of each start share one
 container and paired input noise.
 
 | Arm | Checkpoints | Role |
@@ -39,14 +39,16 @@ container and paired input noise.
 | recap-dense (failed pre-registered gates) | 5 | Stage 2 fits at 1e-4, descriptive |
 | Flow-SDE GRPO | 5 | Stage 2 fits, confirmatory comparisons with v1 and RFT |
 | Flow-SDE PPO | 5 | Stage 2 fits, confirmatory comparisons with v1, RFT and GRPO |
+| Flow-SDE PPO-dense | 5 | Potential-shaped training, confirmatory comparison with same-seed PPO |
 | DSRL, fixed-variance noise PPO | 5 | Frozen v1 with a learned noise mean, descriptive |
 | EXPO (frozen base) | 5 | Twin Q selects the base prefix or one bounded Gaussian edit, descriptive |
 | EXPO-FT | 5 | EXPO with supervised action-expert updates, descriptive |
 
 Each online method has three pilot learning rates and five analysis seeds, with 800 episodes and 200 accepted
-updates in each of two rounds. The first Holm threshold is .010, with a planning MDE of about 4.9 points at
-800 starts under one-point between-seed SD, 20% discordance and independent start error. Estimated combined Modal
-spend is $115–142. See the [combined experiment plan](experiments/05_comparison/PLAN.md#6-combined-stages-24-comparison).
+updates in each of two rounds. Both PPO variants use sparse PPO's pilot winner for analysis. Evaluation scores
+ordinary LIBERO success. The first of six Holm thresholds is .05/6. The [combined experiment plan](experiments/05_comparison/PLAN.md#6-combined-stages-24-comparison)
+estimates about $132–164 for the Stage 2 run. The $210 project cap includes `microvla-` apps from
+2026-12-08 00:00 UTC onward, including Stage 1.
 
 ## Methods
 

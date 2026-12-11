@@ -327,7 +327,7 @@ def test_run_updates_accept_journal_and_reject(tiny_euler, monkeypatch, method):
         assert metrics["component_seconds"] == event["component_seconds"]
 
 
-def test_production_digest_and_41_arm_sequential_loader(tmp_path, tiny_euler, monkeypatch):
+def test_production_digest_and_46_arm_sequential_loader(tmp_path, tiny_euler, monkeypatch):
     path, obs = tiny_euler
     ckpt, _ = read_tiny(path)
     arms = []
@@ -374,7 +374,7 @@ def test_production_digest_and_41_arm_sequential_loader(tmp_path, tiny_euler, mo
     with rollout.evaluation_runner(local, "cpu", 1, False, sequential=True) as run:
         rows = list(run(bundle))
     episodes = [row for row, _, _ in rows]
-    assert [row["arm"] for row in episodes] == list(s.FINAL_ARMS) and len(seen) == 41
+    assert [row["arm"] for row in episodes] == list(s.FINAL_ARMS) and len(seen) == 46
     assert not pairing_reasons(episodes, job)
     for i, (arm, row) in enumerate(zip(arms, episodes, strict=True)):
         assert row["checkpoint_sha256"] == digests[arm["spec"]]
@@ -401,6 +401,134 @@ def test_production_digest_and_41_arm_sequential_loader(tmp_path, tiny_euler, mo
     torch_save(original, state)
     with pytest.raises(ValueError, match="component digest"):
         load_policy(arms[-1]["spec"], "cpu")
+
+
+@pytest.fixture
+def decision_env(tiny_euler, monkeypatch):
+    """A seven-step episode with a shortened last decision and visible pre-action positions."""
+    from methods import progress
+
+    path, obs = tiny_euler
+    policy = TinyVLA.load(path)
+    policy.mounted_checkpoint_sha256 = policy.checkpoint_sha256
+    env = SimpleNamespace(call=lambda _: (220,), close=lambda: None)
+    raw = {"observation.images.image": obs["images"][:1]}
+
+    def reset(*args):
+        env.elapsed = 0
+        return raw
+
+    def step(action):
+        env.elapsed += 1
+        return raw, [0], [env.elapsed == 7], [False], {"is_success": [env.elapsed == 7]}
+
+    def snapshot():
+        data = {key: np.zeros(shape, dtype=bool if key == "bowl_pad_contacts" else float)
+                for key, shape in progress.FIELDS.items()}
+        data["eef_position"][0] = env.elapsed
+        return data
+
+    env.step = step
+    reader = SimpleNamespace(snapshot=snapshot, strict_success=lambda on: on and env.elapsed == 7)
+    monkeypatch.setattr(rollout.envs, "make_env", lambda *_: env)
+    monkeypatch.setattr(rollout.envs, "reset", reset)
+    monkeypatch.setattr(rollout.envs, "task_text", lambda _: "pick")
+    monkeypatch.setattr(rollout.envs, "settled_pose_hash", lambda _: "pose")
+    monkeypatch.setattr(rollout.envs, "progress_reader", lambda _: reader)
+    monkeypatch.setattr(rollout.envs, "success_hold", lambda *a, **kw: [True] * 10)
+    monkeypatch.setattr(TinyVLA, "observe", lambda *_: {k: v[0] for k, v in obs.items()})
+    return policy, env, reader
+
+
+def test_ppo_dense_round_two_recording_and_validator(tmp_path, decision_env, monkeypatch):
+    from methods.recap import stage_recording
+
+    policy, env, _ = decision_env
+    jobs = [dict(suite=p.SUITE, task_id=0, init=["random", 42], max_steps=220, noise_seed=17 + i,
+                 reset_seed=42, group_id="one", replica_id=i) for i in range(4)]
+    lock = p.seal_manifest(stage=2, protocol="stage2-round2-v1", jobs=jobs)
+    assert not any(j.get("_progress") for j in p.stage_collection_jobs(lock, "flow-sde", producer="ppo"))
+    jobs = p.stage_collection_jobs(lock, "flow-sde", producer=s.PPO_DENSE)
+    config = dict(lock_sha256=lock["sha256"], policy_spec="tiny:ema", sampler="flow-sde", producer=s.PPO_DENSE,
+                  worker_source_sha256="a" * 64)
+    p.write_manifest(tmp_path / "manifest.json", lock)
+    p.write_manifest(tmp_path / "collection.json", config)
+    (tmp_path / "shards").mkdir()
+    rows = []
+    monkeypatch.setenv("MUJOCO_GL", "egl")
+    for i, job in enumerate(jobs):
+        row, data = rollout.run_episode(policy, env, job, True, render_on_demand=False)
+        assert data["eef_position"][:, 0].tolist() == [0., 5.]
+        assert data["m"].tolist() == [5, 2] and data["reward"].tolist() == [0, 1]
+        assert row["progress_sha256"] == s.PROGRESS_SHA256
+        row.update(trajectory=f"shards/{i}.npz", shard_id="one", host_cpu={"name": "fixture"},
+                   modal_worker=dict(gpu=None, mujoco_gl="egl"), policy_spec=config["policy_spec"],
+                   worker_source_sha256=config["worker_source_sha256"])
+        np.savez(tmp_path / row["trajectory"], **data)
+        rows.append(row)
+
+    def validate(**changes):
+        (tmp_path / "results.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+        options = dict(collecting=True, behavior_sha256=policy.checkpoint_sha256, expected_sampler="flow-sde",
+                       expected_producer=s.PPO_DENSE)
+        return stage_recording(tmp_path, lock, **(options | changes))
+
+    episodes, receipt = validate()
+    assert len(episodes) == 4 and receipt["progress_sha256"] == s.PROGRESS_SHA256
+    assert receipt["producer"] == s.PPO_DENSE
+    rows[0]["worker_source_sha256"] = "b" * 64
+    with pytest.raises(ValueError, match="worker source"):
+        validate()
+    rows[0]["worker_source_sha256"] = config["worker_source_sha256"]
+    with pytest.raises(ValueError, match="producer"):
+        validate(expected_producer="ppo")
+    rows[0]["progress_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="progress implementation"):
+        validate()
+    rows[0]["progress_sha256"] = s.PROGRESS_SHA256
+    for change in (dict(bowl_pad_contacts=None), dict(bowl_pad_contacts=np.ones((2, 2))),
+                   dict(initial_bowl_plate_z=np.ones((2, 2))), dict(done=[True, True]), dict(reward=[.1, 1])):
+        np.savez(tmp_path / rows[-1]["trajectory"], **{k: v for k, v in (data | change).items() if v is not None})
+        with pytest.raises(ValueError, match="progress field|settled start|outcomes"):
+            validate()
+
+    # Drive the vector subprocess's actual reset/step path without starting a subprocess.
+    commands = iter([("reset", dict(jobs[0], _n_exec=5)), *[("step", np.zeros((5, 7)))] * 2])
+    sent = []
+
+    def receive():
+        command = next(commands, None)
+        if command is None:
+            raise EOFError
+        return command
+
+    rollout._sim_worker(SimpleNamespace(recv=receive, send=sent.append, close=lambda: None), False, {})
+    assert all(ok for ok, _ in sent)
+    assert [response[-1]["eef_position"][0] for _, response in sent[1:]] == [0., 5.]
+
+
+@pytest.mark.parametrize("final", [False, True])
+def test_ppo_dense_ema_euler_with_strict_scoring_only(tmp_path, decision_env, monkeypatch, final):
+    from methods import progress
+
+    reference, env, reader = decision_env
+    path = tmp_path / "ema.pt"
+    reference.save(path, dict(stage2=s.fit_config(s.PPO_DENSE, 0, 1e-6, 2)))
+    arm = dict(arm="ppo-dense:0", method=s.PPO_DENSE, spec=f"tiny:{path}")
+    job = dict(suite=p.SUITE, task_id=0, init=["random", 42], noise_seed=17, verify_reset=True)
+    ((spec, evaluation),), = bundles_for([job], [arm], set(), final=final)
+    assert evaluation["sde"] is None and not evaluation.get("_progress") and evaluation["_strict_success"]
+    actor = load_policy(spec, "cpu")
+    assert type(actor) is TinyVLA and weights_hash(actor.model) == weights_hash(reference.model)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Deployment requested privileged training data or stochastic sampling")
+
+    monkeypatch.setattr(reader, "snapshot", forbidden)
+    monkeypatch.setattr(progress, "from_recording", forbidden)
+    monkeypatch.setattr(actor, "_sample_sde", forbidden)
+    row, data = rollout.run_episode(actor, env, evaluation, False, render_on_demand=False)
+    assert data is None and row["strict_success"] and row["success"] and "progress_sha256" not in row
 
 
 def test_euler_shard_terminal_and_replica_identity(tiny_euler, monkeypatch):
