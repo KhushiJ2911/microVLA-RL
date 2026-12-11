@@ -490,6 +490,54 @@ def test_stage2_bounded_restarts_are_scoped_to_submission_and_run(stage2_claims,
     assert claim_stage2_entry((kind, "run-2", "shard")) == 1
 
 
+@pytest.mark.parametrize("kind", ["collection", "evaluation", "fit", "recap-dense"])
+def test_stage2_interruption_during_source_verification_consumes_entry(monkeypatch, stage2_claims, kind):
+    from core import stage_test_evidence
+    from infra import modal_app, modal_stage2
+
+    class Preempted(BaseException):
+        pass
+
+    key = (kind, "fixture")
+    events = []
+    claim = modal_app.claim_stage2_entry
+
+    def counted(entry):
+        assert entry == key
+        events.append("claim")
+        return claim(entry)
+
+    def interrupt(files):
+        events.append("verify")
+        raise Preempted
+
+    worker = modal_stage2 if kind == "fit" else modal_app
+    monkeypatch.setattr(worker, "pin_stage2_cpu_env", lambda: events.append("pin"))
+    monkeypatch.setattr(worker, "claim_stage2_entry", counted)
+    monkeypatch.setattr(worker, "time", SimpleNamespace(perf_counter=lambda: events.append("timer")))
+    monkeypatch.setattr(stage_test_evidence, "verify_worker_source", interrupt)
+    monkeypatch.setattr(modal_stage2, "verify_worker_source", interrupt)
+    # These Torch-dependent imports must still be deferred when verification is interrupted.
+    monkeypatch.setitem(sys.modules, "core.rollout", None)
+    monkeypatch.setitem(sys.modules, "infra.modal_posttrain", None)
+    dense = dict(stage2_dense=True, source_files={}, worker_entry=list(key))
+    invoke = {
+        "collection": lambda: modal_app.rollout_shard("tiny:actor", [], False, entry_key=key, source_files={}),
+        "evaluation": lambda: modal_app.evaluation_shard({}, [], None, source_files={}, entry_key=key),
+        "fit": lambda: modal_stage2.fit_worker({}, 120, {}, key),
+        "recap-dense": lambda: modal_app.stage2_dense_worker(dense, "dense", "L4", False, False),
+    }[kind]
+    restartable = kind in ("collection", "evaluation")
+    for _ in range(modal_app.MAX_ENTRIES if restartable else 1):
+        with pytest.raises(Preempted):
+            invoke()
+        assert events[:2] == ["pin", "claim"] and events[-1] == "verify"
+        events.clear()
+    with pytest.raises(RuntimeError, match="exceeds 3 entries" if restartable else "Unsafe Stage 2 fit re-entry"):
+        invoke()
+    assert events == ["pin", "claim"]
+
+
 def test_stage2_shard_requires_consistent_entry_counts():
     from infra.modal_app import stage2_shard_entries
 
@@ -505,7 +553,7 @@ def test_stage2_shard_requires_consistent_entry_counts():
 def test_collection_restart_retains_reservation_and_overruns(tmp_path, monkeypatch, stage2_claims, interrupted):
     from contextlib import nullcontext
     from decimal import Decimal
-    from core import rollout
+    from core import rollout, stage_test_evidence
     from core.stage2_collection import ExactGroups
     from infra import modal_app
 
@@ -523,12 +571,21 @@ def test_collection_restart_retains_reservation_and_overruns(tmp_path, monkeypat
         return dict(job, policy_spec=spec, checkpoint_sha256=p.V1_SHA256, success=True), b"episode", None
 
     def responses(calls, *, order_outputs):
-        assert submitted.is_file() and modal_app.claim_stage2_entry(entry) == 1
-        outputs, _, renderer = modal_app.rollout_shard(spec, jobs, True, entry_key=entry)
+        assert submitted.is_file()
+        with pytest.raises(InterruptedError):
+            modal_app.rollout_shard(spec, jobs, True, entry_key=entry, source_files={})
+        monkeypatch.setattr(stage_test_evidence, "verify_worker_source", lambda _: "source")
+        outputs, _, renderer = modal_app.rollout_shard(spec, jobs, True, entry_key=entry, source_files={})
         yield outputs, duration, renderer
         if interrupted:
             raise RuntimeError("lost app after return")
 
+    def preempt(files):
+        raise InterruptedError
+
+    monkeypatch.setattr(stage_test_evidence, "verify_worker_source", preempt)
+    monkeypatch.setattr(modal_app, "pin_stage2_cpu_env", lambda: None)
+    monkeypatch.setattr(modal_app, "stage2_cpu_runtime", lambda: {})
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.delenv("MICROVLA_ROLLOUT_COST_FLOOR", raising=False)
     monkeypatch.setattr(spend, "metered_cost", lambda: Decimal(5))
@@ -1208,21 +1265,24 @@ def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch, 
 
 def test_dense_fit_reentry_refused_before_training(monkeypatch, stage2_claims):
     from core import stage_test_evidence
-    from infra import modal_posttrain
+    from infra import modal_app, modal_posttrain
     from scripts import posttrain
 
     def fail_gate(args):
         raise posttrain.GateFailure(args.out, "fixture", {}, 0)
 
+    monkeypatch.setattr(modal_app, "pin_stage2_cpu_env", lambda: None)
     monkeypatch.setattr(stage_test_evidence, "verify_worker_source", lambda _: "source")
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "L4")
     monkeypatch.setattr(posttrain, "train", fail_gate)
     settings = dict(mode="recap-dense", stage2_dense=True, source_files={}, stage2_asset_digests={},
                     worker_entry=["recap-dense", "fixture"])
-    result = modal_posttrain.train_on_gpu(settings, "dense", "L4", False, False)
+    with pytest.raises(ValueError, match="requires a claimed worker entry"):
+        modal_posttrain.train_on_gpu(settings, "dense", "L4", False, False)
+    result = modal_app.stage2_dense_worker(settings, "dense", "L4", False, False)
     assert result[-1]["worker_entries"] == 1 and result[-1]["worker_source_sha256"] == "source"
     with pytest.raises(RuntimeError, match="Unsafe Stage 2 fit re-entry"):
-        modal_posttrain.train_on_gpu(settings, "dense", "L4", False, False)
+        modal_app.stage2_dense_worker(settings, "dense", "L4", False, False)
 
 
 def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monkeypatch):
@@ -1795,11 +1855,13 @@ def test_stage2_workers_refuse_preloaded_torch_at_entry(monkeypatch):
     from infra import modal_app, modal_stage2, modal_stage2_replay
 
     monkeypatch.setattr(modal_stage2, "claim_stage2_entry", lambda _: pytest.fail("claimed before pin"))
+    monkeypatch.setattr(modal_app, "claim_stage2_entry", lambda _: pytest.fail("claimed before pin"))
     for worker in (lambda: modal_stage2_replay.edit_worker({}),
                    lambda: modal_stage2_replay.replay_worker({}, {}),
                    lambda: modal_stage2.fit_worker({}, 120, {}, None),
-                   lambda: modal_app.rollout_shard("tiny:actor", [], False, source_files={}),
-                   lambda: modal_app.evaluation_shard({}, [], None, source_files={})):
+                   lambda: modal_app.stage2_dense_worker({}, "dense", "L4", False, False),
+                   lambda: modal_app.rollout_shard("tiny:actor", [], False, entry_key=("collection",), source_files={}),
+                   lambda: modal_app.evaluation_shard({}, [], None, source_files={}, entry_key=("evaluation",))):
         with pytest.raises(RuntimeError, match="torch is already imported"):
             worker()
 
@@ -1827,9 +1889,9 @@ def test_edit_golden_vectors_refuse_host_or_worker_drift(tmp_path, monkeypatch):
             replay.require_edit_agreement(receipt, "approved")
 
 
-def test_dense_and_rollout_workers_reject_late_source_and_lock_edits(tmp_path, monkeypatch):
+def test_dense_and_rollout_workers_reject_late_source_and_lock_edits(tmp_path, monkeypatch, stage2_claims):
     from core import common, stage_test_evidence as evidence
-    from infra import modal_app, modal_posttrain
+    from infra import modal_app
 
     root, reference = tmp_path / "project", tmp_path / "upstream"
     monkeypatch.setattr(modal_app, "pin_stage2_cpu_env", lambda: None)
@@ -1847,8 +1909,8 @@ def test_dense_and_rollout_workers_reject_late_source_and_lock_edits(tmp_path, m
     for path in (root / "scripts/posttrain.py", root / "infra/modal_app.py", lock):
         original = path.read_bytes()
         path.write_text("# changed")
-        for worker in (lambda: modal_posttrain.train_on_gpu(dict(stage2_dense=True, source_files=manifest),
-                                                            "dense", "L4", True, True),
+        dense = dict(stage2_dense=True, source_files=manifest, worker_entry=["recap-dense", str(path)])
+        for worker in (lambda: modal_app.stage2_dense_worker(dense, "dense", "L4", True, True),
                        lambda: modal_app.rollout_shard("tiny:actor", [], False, source_files=manifest),
                        lambda: modal_app.evaluation_shard({}, [], None, source_files=manifest)):
             with pytest.raises(ValueError, match="worker source digest mismatch"):
