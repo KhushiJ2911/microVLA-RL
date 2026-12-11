@@ -6,15 +6,14 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from core import protocols as p, stage2_evidence as gates, stage2_protocol as s
+# Modal can import this module before fit_worker runs. Keep Torch/NumPy dependencies local.
 from core.common import MICROVLA_REFERENCE_SOURCES, microvla_root
-from core.rollout import atomic_bytes
 from core.stage2_layout import input_path
 from core.stage_test_evidence import verify_worker_source
-from infra.modal_app import claim_stage2_entry, image_for, modal, stage2_cpu_runtime, submit_stage2_fit
+from infra.modal_app import (claim_stage2_entry, image_for, modal, pin_stage2_cpu_env, stage2_cpu_runtime,
+                             submit_stage2_fit)
 from infra.modal_sft import CPU, CPU_RATE, MEMORY_MIB, MEMORY_RATE, GPU_RATES
 from infra.spend import MARGIN, reserve, stage_app_name
-from methods.sft import output_lock
 
 
 ASSETS = Path("/opt/stage2")
@@ -33,6 +32,8 @@ MODULES = (
 
 
 def worker_sources():
+    from core import stage2_protocol as s
+
     sources = {name: s.digest(find_spec(name).origin) for name in MODULES}
     root = microvla_root()
     sources.update({f"microvla/{name}": s.digest(root / name) for name in MICROVLA_REFERENCE_SOURCES})
@@ -41,6 +42,8 @@ def worker_sources():
 
 def commit_events(entry_key, events, *, complete=False, zero_progress=None):
     """Commit the whole acknowledged prefix before the trainer can advance."""
+    from core import protocols as p, stage2_evidence as gates
+
     path = JOURNAL_ROOT / f"{entry_key[1]}.json"
     if not events and not complete and len(zero_progress or []) <= 1 and path.exists():
         raise gates.GateError("Stage 2 fit already has a durable update journal")
@@ -53,8 +56,11 @@ def commit_events(entry_key, events, *, complete=False, zero_progress=None):
 
 
 def fit_worker(inputs, limit, source_files, entry_key):
+    pin_stage2_cpu_env()
     started = time.perf_counter()
     claim_stage2_entry(entry_key)
+    from core import stage2_evidence as gates
+
     metrics = dict(gpu="L4")
     with TemporaryDirectory(prefix="stage2-worker-") as folder:
         path = Path(folder) / "latest.pt"
@@ -142,6 +148,8 @@ def approved_worker_sources(source_files):
 
 
 def saved_journal(started):
+    from core import protocols as p, stage2_evidence as gates
+
     key = started["worker_entry"]
     try:
         raw = b"".join(JOURNALS.read_file(f"/{key[1]}.json"))
@@ -166,6 +174,8 @@ def saved_events(started):
 
 def recover_zero_timing(out, started):
     """Keep partial evidence separate from training.json. It can never authorize another fit."""
+    from core import protocols as p, stage2_evidence as gates
+
     record = saved_journal(started)
     config = started["inputs"]["config"]
     progress = record.get("zero_progress")
@@ -179,6 +189,9 @@ def recover_zero_timing(out, started):
 
 def fit(out, inputs, assets, *, parent, spend_cap, source_files):
     from hashlib import sha256
+    from core import protocols as p, stage2_evidence as gates, stage2_protocol as s
+    from core.rollout import atomic_bytes
+    from methods.sft import output_lock
 
     started_path, training_path = out / "started.json", out / "training.json"
     checkpoint_path = out / "latest.pt"

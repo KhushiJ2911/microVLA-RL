@@ -49,11 +49,25 @@ STAGE2_CPU_ENV = {
 }
 
 
+def pin_stage2_cpu_env():
+    """Restore the image settings at worker entry, before native thread pools initialize."""
+    if "torch" in sys.modules:
+        raise RuntimeError("Cannot pin Stage 2 CPU environment: torch is already imported")
+    os.environ.update(STAGE2_CPU_ENV)
+
+
 def stage2_cpu_runtime():
     import torch
 
-    if any(os.environ.get(key) != value for key, value in STAGE2_CPU_ENV.items()):
-        raise RuntimeError("Stage 2 CPU inference environment differs from the pinned image")
+    differences = []
+    for key, expected in STAGE2_CPU_ENV.items():
+        actual = os.environ.get(key)
+        if actual != expected:
+            differences.append(f"{key} expected={expected!r} actual={actual!r}")
+    if differences:
+        raise RuntimeError("Stage 2 CPU inference environment differs from the pinned image: "
+                           + ", ".join(differences))
+
     torch.set_num_threads(2)
     torch.set_float32_matmul_precision("highest")
     return dict(env=STAGE2_CPU_ENV, torch=str(torch.__version__), threads=torch.get_num_threads(),
@@ -274,6 +288,8 @@ def _rollout_runtime(config, folder):
 
 def rollout_shard(policy_spec, jobs, record, success_only=False, config=RolloutConfig(), behavior_sha256=None,
                   mounted_sha256=None, entry_key=None, source_files=None):
+    if source_files is not None:
+        pin_stage2_cpu_env()
     start = time.perf_counter()
     if source_files is not None:
         from core.stage_test_evidence import verify_worker_source
@@ -332,6 +348,8 @@ def submit_stage2_fit(worker, started, *args):
 
 
 def evaluation_shard(arms, bundles, config, source_files=None, entry_key=None):
+    if source_files is not None:
+        pin_stage2_cpu_env()
     start = time.perf_counter()
     if entry_key is not None:
         claim_stage2_entry(entry_key)
