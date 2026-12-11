@@ -3,17 +3,23 @@
 import json
 import subprocess
 import sys
+from contextlib import nullcontext
 from datetime import date, datetime, timezone
 from decimal import Decimal
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
 from infra import spend
 
 
+TRAIN_ID = "ap-" + "T" * 22
+EVAL_ID = "ap-" + "E" * 22
+WAVE_1 = "ap-" + "1" * 22
+WAVE_2 = "ap-" + "2" * 22
 REPORT = """[
   {"description":"microvla-train","object_id":"ap-1","cost":"1.25","interval_start":"2026-12-08T00:00:00"},
   {"description":"microvla-train","object_id":"ap-1","cost":0.3,"interval_start":"2026-12-08T01:00:00Z"},
@@ -23,7 +29,7 @@ REPORT = """[
   {"description":"advaitic-train","object_id":"ap-5","cost":300},
   {"description":"microvla","object_id":"ap-6","cost":400},
   {"description":"microvla-data","object_id":"vo-7","cost":500}
-]"""
+]""".replace("ap-1", TRAIN_ID).replace("ap-2", EVAL_ID)
 
 
 class ProjectBillingTests(TestCase):
@@ -52,6 +58,12 @@ class ProjectBillingTests(TestCase):
     def assert_empty_ledger(self):
         self.assertEqual(json.loads(self.ledger.read_bytes()), {"pending": {}, "billed_high_water": "0"})
 
+    def submit(self, name, app_id, measured):
+        app = SimpleNamespace(name=name, app_id=app_id, run=nullcontext)
+        with spend.reserve(10, 4, app_name=name) as receipt:
+            with receipt.run(app):
+                receipt(measured)
+
     def test_only_project_apps_across_hours(self):
         self.report.return_value = REPORT
         self.assertEqual(spend.metered_cost(), Decimal("2"))
@@ -63,13 +75,12 @@ class ProjectBillingTests(TestCase):
         os.environ["MICROVLA_STAGE2_STEP"] = "microvla-s2-next"
         name = "microvla-s2-collection"
         self.report.return_value = REPORT
-        for measured in ("0.04", "0.06"):
-            with spend.reserve(10, 4, app_name=name) as receipt:
-                receipt(measured)
+        self.submit(name, WAVE_1, "0.04")
+        self.submit(name, WAVE_2, "0.06")
         rows = json.loads(REPORT) + [
-            dict(description=name, object_id="ap-wave1", cost="0.12", interval_start="2026-12-08T08:00:00"),
-            dict(description=name, object_id="ap-wave2", cost="0.18", interval_start="2026-12-08T09:00:00"),
-            dict(description=name, object_id="ap-wave2", cost="0.01", interval_start="2026-12-08T10:00:00"),
+            dict(description=name, object_id=WAVE_1, cost="0.12", interval_start="2026-12-08T08:00:00"),
+            dict(description=name, object_id=WAVE_2, cost="0.18", interval_start="2026-12-08T09:00:00"),
+            dict(description=name, object_id=WAVE_2, cost="0.01", interval_start="2026-12-08T10:00:00"),
         ]
         self.report.return_value = json.dumps(rows)
         self.report.reset_mock()
@@ -84,46 +95,83 @@ class ProjectBillingTests(TestCase):
         self.assertIs(type(refusal.exception), spend.SpendRefused)
         failure = json.loads(marker.read_bytes())
         self.assertEqual(failure["error"], str(refusal.exception))
-        self.assertIn(name, failure["error"])
+        self.assertIn(WAVE_2, failure["error"])
         state = json.loads(self.ledger.read_bytes())
         self.assertEqual(len(state["pending"]), 2)
         self.assertEqual(Decimal(state["billed_high_water"]), Decimal("2.31"))
 
+    def test_reused_name_keeps_historical_billing_but_calibrates_only_the_new_id(self):
+        name = "microvla-tests"
+        # The historical ID has charges but no measurements.
+        self.report.return_value = REPORT.replace("microvla-train", name)
+        self.submit(name, WAVE_1, "0.10")
+        row = dict(description=name, object_id=WAVE_1, cost="0.30", interval_start="2026-12-08T09:00:00")
+        self.report.return_value = json.dumps([*json.loads(self.report.return_value), row])
+        self.assertEqual(spend.check(10), Decimal("2.65"))
+        self.now.return_value += 3 * spend.HOUR
+        self.assertEqual(spend.check(10), Decimal("2.30"))
+        self.assertEqual(json.loads(self.ledger.read_bytes())["expired_measurements"], {WAVE_1: "0.10"})
+        self.assertEqual(spend.check(10), Decimal("2.30"))
+
+    def test_name_only_measurements_keep_their_hold_and_never_calibrate(self):
+        name = "microvla-train"
+        self.report.return_value = REPORT
+        self.state.mkdir()
+        legacy = dict(app_name=name, dollars="4", measured="0.01", complete=True, completed_at=self.now.return_value)
+        self.ledger.write_text(json.dumps(dict(pending={"legacy": legacy}, expired_measurements={name: "0.02"})))
+        self.assertEqual(spend.check(10), Decimal("2.26"))
+        self.now.return_value += 3 * spend.HOUR
+        self.assertEqual(spend.check(10), 2)
+        self.assertEqual(json.loads(self.ledger.read_bytes())["expired_measurements"], {name: "0.02"})
+
+    def test_same_name_cannot_mask_one_id_overrunning_its_measurement(self):
+        name = "microvla-tests"
+        self.report.return_value = REPORT
+        self.submit(name, WAVE_1, "0.10")
+        self.submit(name, WAVE_2, "0.10")
+        # Combined billing is below 3x, but the first ID alone exceeds it.
+        self.report.return_value = json.dumps([
+            *json.loads(REPORT),
+            dict(description=name, object_id=WAVE_1, cost="0.31", interval_start="2026-12-08T08:00:00"),
+            dict(description=name, object_id=WAVE_2, cost="0.01", interval_start="2026-12-08T09:00:00"),
+        ])
+        with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated.*" + WAVE_1):
+            spend.check(10)
+        self.assertIn(WAVE_1, json.loads(spend.stage_failure_path().read_bytes())["error"])
+
     def test_late_billing_checked_after_independent_wave_expiry(self):
         self.report.return_value = REPORT
         name = "microvla-s2-waves"
-        with spend.reserve(10, 4, app_name=name) as receipt:
-            receipt(1)
+        self.submit(name, WAVE_1, 1)
         self.now.return_value += spend.HOUR
-        with spend.reserve(10, 4, app_name=name) as receipt:
-            receipt("0.1")
+        self.submit(name, WAVE_2, "0.1")
         self.now.return_value += 2 * spend.HOUR
-        row = dict(description=name, object_id="ap-wave", cost="2", interval_start="2026-12-08T10:00:00")
+        row = dict(description=name, object_id=WAVE_1, cost="2", interval_start="2026-12-08T10:00:00")
         self.report.return_value = json.dumps([*json.loads(REPORT), row])
         self.assertEqual(spend.check(10), Decimal("4.35"))
         self.assertEqual(spend.check(10), Decimal("4.35"))
         self.now.return_value += spend.HOUR
         self.assertEqual(spend.check(10), 4)
         self.assertFalse(json.loads(self.ledger.read_bytes())["pending"])
-        row["cost"] = "3.31"
+        row["cost"] = "3.01"
         self.report.return_value = json.dumps([*json.loads(REPORT), row])
-        with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated"):
+        with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated.*" + WAVE_1):
             spend.check(10)
 
     def test_calibration_prefers_recorded_id_and_excludes_running_measurements(self):
         self.state.mkdir()
-        app_id = "ap-" + "a" * 22
-        entry = dict(app_id=app_id, app_name="microvla-train", dollars="4", measured="0.2",
+        entry = dict(app_id=EVAL_ID, app_name="microvla-train", dollars="4", measured="0.2",
                      complete=True, completed_at=self.now.return_value)
         self.ledger.write_text(json.dumps(dict(pending={"finished": entry})))
-        self.report.return_value = REPORT.replace("ap-2", app_id)
+        self.report.return_value = REPORT
         # The ID matches the renamed eval app, not the larger training bill.
         self.assertEqual(spend.check(10), Decimal("2.6"))
-        with spend.reserve(10, 4, app_name="microvla-train") as receipt:
+        app = SimpleNamespace(app_id=TRAIN_ID, run=nullcontext)
+        with spend.reserve(10, 4, app_name="microvla-train") as receipt, receipt.run(app):
             receipt("0.01")
             self.assertEqual(spend.check(10), Decimal("6.6"))
             self.report.return_value = self.report.return_value.replace("0.45", "0.61")
-            with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated.*" + app_id):
+            with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated.*" + EVAL_ID):
                 spend.check(10)
 
     def test_legacy_completion_without_measurement_keeps_full_hold(self):
@@ -150,8 +198,7 @@ class ProjectBillingTests(TestCase):
                                    REPORT.replace("2026-12-08", "2027-01-12")]
         total, by_app = spend.metered_cost(per_app=True)
         self.assertEqual(total, Decimal("4"))
-        self.assertEqual(by_app, {("microvla-train", "ap-1"): Decimal("3.10"),
-                                  ("microvla-eval", "ap-2"): Decimal("0.90")})
+        self.assertEqual(by_app, {TRAIN_ID: Decimal("3.10"), EVAL_ID: Decimal("0.90")})
         ranges = []
         for call in self.report.call_args_list:
             cmd = call.args
@@ -180,7 +227,7 @@ class ProjectBillingTests(TestCase):
                 self.assert_empty_ledger()
 
     def test_delayed_report_never_offsets_current_receipt(self):
-        rows = [dict(description="microvla-previous", object_id="ap-1", cost="200",
+        rows = [dict(description="microvla-previous", object_id=TRAIN_ID, cost="200",
                      interval_start="2026-12-08T08:00:00Z")]
         self.report.return_value = json.dumps(rows)
         with spend.reserve(210, 4, app_name="microvla-current") as receipt:

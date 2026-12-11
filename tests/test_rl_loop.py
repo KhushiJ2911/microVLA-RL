@@ -297,7 +297,7 @@ def test_demo_pack_cache_is_shared_by_selection(tmp_path, demo_cache, monkeypatc
 
 
 @pytest.mark.parametrize("check", [False, True])
-def test_modal_grpo_records_config_or_blocks_check_on_stop_marker(tmp_path, monkeypatch, check):
+def test_modal_grpo_records_config_or_blocks_check_on_stop_marker(tmp_path, monkeypatch, check, fake_receipt):
     marker = tmp_path / "failure.json"
     monkeypatch.setenv("MICROVLA_STAGE1_FAILURE", str(marker))
 
@@ -326,7 +326,7 @@ def test_modal_grpo_records_config_or_blocks_check_on_stop_marker(tmp_path, monk
     monkeypatch.setattr(modal_app, "slim_weights", lambda _: {})
     monkeypatch.setattr(modal_sft, "training_image", lambda *_: Image())
     monkeypatch.setattr(modal_sft, "wandb_secrets", lambda _: [])
-    monkeypatch.setattr(modal_posttrain, "reserve", lambda *_, **__: nullcontext(lambda _: None))
+    monkeypatch.setattr(modal_posttrain, "reserve", lambda *_, **__: nullcontext(fake_receipt))
     args = loop_args(tmp_path)
     args.mode, args.demo_frac, args.lr = "grpo", 0., grpo.LR
     args.grpo_rollout_batch, args.grpo_demo_batch = 128, 32

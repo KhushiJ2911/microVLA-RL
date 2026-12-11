@@ -47,7 +47,7 @@ def write_report(out, cap):
     worker = app.function(image=image, timeout=TIMEOUT, cpu=1, memory=512, retries=0,
                           serialized=True, include_source=False)(compute)
     with reserve(cap, TIMEOUT * RATE * MARGIN, app_name=app.name) as receipt:
-        with modal.enable_output(), app.run():
+        with modal.enable_output(), receipt.run(app):
             assert_no_failure()
             report, seconds = worker.remote()
         receipt(seconds * RATE)

@@ -190,7 +190,7 @@ def test_dense_admission_checks_scoring_siblings_and_charged_shaping():
         admit(critic=dict(critic, fold_sha256=p.manifest_sha256(dict(episodes=assignments))))
 
 
-def test_kl_rollback_discards_candidate_and_fit_never_publishes(tmp_path, monkeypatch):
+def test_kl_rollback_discards_candidate_and_fit_never_publishes(tmp_path, monkeypatch, fake_receipt):
     from contextlib import contextmanager, nullcontext
     from infra import modal_stage2 as fit_module
 
@@ -224,7 +224,7 @@ def test_kl_rollback_discards_candidate_and_fit_never_publishes(tmp_path, monkey
 
     @contextmanager
     def reservation(*args, **kwargs):
-        yield lambda cost: None
+        yield fake_receipt
 
     monkeypatch.setattr(fit_module, "modal", SimpleNamespace(App=App, enable_output=nullcontext))
     monkeypatch.setattr(fit_module, "reserve", reservation)
@@ -589,7 +589,8 @@ def test_collection_restart_retains_reservation_and_overruns(tmp_path, monkeypat
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.delenv("MICROVLA_ROLLOUT_COST_FLOOR", raising=False)
     monkeypatch.setattr(spend, "metered_cost", lambda *, per_app: (Decimal(5), {}))
-    monkeypatch.setattr(modal_app.modal, "App", lambda name: SimpleNamespace(name=name, run=nullcontext))
+    app_id = "ap-" + "C" * 22
+    monkeypatch.setattr(modal_app.modal, "App", lambda name: SimpleNamespace(name=name, run=nullcontext, app_id=app_id))
     monkeypatch.setattr(modal_app, "_rollout_runtime", lambda *_: ("cpu", None, {}))
     monkeypatch.setattr(rollout, "Runner", lambda *a, **kw: SimpleNamespace(run=run, close=lambda: None))
     with rollout.Results(tmp_path) as results:
@@ -602,13 +603,14 @@ def test_collection_restart_retains_reservation_and_overruns(tmp_path, monkeypat
     cost = 2 * duration * config.hourly_cost / 3600
     assert sum(row["modal_cost"] for row in rows) == pytest.approx(cost)
     reservation, = json.loads(spend.ledger_path().read_bytes())["pending"].values()
+    assert reservation["app_id"] == app_id
     assert reservation["complete"] is not interrupted
     assert float(reservation["measured"]) == cost
     assert float(reservation["dollars"]) == max(cost, modal_app.rollout_reservation(config, 1))
 
 
 @pytest.mark.parametrize("success", [False, True])
-def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch, success, stage2_claims):
+def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch, success, stage2_claims, fake_receipt):
     """Exercise the runner, dispatcher, journal and video checks with a synthetic Modal response."""
     from contextlib import nullcontext
     from hashlib import sha256
@@ -700,7 +702,8 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch, su
     monkeypatch.setattr(modal_app.modal, "enable_output", nullcontext)
     monkeypatch.setattr(modal_app.modal, "App", lambda name: SimpleNamespace(name=name, run=nullcontext))
     charges = []
-    monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext(charges.append))
+    fake_receipt.side_effect = charges.append
+    monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext(fake_receipt))
     options = dict(source_sha256=source, source_files=manifest, practices=practices, spend_cap=10, max_containers=1)
     with pytest.raises(ValueError, match="requires a passing evaluation smoke"):
         ev.evaluate(tmp_path / "final", final, arms, **options)
@@ -1286,7 +1289,7 @@ def test_dense_fit_reentry_refused_before_training(monkeypatch, stage2_claims):
         modal_app.stage2_dense_worker(settings, "dense", "L4", False, False)
 
 
-def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monkeypatch):
+def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monkeypatch, fake_receipt):
     from contextlib import nullcontext
     from infra import modal_stage2 as fit
     from methods import stage2_online
@@ -1308,7 +1311,8 @@ def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monk
     monkeypatch.setattr(fit, "training_image_for", lambda *_: None)
     monkeypatch.setattr(fit, "pin_stage2_cpu_env", lambda: None)
     monkeypatch.setattr(fit, "stage2_cpu_runtime", dict)
-    monkeypatch.setattr(fit, "reserve", lambda *a, **kw: nullcontext(lambda _: pytest.fail("released")))
+    fake_receipt.side_effect = lambda _: pytest.fail("released")
+    monkeypatch.setattr(fit, "reserve", lambda *a, **kw: nullcontext(fake_receipt))
 
     def interrupted(*args, record_phase, **kwargs):
         record_phase("shard_verification")
@@ -1374,20 +1378,19 @@ def test_durable_fit_journal_recovers_without_dict_and_reports_gaps(tmp_path, mo
         modal_stage2.saved_events(start)
 
 
-def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, monkeypatch):
+def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, monkeypatch, fake_receipt):
     from contextlib import contextmanager, nullcontext
     from unittest.mock import Mock
 
     from infra import modal_stage2 as fit
 
     remote = Mock(side_effect=RuntimeError("unreconciled worker re-entry"))
-    charge = Mock()
     reservations = []
 
     @contextmanager
     def reserve(*args, **kwargs):
         reservations.append(args)
-        yield charge
+        yield fake_receipt
 
     app = SimpleNamespace(name="fixture", run=nullcontext, function=lambda **_: lambda _: SimpleNamespace(remote=remote))
     monkeypatch.setattr(fit, "modal", SimpleNamespace(App=lambda _: app, enable_output=nullcontext))
@@ -1414,7 +1417,7 @@ def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, m
     with pytest.raises(gates.GateError, match="full allowance stays charged"):
         fit.fit(tmp_path, inputs, {}, parent=None, spend_cap=1, source_files={})
     assert len(reservations) == remote.call_count == 1
-    charge.assert_not_called()
+    fake_receipt.assert_not_called()
 
 
 def test_dense_final_guard_only_archives_provably_unsent_fit(tmp_path, stage_failure_path):
@@ -1476,7 +1479,7 @@ def test_collection_claims_bind_approved_source_and_submission_path(tmp_path, mo
         collect(tmp_path, None)
 
 
-def test_stop_during_journaling_archives_unsent_wave(tmp_path, monkeypatch, stage_failure_path):
+def test_stop_during_journaling_archives_unsent_wave(tmp_path, monkeypatch, stage_failure_path, fake_receipt):
     from contextlib import nullcontext
     from core.rollout import Results
     from core.stage2_collection import ExactGroups
@@ -1492,7 +1495,7 @@ def test_stop_during_journaling_archives_unsent_wave(tmp_path, monkeypatch, stag
         stage_failure_path.touch()
 
     monkeypatch.setattr(exact, "submit", submit)
-    monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext(fake_receipt))
     monkeypatch.setattr(modal_app, "modal", SimpleNamespace(
         App=lambda name: SimpleNamespace(name=name, run=nullcontext)))
     remote = SimpleNamespace(starmap=lambda *a, **kw: pytest.fail("wave submitted"))
@@ -1508,7 +1511,8 @@ def test_stop_during_journaling_archives_unsent_wave(tmp_path, monkeypatch, stag
             exact.recover(results)
 
 
-def test_partial_journal_is_unsent_but_remote_error_stays_unresolved(tmp_path, monkeypatch, stage_failure_path):
+def test_partial_journal_is_unsent_but_remote_error_stays_unresolved(tmp_path, monkeypatch, stage_failure_path,
+                                                                    fake_receipt):
     from contextlib import nullcontext
     from core.rollout import Results
     from core.stage2_collection import ExactGroups
@@ -1517,7 +1521,7 @@ def test_partial_journal_is_unsent_but_remote_error_stays_unresolved(tmp_path, m
     exact = ExactGroups(tmp_path)
     original = exact.submit
     groups = [{(i, replica) for replica in range(4)} for i in range(2)]
-    monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext(fake_receipt))
     monkeypatch.setattr(modal_app, "modal", SimpleNamespace(
         App=lambda name: SimpleNamespace(name=name, run=nullcontext)))
 

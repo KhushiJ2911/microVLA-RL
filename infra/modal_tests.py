@@ -170,7 +170,7 @@ def _submit_tests(args, pytest_args):
     rate = config.hourly_cost / 3600
     failure = None
     with reserve(args.spend_cap, TIMEOUT * rate * MARGIN, app_name=app.name) as receipt:
-        with modal.enable_output(), app.run(), stage_step():
+        with modal.enable_output(), receipt.run(app), stage_step():
             assert_no_failure()
             evidence, seconds, skips = worker.remote(pytest_args)
             exit_code = evidence["exit_code"]

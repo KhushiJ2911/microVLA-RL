@@ -102,7 +102,7 @@ def test_pack_and_cache_train_identically(demo_cache, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("after_first_fit", [False, True])
-def test_modal_sft_checks_stop_marker_before_each_submission(tmp_path, monkeypatch, after_first_fit):
+def test_modal_sft_checks_stop_marker_before_each_submission(tmp_path, monkeypatch, after_first_fit, fake_receipt):
     from infra import modal_sft
     from infra.spend import SpendRefused
 
@@ -127,7 +127,7 @@ def test_modal_sft_checks_stop_marker_before_each_submission(tmp_path, monkeypat
     monkeypatch.setattr(modal_sft, "microvla_root", lambda: tmp_path)
     monkeypatch.setattr(modal_sft, "image_for",
                         lambda _: SimpleNamespace(add_local_file=lambda *_, **__: None))
-    monkeypatch.setattr(modal_sft, "reserve", lambda *_, **__: nullcontext(lambda _: None))
+    monkeypatch.setattr(modal_sft, "reserve", lambda *_, **__: nullcontext(fake_receipt))
     monkeypatch.setattr(sft, "pack_subset", lambda _cache, _count, _seed, target: target)
     out = tmp_path / "sweep"
     with pytest.raises(SpendRefused, match="blocked by .*failure.json"):

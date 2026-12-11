@@ -154,10 +154,12 @@ def parse_billing(payload, start, end, cutoff, *, by_app=None):
         if not description.startswith(APP_PREFIX):
             continue
         # A report can also contain other billable objects such as volumes.
-        if not re.fullmatch(r"[a-z]+-.+", app["object_id"]):
+        app_id = app["object_id"]
+        if not re.fullmatch(r"[a-z]+-.+", app_id):
             raise ValueError("Invalid billing object ID")
-        if not app["object_id"].startswith("ap-"):
+        if not app_id.startswith("ap-"):
             continue
+        validate_app_id(app_id)
         # Modal emits ISO timestamps without a suffix for UTC.
         hour = datetime.fromisoformat(app["interval_start"])
         if hour.tzinfo is not None:
@@ -170,8 +172,7 @@ def parse_billing(payload, start, end, cutoff, *, by_app=None):
         if hour < cutoff:
             total += cost
             if by_app is not None:
-                identity = (description, app["object_id"])
-                by_app[identity] = by_app.get(identity, Decimal(0)) + cost
+                by_app[app_id] = by_app.get(app_id, Decimal(0)) + cost
     return total
 
 
@@ -180,7 +181,7 @@ def modal_output(*args):
 
 
 def metered_cost(*, per_app=False):
-    """Read project spend, optionally returning the same report by (name, ID)."""
+    """Read project spend, optionally returning the same report by Modal app ID."""
     cutoff = datetime.fromtimestamp(time.time(), timezone.utc).replace(tzinfo=None, minute=0, second=0, microsecond=0)
     today = cutoff.date()
     start = PROJECT_START
@@ -434,15 +435,10 @@ def completed_hold(entry):
 
 
 def calibration_error(measured, by_app):
-    billed = {}
-    for (name, app_id), cost in by_app.items():
-        # Prefer an exact ID. Otherwise pool all waves sharing a step name.
-        identity = app_id if app_id in measured else name
-        billed[identity] = billed.get(identity, Decimal(0)) + cost
-    for identity, amount in measured.items():
-        if identity in billed and billed[identity] > MEASURED_FACTOR * amount:
-            return SpendRefused(f"measured-cost factor violated for {identity}: "
-                                f"billed ${billed[identity]} > {MEASURED_FACTOR} × measured ${amount}")
+    for app_id, billed in by_app.items():
+        if app_id in measured and billed > MEASURED_FACTOR * measured[app_id]:
+            return SpendRefused(f"measured-cost factor violated for {app_id}: "
+                                f"billed ${billed} > {MEASURED_FACTOR} × measured ${measured[app_id]}")
     return None
 
 
@@ -460,7 +456,9 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
         pending = state["pending"]
         # Compare like periods. The report is cumulative even after individual
         # waves expire, so retain their measurements for calibration only.
-        measured = {key: dollars(value) for key, value in state.get("expired_measurements", {}).items()}
+        # Legacy history can also contain app names. Only report IDs are eligible.
+        measured = {app_id: dollars(value) for app_id, value in state.get("expired_measurements", {}).items()
+                    if app_id in by_app}
         running = completed_cost = Decimal(0)
         for key, entry in list(pending.items()):
             if not entry["complete"]:
@@ -469,13 +467,13 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
             amount = completed_hold(entry)
             # The partial hour containing completion does not count toward the two full hours.
             expires = ceil(entry["completed_at"] / HOUR) * HOUR + RECEIPT_TTL
-            identity = entry.get("app_id") or entry.get("app_name")
-            if identity and "measured" in entry:
+            if "app_id" in entry and "measured" in entry:
+                app_id = entry["app_id"]
                 cost = dollars(entry["measured"])
-                measured[identity] = measured.get(identity, Decimal(0)) + cost
+                measured[app_id] = measured.get(app_id, Decimal(0)) + cost
                 if now >= expires:
                     history = state.setdefault("expired_measurements", {})
-                    history[identity] = str(dollars(history.get(identity, "0")) + cost)
+                    history[app_id] = str(dollars(history.get(app_id, "0")) + cost)
             if now >= expires:
                 audit_receipt(state, key, "expired", now, amount, 0)
                 del pending[key]
@@ -502,10 +500,48 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
     return projected
 
 
+class Receipt:
+    def __init__(self, key):
+        self.key = key
+
+    @contextmanager
+    def run(self, app):
+        """Bind the running app to this reservation before submitting work."""
+        with app.run():
+            try:
+                app_id = app.app_id
+                validate_app_id(app_id)
+            except (AttributeError, ValueError) as exc:
+                raise SpendRefused("Cannot verify the running Modal app ID. Submission refused.") from exc
+            with ledger() as state:
+                entry = state["pending"][self.key]
+                if entry["complete"] or "app_id" in entry:
+                    raise SpendRefused("Modal reservation already used")
+                entry["app_id"] = app_id
+            yield
+
+    def __call__(self, cost):
+        measured = Decimal(str(cost))
+        if not measured.is_finite() or measured < 0:
+            raise ValueError("Expected a finite nonnegative measured cost")
+        # Wave updates are cumulative. Persist overruns immediately, but only
+        # a clean context exit makes a measurement eligible for a smaller hold.
+        with ledger() as state:
+            entry = state["pending"][self.key]
+            if entry["complete"] or measured < dollars(entry.get("measured", "0")):
+                raise SpendRefused("Invalid cumulative Modal measurement")
+            entry["measured"] = str(measured)
+            reserved = dollars(entry["dollars"])
+            if measured > reserved:
+                entry["dollars"] = str(measured)
+                audit_receipt(state, self.key, "increased", time.time(), reserved, measured)
+
+
 @contextmanager
 def reserve(cap, estimate, *, app_name=None):
     """Reserve before submission and retain the charge while billing catches up.
 
+    Start the app with receipt.run(app) and report cumulative cost with receipt(cost).
     A successful exit without a measurement retains the full estimate until expiry.
     """
     key = uuid4().hex
@@ -521,28 +557,12 @@ def reserve(cap, estimate, *, app_name=None):
             print(f"spend: {exc}", file=sys.stderr, flush=True)
             time.sleep(5)
 
-    def receipt(cost):
-        measured = Decimal(str(cost))
-        if not measured.is_finite() or measured < 0:
-            raise ValueError("Expected a finite nonnegative measured cost")
-        # Wave updates are cumulative. Persist overruns immediately, but only
-        # a clean context exit makes a measurement eligible for a smaller hold.
-        with ledger() as state:
-            entry = state["pending"][key]
-            if entry["complete"] or measured < dollars(entry.get("measured", "0")):
-                raise SpendRefused("Invalid cumulative Modal measurement")
-            entry["measured"] = str(measured)
-            reserved = dollars(entry["dollars"])
-            if measured > reserved:
-                entry["dollars"] = str(measured)
-                audit_receipt(state, key, "increased", time.time(), reserved, measured)
-
     # Billing lookup and cap waits can outlast the runner's stop decision.
     if failure := stage_failure_record():
         with ledger() as state:
             del state["pending"][key]  # Never submitted.
         raise SpendRefused(f"Stage {2 if os.environ.get('MICROVLA_STAGE2_FAILURE') else 1} submission blocked by {failure}")
     # On exception the client may have left work running. Keep the active reservation.
-    yield receipt
+    yield Receipt(key)
     with ledger() as state:
         state["pending"][key].update(complete=True, completed_at=time.time())

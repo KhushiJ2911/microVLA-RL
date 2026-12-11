@@ -26,7 +26,7 @@ def run_arm(config, spec, checkpoint, jobs, shard_size, max_containers, spend_ca
         remote = rollout_function(app, MICROVLA_ROOT, checkpoint, config, max_containers=max_containers)
         with reserve(spend_cap, rollout_reservation(config, len(group)), app_name=app.name) as receipt:
             durations = []
-            with modal.enable_output(), app.run():
+            with modal.enable_output(), receipt.run(app):
                 assert_no_failure()
                 for outputs, seconds, renderer in remote.starmap(group, order_outputs=False):
                     durations.append(seconds)

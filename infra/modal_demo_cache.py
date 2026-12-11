@@ -246,7 +246,7 @@ def main(argv=None):
             worker = app.function(image=image, cpu=(CPU, CPU), memory=(MEMORY, MEMORY), timeout=TIMEOUT,
                                   max_containers=1, retries=0, include_source=False,
                                   volumes={str(TRANSFER): volume})(build_on_cpu)
-            with modal.enable_output(), app.run():
+            with modal.enable_output(), receipt.run(app):
                 fingerprint, digests, seconds = worker.remote(reference, reference_pixels, volume)
             receipt(seconds * rate)
             match = "matches" if fingerprint == V1_FINGERPRINT else "differs from"

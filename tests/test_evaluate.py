@@ -18,7 +18,7 @@ from core.protocols import evaluation_jobs, training_jobs
 
 
 @pytest.fixture
-def modal_workers(monkeypatch):
+def modal_workers(monkeypatch, fake_receipt):
     calls, loads, seen = [], [], []
     mounted = {}
 
@@ -76,7 +76,7 @@ def modal_workers(monkeypatch):
 
     def reserve(_cap, estimate, **_):
         state.reservations.append(estimate)
-        return nullcontext(lambda *_: None)
+        return nullcontext(fake_receipt)
 
     monkeypatch.setattr(modal_app, "rollout_function", function)
     monkeypatch.setattr(modal_app, "slim_checkpoint", slim)

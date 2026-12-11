@@ -15,6 +15,7 @@ from core.update_audit import stratified_indices
 
 BILLING = ["modal", "billing", "report", "--json", "--resolution", "h"]
 APPS = ["modal", "app", "list", "--json"]
+APP_ID = "ap-" + "a" * 22
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +47,7 @@ def single_page(monkeypatch):
 
 
 def app_row(description, cost):
-    return dict(description=description, cost=cost, object_id="ap-fixture", interval_start="2026-12-08T00:00:00")
+    return dict(description=description, cost=cost, object_id=APP_ID, interval_start="2026-12-08T00:00:00")
 
 
 def test_billing_sums_only_project_apps(monkeypatch, single_page):
@@ -182,6 +183,54 @@ def test_billing_without_verifiable_compute_refuses(monkeypatch, payload):
     monkeypatch.setattr(subprocess, "run", billing)
     with pytest.raises(spend.SpendRefused, match="Cannot verify cumulative Modal project billing"):
         spend.metered_cost()
+
+
+@pytest.mark.parametrize("object_id", [None, "ap-short"], ids=("missing", "invalid"))
+def test_billing_requires_a_valid_project_app_id(monkeypatch, single_page, object_id):
+    row = app_row("microvla-tests", "1")
+    if object_id is None:
+        del row["object_id"]
+    else:
+        row["object_id"] = object_id
+    monkeypatch.setattr(spend, "modal_output", lambda *args: json.dumps([row]))
+    with pytest.raises(spend.SpendRefused, match="Cannot verify"):
+        spend.metered_cost(per_app=True)
+
+
+def test_run_persists_id_before_work_even_on_interruption(billing_ledger):
+    path, _ = billing_ledger
+    app = SimpleNamespace(name="microvla-tests", app_id=None)
+
+    @contextmanager
+    def run():
+        app.app_id = APP_ID
+        try:
+            yield
+        finally:
+            app.app_id = None
+
+    app.run = run
+    with pytest.raises(RuntimeError, match="lost worker"):
+        with spend.reserve(10, 2, app_name=app.name) as receipt:
+            with receipt.run(app):
+                entry, = json.loads(path.read_bytes())["pending"].values()
+                assert entry["app_id"] == APP_ID and "measured" not in entry
+                raise RuntimeError("lost worker")
+    entry, = json.loads(path.read_bytes())["pending"].values()
+    assert entry["app_id"] == APP_ID and not entry["complete"]
+    assert spend.check(10) == 7
+
+
+@pytest.mark.parametrize("app_id", [None, "ap-invalid"], ids=("missing", "invalid"))
+def test_invalid_started_id_refuses_before_work_and_keeps_hold(billing_ledger, app_id):
+    path, _ = billing_ledger
+    app = SimpleNamespace(app_id=app_id, run=nullcontext)
+    with pytest.raises(spend.SpendRefused):
+        with spend.reserve(10, 2, app_name="microvla-tests") as receipt, receipt.run(app):
+            pytest.fail("submitted without a valid app ID")
+    entry, = json.loads(path.read_bytes())["pending"].values()
+    assert "app_id" not in entry and not entry["complete"]
+    assert spend.check(10) == 7
 
 
 def test_interrupted_submission_keeps_larger_measurement(billing_ledger):
@@ -538,8 +587,8 @@ def test_collection_admits_only_one_bounded_wave_before_cap_refusal(tmp_path, mo
                    for job in chunk], 90, {}
 
     monkeypatch.setattr(modal_app, "rollout_function", lambda *_, **__: SimpleNamespace(starmap=remote_calls))
-    monkeypatch.setattr(modal_app, "modal",
-                        SimpleNamespace(App=lambda name: SimpleNamespace(name=name, run=nullcontext)))
+    monkeypatch.setattr(modal_app, "modal", SimpleNamespace(
+        App=lambda name: SimpleNamespace(name=name, run=nullcontext, app_id=APP_ID)))
     with Results(Path(tmp_path) / "collection") as results:
         cap = 5 + modal_app.rollout_reservation(modal_app.RolloutConfig(), 2) + .001
         with pytest.raises(spend.SpendRefused, match="exceeds cap"):
@@ -568,7 +617,7 @@ def test_rollouts_block_wave_when_stop_marker_appears_during_setup(tmp_path, mon
         submissions.extend(calls)
         return ()
 
-    modal = SimpleNamespace(App=lambda name: SimpleNamespace(name=name, run=cold_setup),
+    modal = SimpleNamespace(App=lambda name: SimpleNamespace(name=name, run=cold_setup, app_id=APP_ID),
                             enable_output=nullcontext)
     monkeypatch.setattr(modal_app, "modal", modal)
     monkeypatch.setattr(bench_rollout, "modal", modal)

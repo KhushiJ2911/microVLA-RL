@@ -121,7 +121,7 @@ Each submission adds its estimate to the billing high-water mark and all outstan
 
 Holds expire after two full UTC hours following completion or observed stop. For example, a job finishing at 10:15 UTC remains covered until 13:00 UTC. Billing increases never reduce holds, so some costs count twice temporarily. The stage runners wait and retry if dropping the completed holds alone would let the next submission fit.
 
-The guard compares complete-hour billing with three times the sum of completed measurements for each app, using its recorded ID when available or grouping waves by name. It retains measurement totals after expiry for this comparison. If any app exceeds that threshold, the guard records a stage failure and refuses submission. The $0.25 allowance applies only to holds.
+The guard records the Modal app ID when the app starts, before submitting work. For each ID it compares complete-hour billing (`object_id`) with three times the sum of completed measurements for that ID. It retains those measurements after hold expiry. Receipts without an ID follow the same hold rules and are excluded from calibration. All project charges still count toward the cap, including earlier runs with the same name. If any app exceeds the threshold, the guard records a stage failure and refuses submission. The $0.25 allowance applies only to holds.
 
 ## Stage 1 comparison
 

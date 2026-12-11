@@ -55,7 +55,7 @@ def check_host_edits(out, cap, source_files):
                               single_use_containers=True, retries=0, serialized=True)(edit_worker)
         rate = config.hourly_cost / 3600
         with reserve(cap, TIMEOUT * rate * MARGIN, app_name=app.name) as charge:
-            with modal.enable_output(), app.run():
+            with modal.enable_output(), charge.run(app):
                 assert_no_failure()
                 result = worker.remote(source_files)
             charge(result["seconds"] * rate)
@@ -153,7 +153,7 @@ def cross_worker_replay(out, args, cap, source_files):
         worker = app.function(image=image, gpu=gpu, cpu=cores, memory=memory, timeout=TIMEOUT,
                               single_use_containers=True, retries=0, serialized=True)(replay_worker)
         with reserve(cap, TIMEOUT * rate * MARGIN, app_name=app.name) as charge:
-            with modal.enable_output(), app.run():
+            with modal.enable_output(), charge.run(app):
                 assert_no_failure()
                 result = worker.remote(digests, source_files)
             charge(result["worker_seconds"] * rate)

@@ -161,7 +161,7 @@ def main(demos_per_task: str, out: str, cache: str | None = None, gpu: str = "L4
         rate = GPU_RATES[gpu] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
         with reserve(spend_cap, len(calls) * 3600 * rate * MARGIN, app_name=remote_app.name) as receipt:
             blocked = None
-            with modal.enable_output(), remote_app.run(), ThreadPoolExecutor(max_workers=len(calls)) as pool:
+            with modal.enable_output(), receipt.run(remote_app), ThreadPoolExecutor(max_workers=len(calls)) as pool:
                 pending = {}
                 for k, function in calls.items():
                     try:
