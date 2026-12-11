@@ -1,0 +1,45 @@
+{
+  "demo_pack_sha256": "4892c01ed3359ea1523504e0faa676fe5debe9e13078a6b6c228e6621c61adec",
+  "gate_decisions_sha256": "96c103bbd531fcba5d7b7ac2b117c7bd261c600ba325e02a700eff1f00f40c94",
+  "gate_flags": {
+    "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "collapse": true,
+      "good_beats_bad": false
+    },
+    "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+      "zero_step_discordant_starts": 2,
+      "zero_step_rollout_parity": true
+    },
+    "tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+      "collapse": true
+    },
+    "tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+      "zero_step_discordant_starts": 2,
+      "zero_step_rollout_parity": true
+    },
+    "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+      "collapse": true
+    },
+    "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+      "zero_step_discordant_starts": 2,
+      "zero_step_rollout_parity": true
+    }
+  },
+  "gate_recording_sha256": "3aa15083814743ee1a95d03de749f0a6811a928b1efed299fc416b251dfe298f",
+  "learning_rates": {
+    "rft": 3e-05,
+    "sft-continue": 0.0001
+  },
+  "lock_file_sha256": {
+    "final.json": "3439c98f9c6454c4dfe64051502162efa2f8251abfb026d08c2a455f0a4e323b",
+    "pools.json": "837f9804db64f3165f5d25eeb3996df4ce813868065b587f78ac74b8ab161afe",
+    "practice.json": "e4614a7063d025d1e595650d2119d7d66a3c70930a000499a6238a93e0766840"
+  },
+  "pilot_flip_failures_sha256": "79361e558d1ae2c48c8353025a55a6483cef1e9a0e3d44351094ad0f8821b221",
+  "pilot_seed": 100,
+  "pilot_summary_sha256": "a2aaa4bc4b314d5992efb7fcd96fbceb967e61d263c5a339236089987a08dad2",
+  "practice_lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+  "sampler_summary_sha256": "25cb3c1844c0998267845ca98ceaf8012b7d6794742d5cb14967e8e5ed588173",
+  "sha256": "b20a1443c8cdf5c38d684fd5c4dbbfbb00643956a49a2fa116fce992b6ac9df4",
+  "stage": 1
+}
