@@ -209,6 +209,12 @@ def unique_fields(pairs):
     return fields
 
 
+def validate_app_id(value):
+    # Match Modal 1.6.4's modal/_utils/name_utils.py and CLI app lookup.
+    if not isinstance(value, str) or not re.fullmatch(r"ap-[a-zA-Z0-9]{22}", value):
+        raise ValueError("Invalid Modal app ID")
+
+
 def active_apps():
     data = json.loads(modal_output("app", "list", "--json"), object_pairs_hook=unique_fields)
     if not isinstance(data, list):
@@ -216,6 +222,9 @@ def active_apps():
     apps = []
     for row in data:
         app = unique_fields((field_name(key), value) for key, value in row.items())
+        for field in ("app_id", "id"):
+            if field in app:
+                validate_app_id(app[field])
         status = app["state"].strip().lower()
         tasks = str(app["tasks"]).strip()
         if not status or not tasks.isdecimal():
@@ -225,10 +234,9 @@ def active_apps():
         if status in {"stopped", "disabled"} and int(tasks) == 0:
             continue
         name = app.get("description") or app.get("name") or app.get("app_name")
-        app_id = app.get("app_id") or app.get("id")
-        if any(value is not None and (not isinstance(value, str) or not value.strip()) for value in (name, app_id)):
+        if name is not None and (not isinstance(name, str) or not name.strip()):
             raise ValueError("Invalid Modal app identity")
-        apps.append((name, app_id))
+        apps.append((name, app.get("app_id", app.get("id"))))
     return apps
 
 
@@ -317,10 +325,11 @@ def load_project_ledger(path):
         pid = entry.get("pid")
         if pid is not None and (type(pid) is not int or pid <= 0):
             raise ValueError("Invalid reservation PID")
-        for field in ("app_name", "app_id"):
-            value = entry.get(field)
-            if value is not None and (not isinstance(value, str) or not value.strip()):
-                raise ValueError("Invalid reservation app identity")
+        name = entry.get("app_name")
+        if name is not None and (not isinstance(name, str) or not name.strip()):
+            raise ValueError("Invalid reservation app identity")
+        if "app_id" in entry:
+            validate_app_id(entry["app_id"])
     audit = state.get("receipt_audit", [])
     if not isinstance(audit, list):
         raise ValueError("Invalid receipt audit")
