@@ -143,7 +143,7 @@ def test_dense_admission_checks_scoring_siblings_and_charged_shaping():
     assignments = [dict(task=t, reset=20 * t + r, fold=r % 5, decisions=1)
                    for t in p.TASKS for r in range(20) for _ in range(4)]
     resets = {str(i): item["reset"] for i, item in enumerate(assignments)}
-    recording = dict(behavior_sha256=p.V1_SHA256, sampler="flow-sde", progress_sha256=s.PROGRESS_SHA256,
+    recording = dict(behavior_sha256=p.V1_SHA256, sampler="flow-sde", producer="v1", progress_sha256=s.PROGRESS_SHA256,
                      episodes=800, decisions=800, shard_order=list(resets), resets=resets)
     demos = dict(demo_pack_sha256=sha, demo_episode_ids=[0], demo_cache_admission="content")
     expected = dict(config=config, recording=recording, demos=demos, gate_pack_sha256=sha, source_sha256=sha,
@@ -232,7 +232,7 @@ def test_kl_rollback_discards_candidate_and_fit_never_publishes(tmp_path, monkey
     monkeypatch.setattr(fit_module, "worker_sources", lambda: {})
     monkeypatch.setattr(fit_module, "approved_worker_sources", lambda _: {})
     inputs = dict(config=s.fit_config("grpo", 100, 1e-6, 1), behavior_sha256=p.V1_SHA256,
-                  actor_sha256=p.V1_SHA256, recording=dict(behavior_sha256=p.V1_SHA256))
+                  actor_sha256=p.V1_SHA256, recording=dict(behavior_sha256=p.V1_SHA256, sampler="flow-sde", producer="v1"))
     out = tmp_path / "fit"
     receipt = fit_module.fit(out, inputs, {}, parent=None, spend_cap=1, source_files={})
     assert receipt["status"] == "failed" and receipt["checkpoint_sha256"] is None
@@ -336,9 +336,19 @@ def test_final_lock_excludes_all_stage1_and_phase1_resets(tmp_path):
     assert Counter(job["task_id"] for job in locked["final"]["jobs"]) == dict.fromkeys(p.TASKS, 80)
     pool = stage1["pools"]["pools"][str(s.PILOT)]
     chosen = set(pool["round_one_group_ids"])
-    euler = s.euler_round1(pool)
+    euler = s.round1_lock(pool, "euler")
     assert euler["jobs"] == [job for job in pool["jobs"] if job["group_id"] in chosen]
     assert all(job["record_images"] and "sde" not in job for job in p.stage_collection_jobs(euler, "euler"))
+    flow = s.round1_lock(pool, "flow-sde")
+    assert flow["jobs"] == euler["jobs"] and flow["source_lock_sha256"] == pool["sha256"]
+    original = [j for j in p.stage_collection_jobs(pool, "flow-sde") if j["group_id"] in chosen]
+    fresh = p.stage_collection_jobs(flow, "flow-sde", producer="v1")
+    for old, new in zip(original, fresh, strict=True):
+        assert new == dict({k: v for k, v in old.items() if k not in ("video", "_failure_video")}, _verify_noise=True)
+        assert new["_progress"] and new["sde"] == p.stage_sde_settings()
+    for sampler, producer in (("euler", "v1"), ("flow-sde", "ppo")):
+        with pytest.raises(ValueError, match="locked sampler"):
+            p.stage_collection_jobs(flow, sampler, producer=producer)
     assert final.isdisjoint(historical[0])
     for value in [stage1["practice"], stage1["final"], *stage1["pools"]["pools"].values(),
                   locked["practice"], *locked["round2"]["pools"].values()]:
@@ -754,7 +764,15 @@ def test_runner_smoke_trials_are_counted_before_other_rates(tmp_path, monkeypatc
     obj.token = "fixture"
     obj.slots = asyncio.Semaphore(3)
     obj.artifacts = set()
-    obj.verify_round1 = lambda seed: "paired"
+    collected = []
+
+    async def collect(seed, sampler):
+        collected.append((seed, sampler))
+
+    def verify(seed):
+        assert sorted(collected) == [(seed, "euler"), (seed, "flow-sde")]
+
+    obj.verify_round1 = verify
     obj.zero_timings = lambda: p.seal_manifest(timings="measured")
     calls = []
     obj.locks = lambda: {"practice": {}}
@@ -776,6 +794,9 @@ def test_runner_smoke_trials_are_counted_before_other_rates(tmp_path, monkeypatc
     async def review(name, *args):
         files = args[-1]
         assert tmp_path / "zero-timings.json" in files
+        assert tmp_path / "recordings/v1-flow-sde-100/stage1-identity.json" in files
+        resources = s.read_sealed(tmp_path / "smoke-resources.json")
+        assert resources["projected_remaining_collection_bytes"] == 42 * 100 + 5 * (100 + 70)
         assert tmp_path / "cross-worker-replay/replay.json" in files
         assert f"all {len(s.METHODS)} first fits" in args[0]
         assert {path.parent.parent.name for path in files if path.parts[-2:] == ("round-2", "training.json")} == {
@@ -789,9 +810,11 @@ def test_runner_smoke_trials_are_counted_before_other_rates(tmp_path, monkeypatc
         replay_checked.append(True)
 
     obj.cross_worker_replay = replay
-    obj.step = obj.import_pool = obj.fit = obj.evaluation = obj.collect_euler_round1 = noop
+    obj.step = obj.import_pool = obj.fit = obj.evaluation = noop
+    obj.collect_round1 = collect
     obj.workflows, obj.review = workflows, review
     p.write_manifest(tmp_path / "recordings/v1-euler-100/storage.json", p.seal_manifest(retained_bytes=100))
+    p.write_manifest(tmp_path / "recordings/v1-flow-sde-100/storage.json", p.seal_manifest(retained_bytes=70))
 
     async def phases():
         await obj.smoke()
@@ -1154,7 +1177,7 @@ def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, m
     monkeypatch.setattr(fit, "approved_worker_sources", lambda _: {})
     monkeypatch.setattr(fit, "training_image_for", lambda *_: None)
     inputs = dict(config=s.fit_config("ppo", s.PILOT, s.RATES[0], 1), behavior_sha256=p.V1_SHA256,
-                  actor_sha256=p.V1_SHA256, recording={"behavior_sha256": p.V1_SHA256, "sampler": "flow-sde"})
+                  actor_sha256=p.V1_SHA256, recording=dict(behavior_sha256=p.V1_SHA256, sampler="flow-sde", producer="v1"))
     with monkeypatch.context() as patch:
         def refuse():
             assert (tmp_path / "started.json").exists()
@@ -1406,9 +1429,9 @@ def test_stage1_frozen_selection_refuses_other_grid_rate(tmp_path, monkeypatch):
                 obj.s1_selection(locks)
 
 
-def test_round1_cross_sampler_realized_pairing(monkeypatch):
+@pytest.fixture
+def round1_indices(monkeypatch):
     from core.rollout import chunk_seed
-    from core.stage2_data import round1_pairing
 
     monkeypatch.setattr(s, "EPISODES", 4)
     jobs = [dict(suite=p.SUITE, group_id="selected", task_id=0, reset_seed=42, init=["random", 42],
@@ -1417,13 +1440,50 @@ def test_round1_cross_sampler_realized_pairing(monkeypatch):
     rows = [dict(task=0, group="selected", reset=42, replica=i, noise_seed=i, settled_obs_sha256="a" * 64,
                  settled_pose_sha256="b" * 64, chunks=[chunk_seed(job, j) for j in range(2)])
             for i, job in enumerate(jobs)]
-    flow = p.seal_manifest(manifest_sha256=lock["sha256"], sampler="flow-sde", behavior_sha256=p.V1_SHA256,
-                           pairing=rows, decisions=8)
-    euler = p.seal_manifest(manifest_sha256=s.euler_round1(lock)["sha256"], sampler="euler", producer="v1",
+    common = dict(sampler="flow-sde", behavior_sha256=p.V1_SHA256, progress_sha256=s.PROGRESS_SHA256,
+                  episodes=4, decisions=8)
+    pool = p.seal_manifest(manifest_sha256=lock["sha256"], **common,
+                           pairing=[dict(row, settled_obs_sha256="c" * 64) for row in rows])
+    flow = p.seal_manifest(manifest_sha256=s.round1_lock(lock, "flow-sde")["sha256"], **common,
+                           producer="v1", pairing=rows)
+    euler = p.seal_manifest(manifest_sha256=s.round1_lock(lock, "euler")["sha256"], sampler="euler", producer="v1",
                             behavior_sha256=p.V1_SHA256, decisions=4,
                             pairing=[dict(row, chunks=row["chunks"][:1]) for row in rows])
+    return lock, pool, flow, euler
+
+
+def test_round1_flow_identity_only_allows_observation_drift(round1_indices):
+    from core.stage2_data import round1_identity
+
+    lock, pool, flow, _ = round1_indices
+    report = round1_identity(pool, flow, lock)
+    assert report["sha256"] == p.manifest_sha256(report)
+    assert report["settled_obs_mismatches"] == report["replicas"] == 4
+    assert report["pool_sha256"] == pool["sha256"] and report["flow_sha256"] == flow["sha256"]
+    same = p.seal_manifest(**dict(pool, pairing=flow["pairing"]))
+    assert round1_identity(same, flow, lock)["settled_obs_mismatches"] == 0
+    for change in (dict(task=1), dict(reset=12), dict(replica=1), dict(group="other"), dict(noise_seed=5),
+                   dict(settled_pose_sha256="d" * 64), dict(settled_obs_sha256="invalid")):
+        for index in (pool, flow):
+            rows = [dict(index["pairing"][0], **change), *index["pairing"][1:]]
+            altered = p.seal_manifest(**dict(index, pairing=rows))
+            with pytest.raises(ValueError, match="identity"):
+                round1_identity(altered if index is pool else pool, altered if index is flow else flow, lock)
+    with pytest.raises(ValueError):
+        round1_identity(pool, p.seal_manifest(**dict(flow, pairing=flow["pairing"][:-1])), lock)
+
+
+def test_round1_cross_sampler_realized_pairing(round1_indices):
+    from core.stage2_data import round1_pairing
+
+    lock, pool, flow, euler = round1_indices
     report = round1_pairing(flow, euler, lock)
     assert report["common_chunks"] == report["replicas"] == 4
+    with pytest.raises(ValueError, match="Round-one"):
+        round1_pairing(pool, euler, lock)
+    tail = [dict(row, chunks=[row["chunks"][0], 1]) for row in flow["pairing"]]
+    with pytest.raises(ValueError, match="chunk keys"):
+        round1_pairing(p.seal_manifest(**dict(flow, pairing=tail)), euler, lock)
     with pytest.raises(ValueError, match="Round-one"):
         round1_pairing(p.seal_manifest(**dict(flow, pairing=euler["pairing"])), euler, lock)
     for change in (dict(replica=1), dict(group="other"), dict(noise_seed=5), dict(chunks=[1]),
@@ -1431,6 +1491,59 @@ def test_round1_cross_sampler_realized_pairing(monkeypatch):
         altered = [dict(euler["pairing"][0], **change), *euler["pairing"][1:]]
         with pytest.raises(ValueError, match="Round-one"):
             round1_pairing(flow, p.seal_manifest(**dict(euler, pairing=altered)), lock)
+
+
+def test_round1_seed_preparation_and_fit_mount_verified_stage2_shards(tmp_path, monkeypatch, round1_indices):
+    lock, pool, flow, euler = round1_indices
+    monkeypatch.setattr(runner, "RUN", tmp_path)
+    monkeypatch.setattr(runner, "SELECTION", tmp_path / "selection.json")
+    s.pin(runner.SELECTION, p.seal_manifest(stage=2))
+    obj = runner.Runner.__new__(runner.Runner)
+    obj.source, obj.artifacts = "fixture", set()
+    obj.base = tmp_path / "v1.pt"
+    obj.base.touch()
+    obj.demos = tmp_path / "demos"
+    obj.s1_locks = lambda: {"pools": {"pools": {"0": lock}}}
+    obj.locks = lambda: dict.fromkeys(s.GENERATOR, {})
+    obj.round_receipt = lambda *_: {}
+    obj.anchor = lambda seed, method: (method, obj.stage1_pool(seed))
+    p.write_manifest(tmp_path / "gate-decisions/gate.json", p.seal_manifest(
+        gate_pack_sha256="pack", gate_keys_sha256="keys", gate_recording_sha256="gate"))
+    p.write_manifest(tmp_path / "imports/demos/demos.json", p.seal_manifest())
+    indices = {"flow-sde": flow, "euler": euler}
+    collected, fitted = [], []
+
+    async def import_pool(seed):
+        p.write_manifest(tmp_path / f"imports/pool-{seed}/index.json", pool)
+
+    async def step(name, kind, out, args, *_, **kwargs):
+        if kind == "collect":
+            sampler = args["sampler"]
+            assert args["producer"] == "v1" and args["behavior"] == p.V1_SHA256
+            assert args["lock"] == s.round1_lock(lock, sampler)
+            assert out == tmp_path / f"recordings/v1-{sampler}-0"
+            p.write_manifest(out / "index.json", indices[sampler])
+            collected.append(sampler)
+        else:
+            assert kind == "fit"
+            inputs = args["inputs"]
+            method = inputs["config"]["method"]
+            sampler = "flow-sde" if method in s.FLOW_METHODS else "euler"
+            assert inputs["recording"]["manifest_sha256"] == indices[sampler]["manifest_sha256"]
+            assert inputs["round1_pairing_sha256"] == pairing["sha256"]
+            assert args["assets"]["rollouts"] == str(tmp_path / f"recordings/v1-{sampler}-0/shards")
+            fitted.append(method)
+
+    obj.import_pool, obj.step = import_pool, step
+    assert asyncio.run(obj.prepare_seed(0)) == [(method, pool) for method in s.ANCHORS]
+    assert sorted(collected) == ["euler", "flow-sde"]
+    identity = s.read_sealed(tmp_path / "recordings/v1-flow-sde-0/stage1-identity.json")
+    pairing = s.read_sealed(tmp_path / "recordings/v1-euler-0/round1-pairing.json")
+    assert identity["seed"] == 0 and identity["settled_obs_mismatches"] == 4
+    assert pairing["stage1_identity_sha256"] == identity["sha256"]
+    for method in s.METHODS:
+        asyncio.run(obj.fit(method, 0, s.METHOD_RATES[method][0], 1))
+    assert fitted == list(s.METHODS)
 
 
 def test_stage2_worker_modules_defer_torch_and_numpy():
@@ -2184,12 +2297,14 @@ def test_800_start_power_and_cost_register_shared_collection_only_once():
         assert item["per_added_method"]["round1_collection_usd"] == 0
         assert item["added_methods_by_name_usd"]["ppo_dense"] == item["per_added_method_usd"]
         assert item["shared_euler_round1_usd"] == pytest.approx(6 * 800 * .00069 * 1.3)
+        assert item["shared_flow_round1_usd"] == pytest.approx(6 * 800 * .00069 * 1.3)
+        assert item["round1_sharing_savings_usd"] == pytest.approx(4 * 6 * 800 * .00069 * 1.3)
         assert item["round2_collection_usd"] == pytest.approx(48 * 800 * .00069 * 1.3)
         assert item["online_fits_usd"] == pytest.approx(96 * item["l4_seconds_per_round"] * .000288 * 1.3)
         assert item["pilot_practice_usd"] == pytest.approx((18 + 2) * 200 * .00056 * 1.3)
         assert item["additional_methods_usd"] == pytest.approx(item["shared_euler_round1_usd"]
                                                               + 4 * item["per_added_method_usd"])
-        assert item["total_usd"] == pytest.approx(132.01 if item is low else 164., abs=.03)
+        assert item["total_usd"] == pytest.approx(136.31 if item is low else 168.30, abs=.01)
     assert power.FINAL_STARTS == 800
     assert power.ALPHA == .05 / 6
     assert power.power(5.2, 800, .20, 1, 0.) == pytest.approx(.8, abs=.04)
@@ -2201,6 +2316,7 @@ def test_power_preflight_rejects_superseded_family_and_arm_count():
     power = import_module("experiments.05_comparison.stage2_power")
     report = power.report()
     validate(report)
-    for change in (dict(alpha=.01), dict(final_arms=41)):
+    for change in (dict(alpha=.01), dict(final_arms=41),
+                   dict(cost=[dict(row, shared_flow_round1_usd=0.) for row in report["cost"]])):
         with pytest.raises(ValueError, match="power report"):
             validate(report | change)

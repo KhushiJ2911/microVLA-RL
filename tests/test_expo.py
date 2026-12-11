@@ -471,15 +471,29 @@ def decision_env(tiny_euler, monkeypatch):
 
 
 def test_ppo_dense_round_two_recording_and_validator(tmp_path, decision_env, monkeypatch):
+    check_flow_recording(tmp_path, decision_env, monkeypatch, s.PPO_DENSE)
+
+
+def test_v1_flow_round_one_recording_and_validator(tmp_path, decision_env, monkeypatch):
+    check_flow_recording(tmp_path, decision_env, monkeypatch, "v1")
+
+
+def check_flow_recording(tmp_path, decision_env, monkeypatch, producer):
     from methods.recap import stage_recording
 
     policy, env, _ = decision_env
     jobs = [dict(suite=p.SUITE, task_id=0, init=["random", 42], max_steps=220, noise_seed=17 + i,
                  reset_seed=42, group_id="one", replica_id=i) for i in range(4)]
-    lock = p.seal_manifest(stage=2, protocol="stage2-round2-v1", jobs=jobs)
-    assert not any(j.get("_progress") for j in p.stage_collection_jobs(lock, "flow-sde", producer="ppo"))
-    jobs = p.stage_collection_jobs(lock, "flow-sde", producer=s.PPO_DENSE)
-    config = dict(lock_sha256=lock["sha256"], policy_spec="tiny:ema", sampler="flow-sde", producer=s.PPO_DENSE,
+    if producer == "v1":
+        monkeypatch.setattr(p, "V1_SHA256", policy.checkpoint_sha256)
+        monkeypatch.setattr(s, "EPISODES", 4)
+        pool = p.seal_manifest(seed=s.PILOT, jobs=jobs, round_one_group_ids=["one"])
+        lock = s.round1_lock(pool, "flow-sde")
+    else:
+        lock = p.seal_manifest(stage=2, protocol="stage2-round2-v1", jobs=jobs)
+        assert not any(j.get("_progress") for j in p.stage_collection_jobs(lock, "flow-sde", producer="ppo"))
+    jobs = p.stage_collection_jobs(lock, "flow-sde", producer=producer)
+    config = dict(lock_sha256=lock["sha256"], policy_spec="tiny:ema", sampler="flow-sde", producer=producer,
                   worker_source_sha256="a" * 64)
     p.write_manifest(tmp_path / "manifest.json", lock)
     p.write_manifest(tmp_path / "collection.json", config)
@@ -500,12 +514,17 @@ def test_ppo_dense_round_two_recording_and_validator(tmp_path, decision_env, mon
     def validate(**changes):
         (tmp_path / "results.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
         options = dict(collecting=True, behavior_sha256=policy.checkpoint_sha256, expected_sampler="flow-sde",
-                       expected_producer=s.PPO_DENSE)
+                       expected_producer=producer)
         return stage_recording(tmp_path, lock, **(options | changes))
 
-    episodes, receipt = validate()
+    pairing = []
+    episodes, receipt = validate(pairing_out=pairing)
     assert len(episodes) == 4 and receipt["progress_sha256"] == s.PROGRESS_SHA256
-    assert receipt["producer"] == s.PPO_DENSE
+    assert receipt["producer"] == producer
+    assert [row["chunks"] for row in pairing] == [[rollout.chunk_seed(job, i) for i in range(2)] for job in jobs]
+    if producer == "v1":
+        with pytest.raises(ValueError, match="pinned v1"):
+            validate(behavior_sha256="0" * 64)
     rows[0]["worker_source_sha256"] = "b" * 64
     with pytest.raises(ValueError, match="worker source"):
         validate()

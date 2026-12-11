@@ -194,12 +194,12 @@ def fit_config(method, seed, lr, round_number):
     return dict(settings | budget, method=method, seed=seed, lr=lr, round=round_number)
 
 
-def euler_round1(lock):
+def round1_lock(lock, sampler):
     selected = set(lock["round_one_group_ids"])
     jobs = [job for job in lock["jobs"] if job["group_id"] in selected]
     if len(selected) != EPISODES // 4 or len(jobs) != EPISODES or {j["group_id"] for j in jobs} != selected:
-        raise ValueError("Stage 2 Euler collection requires the original selected Stage 1 groups")
-    return p.seal_manifest(stage=2, protocol="stage2-round1-euler-v1", seed=lock["seed"],
+        raise ValueError("Stage 2 collection requires the original selected Stage 1 groups")
+    return p.seal_manifest(stage=2, protocol=p.STAGE2_ROUND1[sampler], seed=lock["seed"],
                            source_lock_sha256=lock["sha256"], jobs=jobs)
 
 

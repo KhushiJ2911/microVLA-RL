@@ -57,8 +57,8 @@ The pilot seed's pool and models are never used in the final analysis.
   - **Learning signal for GRPO/PPO:** 200 groups per round; phase-1 round 2 had 93 of 200 groups with mixed outcomes.
   - The comparison is therefore stated as **fixed budget: 1,600 episodes + 400 updates, identical for all methods**.
     Whether rankings change at other budgets is out of scope (a possible later scaling study).
-- **§1.3a Shared round 1 (user decision 2026-12-10).** Round 1 of any online method is collected by v1, so it is
-  identical in distribution for every method.
+- **§1.3a Shared round 1 (user decision 2026-12-10, recording reuse superseded by A9 S3s).**
+  Round 1 of any online method is collected by v1, so it is identical in distribution for every method.
   - **GRPO and PPO with a critic (Stage 2):** round 1 = the 200 preselected intact four-replica groups (20 per task)
     of that seed's Stage 1 pool. These are fixed by the lock RNG before any outcome is seen. Each method collects its
     own round 2 (800 episodes) with its own updated policy.
@@ -351,7 +351,7 @@ to 30 clips using the recorded MP4s, with zero additional Modal jobs.
 - `practice-starts-per-task: 10`
 
 - Stage 1 final test: **40 starts per task (N = 400)**, replacing 60.
-- Pools stay at 1,600 episodes per seed, because Stage 2 reuses them as its round 1.
+- Pools stay at 1,600 episodes per seed. A9 S3s retains the selected starts for Stage 2 and replaces episode reuse.
 - Power is recomputed for S = 7 and N = 400 and published in §3 before the pilot.
 - Stage 2+ size is decided by the user after the Stage 1 results.
 
@@ -548,7 +548,7 @@ remain required through `zero_update_bit_identical: true` on every training rece
 
 - Add PPO-dense under the same collection and update budgets, pilot learning-rate grid and gates as PPO.
   Record the settled initial bowl and plate heights, end-effector position, both object poses and both
-  finger-contact flags at decision boundaries in round two. Use the same geometry from the round-one pools.
+  finger-contact flags at decision boundaries in both the shared Stage 2 Flow-SDE recording and PPO-dense round two.
 - Pin `methods/progress.py` at SHA-256 `72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f`.
   For each policy decision add Φ(next) − Φ(current) to the sparse reward, with γ = 1 and Φ(end) = 0 on
   success, failure and timeout. This gives return success − Φ(current). Evaluation uses unshaped success.
@@ -570,9 +570,9 @@ retain their A9 admission.
 The unit of analysis is the seed. Use analysis seeds 0–4, seed 100 for the pilot and keep seeds 5–6 reserved.
 Initialize all Flow-SDE actors and their EMA from pinned v1. LIBERO-Spatial has ten tasks, a 220-step limit, replanning
 every five steps and a sparse binary success reward on the terminal decision. Reuse exactly the preselected
-`round_one_group_ids` from each seed's verified Stage 1 recording. Each round contains 20 starts per task,
+`round_one_group_ids` from each seed's verified Stage 1 lock. Each round contains 20 starts per task,
 four replicas per start and 800 complete episodes. All arms use all outcomes. The shared Flow-SDE round 1 counts as
-800 episodes for each actor and has zero new collection spend. For round 2, lock a fresh reset, replica and
+800 episodes for each actor and is collected once per seed in Stage 2. For round 2, lock a fresh reset, replica and
 noise schedule per seed and use it for every arm and pilot rate of that seed. Collect separately with each
 trial's round-1 EMA. Load those exact weights as both actor and EMA for round 2, with fresh AdamW moments.
 Each actor and each PPO critic use their own current-round data.
@@ -687,7 +687,7 @@ the full L4 allowance for each flagged fit. These are planning estimates in USD 
 | Stage 2 work | Units | Estimated USD |
 |---|---:|---:|
 | Preflight, gate recording, zero-step fits, sampler and pilot practice | six zero exports and two pilot waves | 5.67 |
-| Shared Stage 1 Flow-SDE round 1 | original recordings | 0.00 |
+| Shared v1 Flow-SDE round-1 collection in Stage 2 | 6 × 800 episodes | 4.31 |
 | Shared v1 Euler round-1 collection | 6 × 800 episodes | 4.31 |
 | Online round-2 collection | 48 × 800 episodes | 34.44 |
 | Online training | 96 L4 rounds | 32.71–64.70 |
@@ -695,11 +695,11 @@ the full L4 allowance for each flagged fit. These are planning estimates in USD 
 | Analysis-seed practice, including Stage 1 starts for the flagged arm | 6,500 episodes | 4.73 |
 | Final paired evaluation | 46 × 800 episodes | 35.81 |
 | Video and success-hold allowances | 1,840 candidate clips and practice/final hold checks | 7.60 |
-| Total | | approximately 132–164 |
+| Total | | approximately 136–168 |
 
 The final is about $42 including its hold and clip allowances. Dense recording overhead and production
-memory use with 46 arms remain unmeasured. Shared Euler round 1 saves about $8.61
-versus collecting separately for the three Euler learners. At 800 starts, each addition adds about $16.90–22.23
+memory use with 46 arms remain unmeasured. Sharing round 1 saves about $8.61 per sampler
+versus collecting separately for its three learners. At 800 starts, each addition adds about $16.90–22.23
 before the shared collection. A 10% evaluation slowdown for both EXPO families adds about $0.78 on the final
 episode line. These are planning estimates. Review measured worker time, memory and throughput after the first trials.
 
@@ -766,7 +766,8 @@ episode line. These are planning estimates. Review measured worker time, memory 
     per round, and 48 rollout decisions plus 16 common admitted demo frames per transaction. Round 1 uses the
     exact Stage 1 selected reset, replica and base-noise keys. Collect one shared v1 Euler recording per seed
     including the pilot for the three Euler learners, with intact images, FP32 prefixes, DSRL latent and joint
-    log density, full commands and counts, and within-episode successor keys. GRPO and both PPO variants reuse Flow-SDE.
+    log density, full commands and counts, and within-episode successor keys. GRPO and both PPO variants share
+    a fresh Stage 2 Flow-SDE recording under S3s.
     Every method and rate collects its own round 2 with its exact round-1 deployment. Train each round only on
     its own data. Every Euler transaction uses one Adam step with disjoint components, grad norm at most 1 for
     each, and all gradients evaluated against the same pre-step state. Keep likelihoods, Q and audit math in
@@ -797,3 +798,16 @@ episode line. These are planning estimates. Review measured worker time, memory 
     hashes and record winners. Reuse verified frozen bases and prefix caches when numerics match. Use one Euler
     solve per decision with four scalar Q scores for EXPO. Report measured p50/p95 latency, episode wall time,
     prefix/expert/head calls and each arm's share of billed worker-seconds. The added methods remain descriptive.
+
+**A9 S3s amendment (2026-12-12, Claude under user-delegated authority)**
+
+18. The pilot smoke stopped on a cross-environment settled-observation mismatch before online fitting.
+    For pilot 100 and seeds 0–4, collect both v1 samplers in the pinned Stage 2 environment. For Flow-SDE,
+    use the Stage 1 lock's exact selected jobs and sampler parameters, including all replicas and noise seeds.
+    Record pre-action geometry for PPO-dense. Share this recording across GRPO, PPO, PPO-dense and their rates.
+    Keep SFT-continue, RFT and `recap-dense (failed pre-registered gates)` on their original Stage 1 inputs.
+19. Require task, reset, replica, group, noise seed and settled pose to agree for every selected Stage 1
+    and Stage 2 Flow-SDE episode. Seal the per-seed observation mismatch count for information. Between
+    Stage 2 Flow-SDE and Euler, require both settled hashes and every lock-derived chunk key as before.
+    Preserve all gates, starts and per-learner budgets. The S3s estimate is about $0.69 × 6 ≈ $4 extra.
+    The planning table uses the existing `stage2_power.py` rate of $0.00069 × 1.3 per episode.

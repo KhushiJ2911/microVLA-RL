@@ -22,6 +22,8 @@ V1_SHA256 = "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0"
 STAGE_SEEDS = (100, *range(7))
 ANALYSIS_SEEDS = (0, 1, 2, 3, 4)
 STAGE_RNG = dict(practice=2026121001, final=2026121002, pools=2026121003)
+STAGE2_ROUND1 = {"euler": "stage2-round1-euler-v1", "flow-sde": "stage2-round1-flow-sde-v1"}
+STAGE2_GROUPED = (*STAGE2_ROUND1.values(), "stage2-round2-v1")
 PRACTICE_PER_TASK, FINAL_PER_TASK, POOL_PER_TASK, ROUND_ONE_PER_TASK = 20, 40, 40, 20
 STAGE_AUDIT_PER_TASK = 4
 RECAP_VARIANTS = ("recap", "recap-dense", "recap-time-potential")
@@ -305,18 +307,26 @@ def stage_sde_settings():
     return dict(FLOW_SDE, times=list(FLOW_SDE["times"]))
 
 
+def stage_records_progress(protocol, producer):
+    """Both shared Flow-SDE pools need geometry, even for the sparse learners."""
+    return protocol in ("stage1-pool-v1", STAGE2_ROUND1["flow-sde"]) or producer == "ppo-dense"
+
+
 def stage_collection_jobs(manifest, sampler, *, producer=None):
     settings = {"euler": {}, "flow-sde": {"sde": stage_sde_settings()}}
     if sampler not in settings:
         raise ValueError("Expected euler or flow-sde")
-    pool = manifest.get("protocol") == "stage1-pool-v1"
-    dense = producer == "ppo-dense"
-    if dense and (manifest.get("protocol") != "stage2-round2-v1" or sampler != "flow-sde"):
+    protocol = manifest.get("protocol")
+    pool = protocol == "stage1-pool-v1"
+    if protocol in STAGE2_ROUND1.values() and (protocol != STAGE2_ROUND1[sampler] or producer not in (None, "v1")):
+        raise ValueError("Stage 2 round one requires v1 and the locked sampler")
+    if producer == "ppo-dense" and (protocol != "stage2-round2-v1" or sampler != "flow-sde"):
         raise ValueError("PPO-dense collection requires round-two Flow-SDE")
     pilot = pool and manifest["seed"] == STAGE_SEEDS[0]
-    stage2_grouped = manifest.get("protocol") in ("stage2-round1-euler-v1", "stage2-round2-v1")
+    stage2_grouped = protocol in STAGE2_GROUPED
+    progress = stage_records_progress(protocol, producer)
     return [dict(job, _stage_record=True, **settings[sampler],
-                 **({"_progress": True} if pool or dense else {}),
+                 **({"_progress": True} if progress else {}),
                  **({"_verify_noise": True} if stage2_grouped else {}),
                  **({"_stage2_euler": True, "record_images": True} if stage2_grouped and sampler == "euler" else {}),
                  **({"_failure_video": True, "video": True} if pilot else {})) for job in manifest["jobs"]]

@@ -189,8 +189,9 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
     if config["lock_sha256"] != locked["sha256"] or not spec.startswith(
             ("tiny:", "stage2-euler:") if stage2 else "tiny:"):
         raise ValueError("Stage 1 collection config disagrees with its lock")
-    grouped = locked["protocol"] in (("stage2-round1-euler-v1", "stage2-round2-v1") if stage2 else ("stage1-pool-v1",))
+    grouped = locked["protocol"] in (protocols.STAGE2_GROUPED if stage2 else ("stage1-pool-v1",))
     behavior = behavior_sha256 if stage2 else protocols.V1_SHA256
+    shaped = protocols.stage_records_progress(locked["protocol"], expected_producer)
     progress_digest = progress.version_sha256()
     # A9. Reconstruct the exact collection flags from the requested producer.
     if stage2:
@@ -198,7 +199,10 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
 
         if not expected_producer or config.get("producer") != expected_producer:
             raise ValueError("Stage 2 collection differs from the requested producer")
-        if expected_producer == s.PPO_DENSE and (progress_digest != s.PROGRESS_SHA256 or not spec.startswith("tiny:")):
+        if locked["protocol"] in protocols.STAGE2_ROUND1.values() and (
+                expected_producer != "v1" or behavior != protocols.V1_SHA256):
+            raise ValueError("Stage 2 round one requires the pinned v1 producer")
+        if shaped and (progress_digest != s.PROGRESS_SHA256 or not spec.startswith("tiny:")):
             raise ValueError("PPO-dense requires the pinned progress implementation and TinyVLA")
     if stage2 and sampler != (expected_sampler or ("flow-sde" if grouped else "euler")):
         raise ValueError("Stage 2 recording requires its locked sampler")
@@ -225,7 +229,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
             raise ValueError(f"Stage 2 collection worker source disagrees with preflight in {folder}")
         if stage2 and spec.startswith("stage2-euler:") and row.get("policy") != config.get("producer"):
             raise ValueError(f"Stage 2 Euler worker policy differs from the recorded producer in {folder}")
-        if stage2 and expected_producer == s.PPO_DENSE and row.get("policy") != "tiny":
+        if stage2 and shaped and row.get("policy") != "tiny":
             raise ValueError(f"PPO-dense requires the TinyVLA producer in {folder}")
         if row.get("device") != "cpu":
             raise ValueError(f"Stage 1 collection requires a recorded CPU device in {folder}")
@@ -317,7 +321,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                        modal_cost=sum(row.get("modal_cost", 0.) for row in rows.values())) if stage2
                   else dict(base_sha256=protocols.V1_SHA256, progress_sha256=progress_digest))
     if stage2 and grouped:
-        if expected_producer == s.PPO_DENSE:
+        if shaped:
             provenance["progress_sha256"] = progress_digest
         provenance["pairing"] = sorted([
             dict(task=job["task_id"], reset=job["reset_seed"], replica=job["replica_id"],

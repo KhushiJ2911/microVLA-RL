@@ -99,7 +99,7 @@ def verify_stage1_snapshot(root, locks, selection):
 
 
 def recording_index(episodes, receipt, lock):
-    shaped = lock["protocol"] == "stage1-pool-v1" or receipt.get("producer") == s.PPO_DENSE
+    shaped = p.stage_records_progress(lock["protocol"], receipt.get("producer"))
     if shaped and receipt.get("progress_sha256") != s.PROGRESS_SHA256:
         raise ValueError("Recording lacks the pinned PPO-dense progress digest")
     groups = Counter((ep.task, ep.reset) for ep in episodes)
@@ -131,7 +131,7 @@ def round1_index(directory, lock):
     directory = input_path(directory)
     for name in ("manifest.json", "collection.json", "results.jsonl", "collection-manifest.json", "shards", "videos"):
         input_path(directory / name)
-    # Validate the full Stage 1 pool, then expose only the locked half to the Flow-SDE learners.
+    # The selected half is an identity reference. Offline lineage uses the full pool receipt.
     authorized = set(lock["round_one_group_ids"])
     starts = {(job["task_id"], job["reset_seed"]) for job in lock["jobs"] if job["group_id"] in authorized}
     for line in (directory / "results.jsonl").read_bytes().splitlines():
@@ -148,10 +148,37 @@ def round1_index(directory, lock):
     return p.seal_manifest(**dict(index, pairing=selected, pairing_sha256=p.manifest_sha256(dict(pairing=selected))))
 
 
+def round1_job_identity(job):
+    return dict(task=job["task_id"], reset=job["reset_seed"], replica=job["replica_id"],
+                group=job["group_id"], noise_seed=job["noise_seed"])
+
+
+def round1_identity(pool, flow, lock):
+    """Compare the two Flow-SDE environments before pairing the Stage 2 samplers."""
+    expected = s.round1_lock(lock, "flow-sde")
+    if (pool["manifest_sha256"] != lock["sha256"] or flow["manifest_sha256"] != expected["sha256"]
+            or flow.get("producer") != "v1" or any(
+                index["sampler"] != "flow-sde" or index["behavior_sha256"] != p.V1_SHA256
+                or index.get("progress_sha256") != s.PROGRESS_SHA256 or index["episodes"] != s.EPISODES
+                for index in (pool, flow))):
+        raise ValueError("Round-one Flow-SDE recordings disagree with the selected Stage 1 pool")
+    mismatches = 0
+    for job, old, new in zip(expected["jobs"], pool["pairing"], flow["pairing"], strict=True):
+        identity = round1_job_identity(job)
+        if (any(row.get(key) != value for row in (old, new) for key, value in identity.items())
+                or any(not stage_evidence.is_digest(row.get(field)) for row in (old, new) for field in SETTLED_FIELDS)
+                or old["settled_pose_sha256"] != new["settled_pose_sha256"]):
+            raise ValueError(f"Round-one Flow-SDE identity or settled pose disagrees for {identity}")
+        mismatches += old["settled_obs_sha256"] != new["settled_obs_sha256"]
+    return p.seal_manifest(seed=lock["seed"], stage1_lock_sha256=lock["sha256"], pool_sha256=pool["sha256"],
+                           flow_sha256=flow["sha256"], replicas=len(expected["jobs"]), settled_obs_mismatches=mismatches)
+
+
 def round1_pairing(flow, euler, lock):
     """Both shard validators authenticate all realized chunk keys, including unequal tails."""
-    expected = s.euler_round1(lock)
-    if (flow["manifest_sha256"] != lock["sha256"] or flow["sampler"] != "flow-sde"
+    expected = s.round1_lock(lock, "euler")
+    if (flow["manifest_sha256"] != s.round1_lock(lock, "flow-sde")["sha256"]
+            or flow["sampler"] != "flow-sde" or flow.get("producer") != "v1"
             or euler["manifest_sha256"] != expected["sha256"] or euler["sampler"] != "euler"
             or euler["producer"] != "v1" or flow["behavior_sha256"] != p.V1_SHA256
             or euler["behavior_sha256"] != p.V1_SHA256 or any(
@@ -160,8 +187,7 @@ def round1_pairing(flow, euler, lock):
         raise ValueError("Round-one recordings disagree with the selected Stage 1 pool")
     compared = []
     for job, left, right in zip(expected["jobs"], flow["pairing"], euler["pairing"], strict=True):
-        identity = dict(task=job["task_id"], reset=job["reset_seed"], replica=job["replica_id"],
-                        group=job["group_id"], noise_seed=job["noise_seed"])
+        identity = round1_job_identity(job)
         common = min(len(left["chunks"]), len(right["chunks"]))
         if (not common or any(row.get(key) != value for row in (left, right) for key, value in identity.items())
                 or any(not stage_evidence.is_digest(left[field]) or left[field] != right[field]
@@ -245,15 +271,20 @@ def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers, sou
     source_sha256 = source_tree_hash(manifest=source_files)
     if s.digest(checkpoint) != behavior:
         raise ValueError("Stage 2 collection checkpoint differs from locked behavior")
-    if producer not in ("v1", *s.METHODS) or sampler != ("flow-sde" if producer in s.FLOW_METHODS else "euler"):
+    protocol = locked["protocol"]
+    round1 = protocol in p.STAGE2_ROUND1.values()
+    if round1:
+        if producer != "v1" or behavior != p.V1_SHA256 or protocol != p.STAGE2_ROUND1.get(sampler):
+            raise ValueError("Stage 2 round one requires pinned v1 and the locked sampler")
+    elif producer not in ("v1", *s.METHODS) or sampler != ("flow-sde" if producer in s.FLOW_METHODS else "euler"):
         raise ValueError("Stage 2 collection producer and sampler disagree")
-    if producer == s.PPO_DENSE:
+    if p.stage_records_progress(protocol, producer):
         from methods.progress import version_sha256
 
         if version_sha256() != s.PROGRESS_SHA256:
             raise ValueError("PPO-dense requires the pinned progress source before collection")
     spec = tiny_policy_spec("stage2-euler" if producer in s.EULER_METHODS else "tiny", checkpoint)
-    grouped = locked["protocol"] in ("stage2-round1-euler-v1", "stage2-round2-v1")
+    grouped = protocol in p.STAGE2_GROUPED
     exact = ExactGroups(out) if grouped else None
     jobs = p.stage_collection_jobs(locked, sampler, producer=producer)
     config = RolloutConfig()
@@ -268,7 +299,7 @@ def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers, sou
                           expected_sha256=behavior, exact=exact, source_files=source_files)
         if exact is not None:
             exact.recover(results, complete=True)
-        pairing = [] if locked["protocol"] == "stage2-round1-euler-v1" else None
+        pairing = [] if round1 else None
         episodes, receipt = stage_recording(out, locked, collecting=not results.completed, pairing_out=pairing,
                                            worker_signature=_worker_signature(config), behavior_sha256=behavior,
                                            expected_sampler=sampler, expected_producer=producer)
