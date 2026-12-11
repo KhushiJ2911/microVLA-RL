@@ -591,3 +591,4 @@ and independent review remain pending.
 - Power (A9, 800 starts, 5 seeds, Holm 6 at α=.05 → first threshold .0083): MDE80 5.2 pp at τ=1, 7.0 pp at τ=2; power at 4 pp 0.56 (τ=1).
 - Cost model (800 starts, 46 arms): $132.01 (910 L4-s/round) to $164.00 (1800 L4-s cap). Project spend before Stage 2 ≈ $24.93 (+ ~$0.1 tests/preflight). Within the $210 project cap.
 - Preflight attempts 1–4 archived in ../stage2-failures/ (env pin, EMA rounding-order fixture, required-list IDs, legacy ledger) — all fixed in code (S3n–S3r) and reviewed.
+- Full suite on frozen ab44762 (Modal, $0.15, 35.6 min): 601 passed, 1 skipped (legacy phase-1 checkpoint libero_tiny_v3 not mounted; unrelated), 3 failed = the EMA rounding-order fixtures later fixed in S3q (cf573d0 chain). No Stage 1 regressions.
