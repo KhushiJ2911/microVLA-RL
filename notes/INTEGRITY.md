@@ -12,3 +12,5 @@
 Claude reported the whole Modal workspace meter as "our spend" ($49–53) and later a loose "$60–85". Per-app billing (`modal billing report`, hourly since 2026-12-08, `microvla-s1-*`): Stage 1 ≈ $24.93. Earlier project work (2026-11-15 to 12-07, daily report, `microvla-*`): ≈ $33.30. Project total ≈ $58. The cap stops on 2026-12-11 were caused by other projects' spend (`sob-*`) counting in the workspace meter; the Stage 2 spend guard is being changed to count only `microvla-*` apps.
 
 User decision (2026-12-12): this project's spend counts `microvla-*` apps from 2026-12-08 (Stage 1 onward) only; earlier work is a different project. Project spend so far ≈ $24.93 (hourly per-app report). Cap for the combined run: $210 on this basis.
+
+Standing approval (user, 2026-12-12): small safety/fairness tests or diagnostics of ~$1–3 each may run without waiting for the user (including overnight), within the $210 cap; each is logged in notes/research_log.md with purpose and actual cost.
