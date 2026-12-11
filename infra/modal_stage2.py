@@ -19,10 +19,11 @@ RATE = GPU_RATES["L4"] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
 MODULES = (
     "infra.modal_stage2", "infra.modal_sft", "infra.spend", "infra.modal_app",
     "core.common", "core.envs", "core.policies", "core.protocols", "core.replay",
-    "core.rollout", "core.stage2_evidence", "core.stage2_layout", "core.stage2_protocol",
+    "core.rollout", "core.stage2_evidence", "core.stage2_layout", "core.stage2_protocol", "core.stage2_euler_data",
     "core.stage_evidence", "core.stage_exclusions", "core.stage_layout", "core.update_audit", "core.value",
     "methods.awr", "methods.grpo", "methods.ppo", "methods.progress", "methods.recap", "methods.recap_policy",
-    "methods.rft", "methods.sft", "methods.stage2_online",
+    "methods.rft", "methods.sft", "methods.stage2_online", "methods.dsrl", "methods.expo",
+    "methods.stage2_euler_policy", "methods.stage2_euler_train",
 )
 
 
@@ -75,7 +76,7 @@ def training_image_for(inputs, assets):
              .add_local_python_source(*MODULES))
     for path in MICROVLA_REFERENCE_SOURCES:
         image = image.add_local_file(root / path, f"/opt/microvla/{path}")
-    for key in ("v1.pt", "actor.pt", "gate.npz"):
+    for key in ("v1.pt", "actor.pt", "gate.npz", "gate-keys.json"):
         image = image.add_local_file(assets[key], str(ASSETS / key))
     if inputs["recording"]:
         names = set(inputs["recording"]["shards"])

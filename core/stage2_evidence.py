@@ -47,6 +47,25 @@ def behavior_identity(config, behavior_sha, actor_sha, recording, parent):
             or round_number == 2 and parent["inputs"]["config"] != dict(config, round=1)):
         raise GateError("Stage 2 behavior and initialization identity disagree",
                         actor_sha256=actor_sha, behavior_sha256=behavior_sha, expected_sha256=expected)
+    if config["method"] in s.EULER_METHODS:
+        producer = config["method"] if round_number == 2 else "v1"
+        if recording.get("sampler") != "euler" or recording.get("producer") != producer:
+            raise GateError("Euler learner requires the locked Euler recording and its true producer")
+
+
+def euler_replay_gate(evidence, inputs):
+    config, recording = inputs["config"], inputs["recording"]
+    counts = evidence.get("task_counts", {})
+    n = evidence.get("checked_decisions")
+    ratio, kl = (evidence.get(key) for key in ("ratio_max_error", "kl_max"))
+    if (evidence.get("sha256") != p.manifest_sha256(evidence)
+            or evidence.get("method") != config["method"]
+            or any(evidence.get(key) != recording.get(key) for key in ("behavior_sha256", "recording_sha256", "producer"))
+            or evidence.get("actions_and_commands_replayed") is not True
+            or not integer(n, minimum=512) or set(counts) != set(map(str, p.TASKS))
+            or any(not integer(value, minimum=1) for value in counts.values()) or sum(counts.values()) != n
+            or not measured(ratio) or not 0 <= ratio <= 1e-3 or not measured(kl) or not 0 <= kl <= 1e-6):
+        raise GateError("Stage 2 Euler compatibility or collecting-policy replay failed", replay=evidence)
 
 
 def exact_budget(metrics, *, previous_seconds=0.):
@@ -94,16 +113,37 @@ def admitted_round(receipt, expected, *, parent=None):
             or metrics["demo_episode_ids"] != expected["demos"]["demo_episode_ids"]
             or metrics["demo_cache_admission"] != expected["demos"]["demo_cache_admission"]
             or not stage_evidence.is_digest(receipt.get("checkpoint_sha256"))
-            or not stage_evidence.is_digest(expected["gate_pack_sha256"])):
+            or not stage_evidence.is_digest(expected["gate_pack_sha256"])
+            or not stage_evidence.is_digest(expected.get("gate_keys_sha256"))
+            or initialization.get("gate_keys_sha256") != expected["gate_keys_sha256"]):
         raise GateError("Stage 2 checkpoint, demo or gate pack lineage disagrees")
     if expected["recording"]["episodes"] != s.EPISODES:
         raise GateError("Stage 2 requires all 800 complete training episodes")
-    check_replay_gate(metrics["replay"])
+    euler = config["method"] in s.EULER_METHODS
+    if euler:
+        euler_replay_gate(metrics["replay"], expected)
+        if (initialization["initialized_components"] != metrics["replay"]["components"]
+                or set(metrics["deployment_components"]) != set(initialization["initialized_components"])
+                or any(not stage_evidence.is_digest(value) for value in metrics["deployment_components"].values())
+                or (config["round"] == 2 and initialization["initialized_components"] != parent["metrics"]["deployment_components"])):
+            raise GateError("Stage 2 Euler component, replay or gate-key lineage changed")
+        if config["round"] and (metrics["movement"].get("frozen_base_tensors_identical") is not True
+                or not measured(metrics["movement"].get("ema", {}).get("parent_delta"))
+                or metrics["movement"]["ema"]["parent_delta"] <= 0
+                or (config["method"] == "expo-ft" and not integer(metrics["movement"].get("changed_expert_tensors"), minimum=1))):
+            raise GateError("Stage 2 Euler frozen tensors or action expert movement failed")
+        if config["round"] and config["method"] == "dsrl":
+            audit = metrics.get("training_likelihood_replay", {})
+            if any(not measured(audit.get(key)) or not 0 <= audit[key] <= maximum
+                   for key, maximum in (("ratio_max_error", 1e-3), ("kl_max", 1e-6))):
+                raise GateError("Stage 2 worker DSRL likelihood replay failed")
+    else:
+        check_replay_gate(metrics["replay"])
     if (not stage_evidence.is_digest(metrics.get("audit_decision_indices_sha256"))
             or metrics["decisions"] != expected["recording"]["decisions"]):
         raise GateError("Stage 2 round audit is missing decision lineage")
-    if config["method"] == "grpo" and (metrics["mixed_groups"] < 50 or metrics["mixed_tasks"] < 6):
-        raise GateError("GRPO requires at least 50 mixed groups across six tasks", mixed_groups=metrics["mixed_groups"],
+    if config["method"] in ("grpo", "dsrl") and (metrics["mixed_groups"] < 50 or metrics["mixed_tasks"] < 6):
+        raise GateError("Grouped advantages require at least 50 mixed groups across six tasks", mixed_groups=metrics["mixed_groups"],
                         mixed_tasks=metrics["mixed_tasks"])
     if config["method"] == "ppo":
         critic = metrics["critic"]
@@ -131,11 +171,14 @@ def admitted_round(receipt, expected, *, parent=None):
         if (metrics.get("accepted_steps") != 0 or metrics.get("attempted_steps") != 0
                 or metrics.get("gpu") != "L4" or not measured(metrics.get("gpu_seconds"))
                 or not 0 < metrics["gpu_seconds"] <= s.ZERO_SECONDS
+                or (euler and metrics["deployment_components"] != initialization["initialized_components"])
                 or initialization["initialized_weights_sha256"] != metrics["movement"]["deployed_weights_sha256"]):
             raise GateError("Stage 2 zero-step export differs from the initialized actor or its compute budget")
         return
     previous_seconds = 0. if parent is None else parent["metrics"]["gpu_seconds"]
     exact_budget(metrics, previous_seconds=previous_seconds)
+    if euler:
+        euler_component_budget(metrics, config)
     if metrics["cumulative_gpu_seconds"] != previous_seconds + metrics["gpu_seconds"]:
         raise GateError("Stage 2 cumulative worker time disagrees with its linked round receipts")
     events = metrics["updates"]
@@ -145,6 +188,31 @@ def admitted_round(receipt, expected, *, parent=None):
             or (i < s.STEPS and ev["kl"] >= s.SETTINGS["kl_target"])
             for i, ev in enumerate(events, 1))):
         raise GateError("Stage 2 candidate audit evidence disagrees with the admitted step count")
+    if euler:
+        components = set(config["components"])
+        if any(set(event.get("component_seconds", {})) != components
+               or set(event.get("component_grad_norm", {})) != components
+               or event.get("accepted_steps") != event["step"]
+               or any(not measured(value) or value < 0 for field in ("component_seconds", "component_grad_norm")
+                      for value in event[field].values()) for event in events):
+            raise GateError("Stage 2 Euler transaction journal is missing component evidence")
+        if any(metrics["component_seconds"][name] != sum(event["component_seconds"][name] for event in events)
+               for name in components):
+            raise GateError("Stage 2 Euler component timings disagree with the transaction journal")
+
+
+def euler_component_budget(metrics, config):
+    components = set(config["components"])
+    unique, passes = (metrics.get(key) for key in ("unique_decisions", "effective_passes"))
+    if (metrics.get("component_steps") != dict.fromkeys(components, s.STEPS)
+            or set(metrics.get("component_seconds", {})) != components
+            or any(not measured(value) or not 0 < value <= metrics["gpu_seconds"]
+                   for value in metrics["component_seconds"].values())
+            or not integer(metrics.get("unique_demo_frames"), minimum=1)
+            or not integer(unique, minimum=1) or unique > min(metrics["decisions"], metrics["rollout_draws"])
+            or passes != metrics["rollout_draws"] / metrics["decisions"]
+            or (config["method"] == "dsrl" and (unique != s.STEPS * s.ROLLOUT_BATCH or not 0 < passes <= 1))):
+        raise GateError("Stage 2 Euler component or one-pass budget disagrees with the accepted transactions")
 
 
 def check_initialization(evidence, method):
@@ -153,6 +221,12 @@ def check_initialization(evidence, method):
             or evidence.get("actions_bit_identical") is not True):
         raise GateError("Stage 2 method initialization changed the actor weights, actions or commands",
                         initialization=evidence)
+    if method in s.EULER_METHODS:
+        components = evidence.get("initialized_components", {})
+        expected = {"base", "actor"} if method == "dsrl" else {"base", "actor", "twin_q", "target_q"}
+        if (set(components) != expected or components != evidence.get("reference_components")
+                or components["base"] != after or any(not stage_evidence.is_digest(value) for value in components.values())):
+            raise GateError("Stage 2 Euler initialization changed auxiliary tensors", initialization=evidence)
 
 
 def zero_parity(summary, reference, candidate):
@@ -215,6 +289,16 @@ def repeated_baseline(waves, summaries, expected=200):
     return dict(starts=expected, successes=totals, discordant_starts=table["only_a"] + table["only_b"], table=table)
 
 
+def select_learning_rates(trials):
+    expected = {(method, lr) for method, rates in s.METHOD_RATES.items() for lr in rates}
+    if (len(trials) != len(expected) or {(row["method"], row["lr"]) for row in trials} != expected
+            or any(row["starts"] != 200 or row.get("passed") is not True
+                   or not integer(row["successes"]) or row["successes"] > 200 for row in trials)):
+        raise GateError("Stage 2 selection requires all 15 qualifying locked pilot trials")
+    return {method: min((row for row in trials if row["method"] == method),
+                        key=lambda row: (-row["successes"], row["lr"]))["lr"] for method in s.METHODS}
+
+
 def dense_practice(summary, arm):
     ref, good, bad = (summary["arms"][key]["successes"] for key in ("v1", arm, arm + ":bad"))
     n = summary["planned_starts"]
@@ -225,7 +309,7 @@ def dense_practice(summary, arm):
 def final_admission(arms, practices):
     by_arm = {arm["arm"]: arm for arm in arms}
     if len(by_arm) != len(arms) or set(by_arm) != set(s.FINAL_ARMS) or by_arm["v1"]["sha256"] != p.V1_SHA256:
-        raise GateError("Stage 2 final requires v1 and all 25 seeded arms, including all Stage 1 anchors")
+        raise GateError("Stage 2 final requires v1 and all 40 seeded arms, including all Stage 1 anchors")
     if set(practices or {}) != set(s.SEEDS):
         raise GateError("Stage 2 final requires every analysis practice receipt")
     for seed, summary in practices.items():
@@ -238,6 +322,13 @@ def final_admission(arms, practices):
                 continue
             if not stage_evidence.is_digest(arm["sha256"]) or not stage_evidence.is_digest(arm["training_sha256"]):
                 raise GateError("Stage 2 final arm is missing checkpoint or training evidence", arm=label)
+            method = label.partition(":")[0]
+            if method in s.EULER_METHODS:
+                hashes = arm.get("bundle_components", {})
+                components = {"base", "actor"} if method == "dsrl" else {"base", "actor", "twin_q", "target_q"}
+                if (arm.get("method") != method or set(hashes) != components
+                        or any(not stage_evidence.is_digest(value) for value in hashes.values())):
+                    raise GateError("Stage 2 final Euler arm is missing deployment component evidence", arm=label)
             if label.partition(":")[0] in s.ANCHORS and (
                     not arm.get("stage1") or any(not stage_evidence.is_digest(arm["stage1"].get(key)) for key in (
                         "selection_sha256", "pool_sha256", "demo_pack_sha256", "practice_sha256", "gate_sha256"))):

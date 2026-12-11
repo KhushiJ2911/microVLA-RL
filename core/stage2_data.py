@@ -33,6 +33,7 @@ def recording_index(episodes, receipt, lock):
     return p.seal_manifest(
         manifest_sha256=lock["sha256"], recording_sha256=receipt["sha256"], sampler=receipt["sampler"],
         behavior_sha256=episodes[0].behavior, episodes=len(episodes), decisions=sum(ep.decisions for ep in episodes),
+        **({"producer": receipt["producer"]} if "producer" in receipt else {}),
         shards={name: receipt["shard_sha256"][name] for name in names},
         resets={Path(ep.shard).name: ep.reset for ep in episodes}, shard_order=names,
         pairing_sha256=p.manifest_sha256(dict(pairing=receipt["pairing"])) if "pairing" in receipt else None,
@@ -90,22 +91,24 @@ def verify_collection_pairing(indexes):
         raise ValueError("Stage 2 round-2 trials disagree on locked settled hashes or noise identity")
 
 
-def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers):
+def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers, producer="v1", sampler="euler"):
     from infra.modal_app import RolloutConfig, _worker_signature, collect_modal
     from core.stage2_collection import ExactGroups
 
     if s.digest(checkpoint) != behavior:
         raise ValueError("Stage 2 collection checkpoint differs from locked behavior")
-    spec = tiny_policy_spec("tiny", checkpoint)
-    grouped = locked["protocol"] == "stage2-round2-v1"
+    if producer not in ("v1", *s.METHODS) or sampler != ("flow-sde" if producer in s.FLOW_METHODS else "euler"):
+        raise ValueError("Stage 2 collection producer and sampler disagree")
+    spec = tiny_policy_spec("stage2-euler" if producer in s.EULER_METHODS else "tiny", checkpoint)
+    grouped = locked["protocol"] in ("stage2-round1-euler-v1", "stage2-round2-v1")
     exact = ExactGroups(out) if grouped else None
-    sampler = "flow-sde" if grouped else "euler"
     jobs = p.stage_collection_jobs(locked, sampler)
     config = RolloutConfig()
     receipt_path = out / "collection-manifest.json"
     with Results(out, completion_path=receipt_path) as results:
         p.write_manifest(out / "manifest.json", locked)
-        p.write_manifest(out / "collection.json", dict(lock_sha256=locked["sha256"], sampler=sampler, policy_spec=spec))
+        p.write_manifest(out / "collection.json", dict(lock_sha256=locked["sha256"], sampler=sampler, policy_spec=spec,
+                                                       producer=producer))
         if not results.completed:
             collect_modal(results, spec, jobs, record=True, shard_size=4, config=config,
                           spend_cap=spend_cap, max_containers=max_containers, original=True,
@@ -113,7 +116,8 @@ def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers):
         if exact is not None:
             exact.recover(results, complete=True)
         episodes, receipt = stage_recording(out, locked, collecting=not results.completed,
-                                           worker_signature=_worker_signature(config), behavior_sha256=behavior)
+                                           worker_signature=_worker_signature(config), behavior_sha256=behavior,
+                                           expected_sampler=sampler)
         if grouped:
             p.write_manifest(out / "index.json", recording_index(episodes, receipt, locked))
             retained = {name: sum(path.stat().st_size for path in (out / name).rglob("*") if path.is_file())
@@ -125,13 +129,17 @@ def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers):
                                                                  bytes_by_directory=retained))
         else:
             gate_path = out / "gate.npz"
-            if not gate_path.exists():
+            key_path = out / "gate-keys.json"
+            if not gate_path.exists() or not key_path.exists():
                 # A small permanent gate pack, written atomically independently of the rollouts.
                 with TemporaryDirectory(dir=out) as tmp:
                     packed = Path(tmp) / "gate.npz"
-                    pack_gate_decisions(episodes, packed)
+                    keys = Path(tmp) / key_path.name
+                    pack_gate_decisions(episodes, packed, key_path=keys)
+                    keys.replace(key_path)
                     packed.replace(gate_path)
             p.write_manifest(out / "gate.json", p.seal_manifest(gate_pack_sha256=s.digest(gate_path),
+                                                               gate_keys_sha256=s.digest(key_path),
                                                                gate_recording_sha256=receipt["sha256"]))
         p.write_manifest(receipt_path, receipt)
     return receipt

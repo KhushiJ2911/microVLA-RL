@@ -22,7 +22,7 @@ add_microvla_to_path()
 FLOW_SDE = dict(sigma_scale=0.3, times=tuple(i / 10 for i in range(1, 10)))
 SDE_FIELDS = ("x", "y", "mu_old", "s2", "logp_old", "t_index")
 RECAP_SPECS = ("recap:", "recap-bad:")
-TINY_SPECS = ("tiny:", *RECAP_SPECS, "recap-legacy:")
+TINY_SPECS = ("tiny:", *RECAP_SPECS, "recap-legacy:", "stage2-euler:")
 
 
 def tiny_spec_parts(spec):
@@ -323,9 +323,14 @@ class TinyVLA(Policy):
     @torch.no_grad()
     def features(self, batch):
         """Mean-pool final prefix states for image, instruction and state tokens, excluding padding."""
+        return self.feature_cache(batch)[0]
+
+    @torch.no_grad()
+    def feature_cache(self, batch):
         inputs = batch["images"], batch["state"], batch["tokens"]
         if not self.model.layers:
             hidden, valid = self.model.embed_prefix(*inputs)
+            cache = self.model.prefix_cache(*inputs)
         else:
             # microVLA's prefix pass returns KV caches; capture the final hidden states from that pass.
             hidden = None
@@ -335,8 +340,21 @@ class TinyVLA(Policy):
                 hidden = output[0]
 
             with self.model.layers[-1].register_forward_hook(capture):
-                _, valid = self.model.prefix_cache(*inputs)
-        return hidden.float().masked_fill(~valid[..., None], 0).sum(dim=1) / valid.sum(dim=1, keepdim=True)
+                cache = self.model.prefix_cache(*inputs)
+                _, valid = cache
+        pooled = hidden.float().masked_fill(~valid[..., None], 0).sum(dim=1) / valid.sum(dim=1, keepdim=True)
+        return pooled, cache
+
+    def euler_from_cache(self, noise, cache):
+        """Euler decode with a detached observation cache and a differentiable input latent."""
+        x = noise.to(self.device)
+        for step in range(self.flow_steps):
+            clock = x.new_full((len(x),), 1 - step / self.flow_steps)
+            x = x - self.model.cached_velocity(x, clock, *cache) / self.flow_steps
+        return x
+
+    def commands(self, proposal):
+        return self.env_post({"action": self.adapter.postprocess(proposal)})["action"]
 
     def loss(self, batch_with_actions, reduction="none"):
         batch = batch_with_actions
@@ -617,10 +635,14 @@ class DSRLPolicy(Policy):
         return (proposal, actions, transition) if record else (proposal, actions)
 
 
-def load_policy(spec, device, *, base_sha256=None):
+def load_policy(spec, device, *, base_sha256=None, shared_base=None):
     kind, sep, source = spec.partition(":")
     if sep and source and kind == "tiny":
         return TinyVLA.load(source, device)
+    if sep and source and kind == "stage2-euler":
+        from methods.stage2_euler_policy import EulerPolicy
+
+        return EulerPolicy.load(source, device, shared_base=shared_base)
     if sep and source and kind in ("recap", "recap-bad", "recap-legacy"):
         from methods.recap_policy import BAD, LegacyRecapVLA, RecapVLA
 

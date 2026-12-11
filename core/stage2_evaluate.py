@@ -3,17 +3,35 @@ from collections import Counter
 from hashlib import sha256
 import json
 
+import numpy as np
+
 from core import protocols as p, stage2_evidence as gates, stage2_protocol as s, stage_audit
 from core.evaluate import stage_void_reasons, summarize_episodes
 from core.policies import tiny_spec_parts
-from core.rollout import Results, atomic_bytes, job_key, pending_evaluation
+from core.rollout import Results, atomic_bytes, chunk_seed, edit_draw, edit_seed, job_key, pending_evaluation
 
 
 AUDIT_METHODS = s.SEEDED_METHODS
+NOISE_STREAMS = dict(base="historical-singleton-chunk-seed", edit="stage2-edit-v1")
 
 
 def start_key(row):
     return row["task_id"], row["init"][1]
+
+
+def pairing_reasons(rows, job):
+    reasons = stage_void_reasons(rows)
+    expo = [row for row in rows if row["method"] in ("expo", "expo-ft")]
+    expected = [sha256(edit_draw(edit_seed(chunk_seed(job, i))).numpy().tobytes()).hexdigest()
+                for i in range(max((row["policy_calls"] for row in expo), default=0))]
+    for row in expo:
+        info, count = row["deployment"], row["policy_calls"]
+        if (info["edit_noise_sha256"] != expected[:count] or len(info["edit_winners"]) != count
+                or any(type(winner) is not bool for winner in info["edit_winners"])
+                or sum(info["edit_winners"]) != info["edit_wins"]):
+            reasons.append("edit_noise_or_winner")
+            break
+    return reasons
 
 
 def bundles_for(jobs, arms, audit_starts, *, final=False):
@@ -22,6 +40,7 @@ def bundles_for(jobs, arms, audit_starts, *, final=False):
         raise ValueError("Stage 2 evaluation arms must have distinct episode keys")
     return [[(arm["spec"], dict(job, _eval=True, _stage_eval=True, _verify_noise=True,
                                _strict_success=final, video=start_key(job) in audit_starts,
+                               _deployment_metrics=True,
                                _arm=arm["arm"], _method=arm.get("method", arm["arm"].partition(":")[0]),
                                sde=p.stage_sde_settings() if arm.get("sampler") == "flow-sde" else None))
              for arm in arms] for job in jobs]
@@ -37,13 +56,20 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, selec
         gates.final_admission(arms, practices)
         if [arm["arm"] for arm in arms] != list(s.FINAL_ARMS):
             raise ValueError("Stage 2 final arm order disagrees with the protocol")
+        if Counter(job["task_id"] for job in lock["jobs"]) != dict.fromkeys(p.TASKS, s.FINAL_PER_TASK):
+            raise ValueError("Stage 2 final requires 80 starts per task")
     elif starts_per_task not in (10, 20):
         raise ValueError("Stage 2 practice requires ten or twenty starts per task")
+    if gate == "zero" and (starts_per_task != 20 or arms[0]["arm"] != "v1"
+                           or {arm["arm"] for arm in arms[1:]} != {f"{method}:zero" for method in s.METHODS}
+                           or len(arms) != len(s.METHODS) + 1):
+        raise ValueError("Stage 2 zero practice requires one zero-step deployment per online method")
     for arm in arms:
         kind, checkpoint, beta = tiny_spec_parts(arm["spec"])
         expected_kind = ("recap-bad" if arm["arm"].endswith(":bad") and gate == "dense" else "recap"
-                         if arm["arm"].startswith(s.DENSE + ":") else "tiny")
-        if (kind != expected_kind or (kind != "tiny" and beta != 1.)
+                         if arm["arm"].startswith(s.DENSE + ":") else "stage2-euler"
+                         if arm.get("method") in s.EULER_METHODS else "tiny")
+        if (kind != expected_kind or (kind.startswith("recap") and beta != 1.)
                 or s.digest(checkpoint) != arm["sha256"]):
             raise ValueError(f"Invalid Stage 2 evaluation checkpoint for {arm['arm']}")
     jobs = lock["jobs"] if final else p.stage_practice_jobs(lock, starts_per_task)
@@ -53,9 +79,10 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, selec
     worker = _worker_signature(config)
     admission = dict(protocol=lock["protocol"], lock_sha256=lock["sha256"], source_sha256=source_sha256,
                      arms_sha256=sha256(p.manifest_bytes(arms)).hexdigest(), worker=worker,
+                     noise_streams=NOISE_STREAMS,
                      selection_sha256=selection["sha256"] if selection else None,
                      practice={str(seed): summary["sha256"] for seed, summary in (practices or {}).items()},
-                     starts_per_task=160 if final else starts_per_task,
+                     starts_per_task=s.FINAL_PER_TASK if final else starts_per_task,
                      audit_count=stage_audit.MAX_PER_METHOD, audit_seed=stage_audit.DEFAULT_SEED, gate=gate)
     run = dict(admission, run_id=sha256(p.manifest_bytes(admission)).hexdigest())
     summary_path, results_path = out / "summary.json", out / "results.jsonl"
@@ -82,11 +109,13 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, selec
             for row, arm in zip(pair, arms, strict=True):
                 if (row["arm"] != arm["arm"] or row["checkpoint_sha256"] != arm["sha256"]
                         or row.get("mounted_checkpoint_sha256") != arm["sha256"]
+                        or (arm.get("method") in s.EULER_METHODS and (row.get("policy") != arm["method"]
+                            or row.get("bundle_components") != arm["bundle_components"]))
                         or row["modal_worker"] != worker or row["device"] != "cpu" or type(row["success"]) is not bool
                         or (final and (type(row.get("strict_success")) is not bool
                             or row["strict_success"] and row.get("persistent_success") is not True))):
                     raise ValueError("Stage 2 evaluation row disagrees with the admission")
-            reasons = stage_void_reasons(pair)
+            reasons = pairing_reasons(pair, bundle[0][1])
             if reasons:
                 voided[str(pair[0]["task_id"])] += 1
             rows.extend(dict(row, protocol=lock["protocol"], lock_sha256=lock["sha256"], run_id=run["run_id"],
@@ -98,6 +127,7 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, selec
                        voided_starts=sum(voided.values()), voided_by_task={str(task): voided[str(task)] for task in p.TASKS},
                        modal_cost=sum(row.get("modal_cost", 0.) for row in rows), checkpoints=arms,
                        worker=worker, lock_sha256=lock["sha256"], run_id=run["run_id"], gates={})
+        summary["deployment"] = deployment_metrics(rows, arms)
         failure = None
         try:
             if not final:
@@ -134,6 +164,23 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, selec
             stage_audit.publish_audit_videos(out, rows, audit_starts, run["run_id"], summary["results_sha256"],
                                              run["audit_count"], run["audit_seed"], methods=AUDIT_METHODS)
         return summary, failure
+
+
+def deployment_metrics(rows, arms):
+    by_arm = {arm["arm"]: [] for arm in arms}
+    for row in rows:
+        by_arm[row["arm"]].append(row)
+    output = {}
+    for label, episodes in by_arm.items():
+        calls = [ep["deployment"] for ep in episodes]
+        totals = {key: sum(call[key] for call in calls) for key in (
+            "prefix_passes", "expert_calls", "noise_head_calls", "editor_calls", "q_scores", "edit_wins",
+            "allocated_worker_seconds")}
+        latency = [value for call in calls for value in call["decision_latency_s"]]
+        p50, p95 = np.percentile(latency, [50, 95]).tolist()
+        output[s.display_arm(label)] = dict(totals, p50_decision_s=p50, p95_decision_s=p95,
+                                           mean_episode_wall_s=float(np.mean([ep["wall_time_s"] for ep in episodes])))
+    return output
 
 
 def gates_sampler(summary):

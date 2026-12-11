@@ -3,7 +3,7 @@ from math import isfinite
 from pathlib import Path
 
 from core import protocols as p
-from core.stage2_protocol import FINAL_ARMS
+from core.stage2_protocol import FINAL_ARMS, FINAL_PER_TASK
 from infra.modal_app import modal
 from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name
 
@@ -18,6 +18,9 @@ def validate(report):
     expected = {(n, q, tau, shared) for n in (400, 800, 1600) for q in (.10, .20, .30)
                 for tau in (0, 1, 2, 3.8, 5) for shared in (0., .5, 1.)}
     if ((report["seeds"], report["df"], report["alpha"]) != (5, 4, .01)
+            or report["final_starts"] != FINAL_PER_TASK * len(p.TASKS) or report["final_arms"] != len(FINAL_ARMS)
+            or report["final_mde"] != [row for row in rows if row["n"] == report["final_starts"] and row["q"] == .20
+                                       and row["shared_fraction"] == 0. and row["tau_pp"] in (1, 2)]
             or len(rows) != len(expected)
             or {(row["n"], row["q"], row["tau_pp"], row["shared_fraction"]) for row in rows} != expected
             or any(not 0 <= row[key] <= 1 for row in rows for key in ("null_rejection", "power_at_4pp"))

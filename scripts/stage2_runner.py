@@ -161,7 +161,7 @@ class Runner:
         cmd = [self.py, "-m", module]
         if module == "infra.modal_tests":
             cmd += ["--spend-cap", os.environ["CAP"], "--stage2-report", str(out / source_receipt), "--",
-                    "-q", "tests/test_stage2.py"]
+                    "-q", "tests/test_stage2.py", "tests/test_dsrl.py", "tests/test_expo.py"]
         else:
             cmd += ["--request", str(request_path), "--max-containers", str(self.args.max_containers)]
         out.mkdir(parents=True, exist_ok=True)
@@ -274,6 +274,14 @@ class Runner:
     def recording(self, seed):
         return s.read_sealed(RUN / "imports" / f"pool-{seed}" / "index.json")
 
+    async def collect_euler_round1(self, seed):
+        out = RUN / "recordings" / f"v1-euler-{seed}"
+        lock = s.euler_round1(self.s1_locks()["pools"]["pools"][str(seed)])
+        await self.step(f"v1-euler-{seed}", "collect", out,
+                        dict(lock=lock, behavior=p.V1_SHA256, checkpoint=str(self.base), producer="v1", sampler="euler"),
+                        ["manifest.json", "collection.json", "collection-manifest.json", "index.json", "results.jsonl",
+                         "operation.json", "storage.json", "wandb-payload.json"], source_receipt="collection-manifest.json")
+
     def round_receipt(self, folder, round_number):
         out = folder / f"round-{round_number}"
         receipt = s.read_sealed(out / "training.json")
@@ -295,15 +303,27 @@ class Runner:
         assets = {"v1.pt": str(self.base), "actor.pt": str(actor), "gate.npz": str(gate / "gate.npz"),
                   "demos": str(self.demos)}
         if round_number < 2:
-            recording = self.recording(seed)
-            assets["rollouts"] = str(self.args.stage1_run / f"pool-{seed}" / "shards")
+            if method in s.EULER_METHODS:
+                shared = RUN / "recordings" / f"v1-euler-{seed}"
+                recording = s.read_sealed(shared / "index.json")
+                expected_lock = s.euler_round1(self.s1_locks()["pools"]["pools"][str(seed)])
+                if recording["manifest_sha256"] != expected_lock["sha256"]:
+                    raise ValueError("Stage 2 Euler replay must use the Stage 1 selected groups")
+                assets["rollouts"] = str(shared / "shards")
+            else:
+                recording = self.recording(seed)
+                assets["rollouts"] = str(self.args.stage1_run / f"pool-{seed}" / "shards")
         else:
             recording = s.read_sealed(folder / "collection/index.json")
+            if recording["manifest_sha256"] != self.locks()["round2"]["pools"][str(seed)]["sha256"]:
+                raise ValueError("Stage 2 round-2 replay disagrees with its seed's lock")
             assets["rollouts"] = str(folder / "collection/shards")
+        assets["gate-keys.json"] = str(gate / "gate-keys.json")
         inputs = dict(config=config, behavior_sha256=behavior, actor_sha256=s.digest(actor), recording=recording,
                       parent_sha256=parent["sha256"] if parent else None,
                       source_sha256=self.source, demos=s.read_sealed(RUN / "imports/demos/demos.json"),
                       gate_pack_sha256=gate_evidence["gate_pack_sha256"],
+                      gate_keys_sha256=gate_evidence["gate_keys_sha256"],
                       gate_recording_sha256=gate_evidence["gate_recording_sha256"],
                       lock_file_sha256=s.lock_digests(self.locks()),
                       selection_sha256=None if seed == s.PILOT else s.read_pin(SELECTION)["sha256"])
@@ -319,7 +339,8 @@ class Runner:
         first = await self.fit(method, seed, lr, 1)
         await self.step(f"{folder.name}-collection", "collect", folder / "collection",
                         dict(lock=self.locks()["round2"]["pools"][str(seed)], behavior=first["checkpoint_sha256"],
-                             checkpoint=str(folder / "round-1/latest.pt"), trial=first["inputs"]["config"]),
+                             checkpoint=str(folder / "round-1/latest.pt"), trial=first["inputs"]["config"],
+                             producer=method, sampler="euler" if method in s.EULER_METHODS else "flow-sde"),
                         ["manifest.json", "collection.json", "collection-manifest.json", "index.json", "results.jsonl",
                          "operation.json", "storage.json", "wandb-payload.json"], source_receipt="collection-manifest.json")
 
@@ -352,8 +373,11 @@ class Runner:
                 or inputs["demos"] != s.read_sealed(RUN / "imports/demos/demos.json")):
             raise ValueError(f"Stage 2 deployment provenance changed in {folder}")
         arm = dict(arm=(f"{method}:zero" if zero else folder.name if seed == s.PILOT else f"{method}:{seed}"),
-                   method=method, spec=tiny_policy_spec("tiny", folder / f"round-{count}/latest.pt"),
+                   method=method, spec=tiny_policy_spec("stage2-euler" if method in s.EULER_METHODS else "tiny",
+                                                       folder / f"round-{count}/latest.pt"),
                    sha256=receipt["checkpoint_sha256"], training_sha256=receipt["sha256"])
+        if method in s.EULER_METHODS:
+            arm["bundle_components"] = receipt["metrics"]["deployment_components"]
         if not zero:
             first = s.read_sealed(folder / "round-1/training.json")
             arm["gpu_seconds"] = dict(round1=first["metrics"]["gpu_seconds"], round2=receipt["metrics"]["gpu_seconds"],
@@ -392,16 +416,16 @@ class Runner:
                       ["demos.json", "operation.json"], source_receipt="demos.json"),
             self.step("gate-decisions", "collect", gate,
                       dict(lock=self.locks()["practice"], behavior=p.V1_SHA256, checkpoint=str(self.base)),
-                      ["manifest.json", "collection.json", "collection-manifest.json", "gate.json", "gate.npz",
+                      ["manifest.json", "collection.json", "collection-manifest.json", "gate.json", "gate.npz", "gate-keys.json",
                        "results.jsonl", "operation.json", "wandb-payload.json"], source_receipt="collection-manifest.json"),
             self.import_pool(s.PILOT),
+            self.collect_euler_round1(s.PILOT),
             self.evaluation("sampler-parity", [dict(self.v1, arm="v1-euler"),
                                                dict(self.v1, arm="v1-flow-sde", sampler="flow-sde")], gate="sampler"))
-        lr = s.RATES[0]
-        await self.parallel(*(self.fit(method, s.PILOT, lr, 0) for method in s.METHODS))
+        trials = [(method, s.METHOD_RATES[method][0]) for method in s.METHODS]
+        await self.parallel(*(self.fit(method, s.PILOT, lr, 0) for method, lr in trials))
         await self.evaluation("zero-parity", [self.v1, *(self.online_arm(method, s.PILOT, lr, zero=True)
-                                                        for method in s.METHODS)], gate="zero")
-        trials = [(method, lr) for method in s.METHODS]
+                                                        for method, lr in trials)], gate="zero")
         resource_path = RUN / "smoke-resources.json"
         monitor = SmokeResources(RUN, RUN / "smoke-resource-attempts" / f"{self.token}.json")
         sampling = asyncio.create_task(monitor.monitor())
@@ -415,17 +439,19 @@ class Runner:
         if not resource_path.exists():
             retained = [s.read_sealed(self.trial_dir(method, s.PILOT, rate) / "collection/storage.json")["retained_bytes"]
                         for method, rate in trials]
-            resources = monitor.report(retained, (len(s.RATES) + len(s.SEEDS) - 1) * len(s.METHODS))
+            resources = monitor.report(retained, sum(len(rates) + len(s.SEEDS) - 1 for rates in s.METHOD_RATES.values()))
+            shared = s.read_sealed(RUN / "recordings" / f"v1-euler-{s.PILOT}" / "storage.json")
+            resources["projected_remaining_collection_bytes"] += len(s.SEEDS) * shared["retained_bytes"]
             p.write_manifest(resource_path, p.seal_manifest(**resources))
         resources = s.read_sealed(resource_path)
         await self.evaluation("practice-smoke", [self.v1, *(self.online_arm(method, s.PILOT, lr)
-                                                           for method in s.METHODS)])
+                                                           for method, lr in trials)])
         files = [RUN / name / "summary.json" for name in ("sampler-parity", "zero-parity", "practice-smoke")]
-        files.extend(self.trial_dir(method, s.PILOT, lr) / name / file for method in s.METHODS
+        files.extend(self.trial_dir(method, s.PILOT, lr) / name / file for method, lr in trials
                      for name in ("round-0", "round-1", "collection", "round-2")
                      for file in ("operation.json", "collection-manifest.json" if name == "collection" else "training.json"))
         files.append(resource_path)
-        await self.review("smoke", "Review both 1e-6 fits, the round-2 behavior and replay gates, practice collapse, "
+        await self.review("smoke", "Review all five first fits, round-2 replay, practice collapse, deployment metrics, "
                           f"and aggregate local RSS and minimum free disk in {resource_path}. At smoke collection "
                           f"sizes the remaining collections require about "
                           f"{resources['projected_remaining_collection_bytes'] / 2**30:.1f} GiB, before other outputs.",
@@ -433,9 +459,9 @@ class Runner:
 
     async def pilot(self):
         if not (STATE / "smoke.reviewed.json").is_file():
-            raise PhaseOrderError("The two Stage 2 smoke trials need review before pilot batching")
-        trials = [(method, lr) for method in s.METHODS for lr in s.RATES[1:]]
-        await self.workflows(s.PILOT, trials, earlier=[(method, s.RATES[0]) for method in s.METHODS])
+            raise PhaseOrderError("The five Stage 2 smoke trials need review before pilot batching")
+        trials = [(method, lr) for method in s.METHODS for lr in s.METHOD_RATES[method][1:]]
+        await self.workflows(s.PILOT, trials, earlier=[(method, s.METHOD_RATES[method][0]) for method in s.METHODS])
         await self.evaluation("practice-pilot", [self.v1, *(self.online_arm(method, s.PILOT, lr)
                                                            for method, lr in trials)])
 
@@ -456,25 +482,34 @@ class Runner:
             reference = [row for row in rows if row["arm"] == "v1"]
             if len(reference) != 200 or any(row["voided"] for row in reference):
                 raise ValueError("Stage 2 pilot v1 repetition is incomplete")
-            baseline.append({start_key(row): row["success"] for row in reference})
+            baseline.append({start_key(row): row for row in reference})
+        for key, first in baseline[0].items():
+            second = baseline[1].get(key)
+            if second is None or first["noise_seed"] != second["noise_seed"] or any(
+                    first[field] != second[field] for field in ("settled_pose_sha256", "settled_obs_sha256", "first_frame_sha256")):
+                raise ValueError("Stage 2 repeated v1 starts or noise identity disagree")
+            common = min(len(first["noise_sha256"]), len(second["noise_sha256"]))
+            if first["noise_sha256"][:common] != second["noise_sha256"][:common]:
+                raise ValueError("Stage 2 repeated v1 common noise differs")
+        baseline = [{key: row["success"] for key, row in wave.items()} for wave in baseline]
         repeated = gates.repeated_baseline(baseline, (smoke, pilot))
-        self.verify_trial_pairing(s.PILOT, [(method, lr) for method in s.METHODS for lr in s.RATES])
+        self.verify_trial_pairing(s.PILOT, [(method, lr) for method in s.METHODS for lr in s.METHOD_RATES[method]])
         trials = []
         for method in s.METHODS:
-            zero_arm = self.online_arm(method, s.PILOT, s.RATES[0], zero=True)
+            first_rate = s.METHOD_RATES[method][0]
+            zero_arm = self.online_arm(method, s.PILOT, first_rate, zero=True)
             if zero_arm not in zero["checkpoints"] or gates.zero_parity(zero, "v1", zero_arm["arm"]) != zero["gates"].get(
                     zero_arm["arm"]):
                 raise ValueError("Stage 2 zero rollout parity does not match the verified zero-step export")
-            for lr in s.RATES:
-                summary = smoke if lr == s.RATES[0] else pilot
+            for lr in s.METHOD_RATES[method]:
+                summary = smoke if lr == first_rate else pilot
                 arm = self.online_arm(method, s.PILOT, lr)
                 if arm not in summary["checkpoints"]:
                     raise ValueError("Stage 2 pilot summary references a different fit")
                 trials.append(dict(method=method, lr=lr, **gates.collapse(summary, arm["arm"]),
                                    practice_sha256=summary["sha256"], training_sha256=arm["training_sha256"],
                                    checkpoint_sha256=arm["sha256"], gpu_seconds=arm["gpu_seconds"]))
-        rates = {method: min((row for row in trials if row["method"] == method),
-                             key=lambda row: (-row["successes"], row["lr"]))["lr"] for method in s.METHODS}
+        rates = gates.select_learning_rates(trials)
         return p.seal_manifest(stage=2, pilot_seed=s.PILOT, learning_rates=rates, trials=trials,
                                lock_file_sha256=s.lock_digests(self.locks()), source_sha256=self.source,
                                zero_parity=zero["gates"], zero_parity_sha256=zero["sha256"],
@@ -491,7 +526,7 @@ class Runner:
     def selection(self):
         selection = s.read_pin(SELECTION)
         if selection != self.pilot_selection():
-            raise ValueError("Stage 2 frozen selection no longer matches the six pilot trials")
+            raise ValueError("Stage 2 frozen selection no longer matches the fifteen pilot trials")
         return selection
 
     def anchor(self, seed, method):
@@ -548,6 +583,7 @@ class Runner:
 
     async def seed_workflow(self, seed, selection):
         await self.import_pool(seed)
+        await self.collect_euler_round1(seed)
         anchors = [await asyncio.to_thread(self.anchor, seed, method) for method in s.ANCHORS]
         dense = await self.recap_dense(seed)
         await self.workflows(seed, [(method, selection["learning_rates"][method]) for method in s.METHODS],

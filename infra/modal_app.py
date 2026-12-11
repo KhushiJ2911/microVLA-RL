@@ -153,7 +153,7 @@ config.mkdir(parents=True, exist_ok=True)
         image = image.pip_install(*extra_packages)
     image = image.add_local_python_source("infra.modal_app", "infra.spend", "core.common", "core.rollout",
                                           "core.envs", "core.policies", "methods.dsrl", "methods.recap_policy",
-                                          "methods.progress")
+                                          "methods.progress", "methods.stage2_euler_policy", "methods.expo")
     for path in MICROVLA_REFERENCE_SOURCES:
         image = image.add_local_file(root / path, f"/opt/microvla/{path}")
     if checkpoint is not None:
@@ -290,7 +290,9 @@ def evaluation_shard(arms, bundles, config):
 
     with tempfile.TemporaryDirectory(prefix="rollout-egl-") as folder:
         device, settings, renderer = _rollout_runtime(config, folder)
-        with evaluation_runner(arms, device, config.num_envs, config.render_on_demand, settings) as run:
+        sequential = bool(bundles[0][0][1].get("_deployment_metrics"))
+        with evaluation_runner(arms, device, config.num_envs, config.render_on_demand, settings,
+                               sequential=sequential) as run:
             outputs = list(run(bundles))
     return outputs, time.perf_counter() - start, renderer
 
@@ -392,6 +394,7 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                     durations.append(duration)
                     seconds += duration
                     share = duration * config.hourly_cost / (3600 * len(outputs))
+                    arm_seconds = sum(row.get("worker_arm_seconds", 0.) for row, _, _ in outputs)
                     for row, trajectory, video in outputs:
                         spec, digest = policies[row["policy_spec"]]
                         if row["checkpoint_sha256"] != digest:
@@ -409,6 +412,8 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                         prior = results.rows.get(key, {})
                         row.update(policy_spec=spec, modal_renderer=renderer, modal_worker=signature,
                                    modal_cost=prior.get("modal_cost", 0.) + share)
+                        if "deployment" in row:
+                            row["deployment"]["allocated_worker_seconds"] = duration * row["worker_arm_seconds"] / arm_seconds
                     if exact is not None:
                         exact.receive(results, outputs)
                     for row, trajectory, video in outputs:

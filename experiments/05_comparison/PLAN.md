@@ -544,7 +544,10 @@ Freeze and final admission apply the same rule. The sealed selection records eac
 verdict and the number of discordant starts (`only_a + only_b`). Bit-identical weights and gate actions
 remain required through `zero_update_bit_identical: true` on every training receipt.
 
-## 6. Stage 2: Flow-SDE GRPO and PPO with a cross-fitted critic
+## 6. Combined Stages 2–4 comparison
+
+The Stage 2 runner conducts the combined experiment. GRPO and PPO use Flow-SDE, and A9 specifies the
+Euler training recipes for DSRL, EXPO and EXPO-FT. The anchors and RECAP-dense recipe retain their A9 admission.
 
 The unit of analysis is the seed. Use analysis seeds 0–4, seed 100 for the pilot and keep seeds 5–6 reserved.
 Initialize both actors and their EMA from pinned v1. LIBERO-Spatial has ten tasks, a 220-step limit, replanning
@@ -610,28 +613,29 @@ Charge feature extraction and all five solves to the same L4 allowance as the ac
   admission and this Stage 2 practice bound for every RFT and SFT anchor. A failed gate stops the stage with a
   source-bound failure record. Any exclusion, seed substitution or family change requires a dated decision
   before final access.
-- Run a cheap Modal fixture smoke of the production validators and writers, including 26-arm bundling and
-  analysis with a voided start. Run both first pilot trials through real checkpoint reload, round-2 replay and
-  practice collapse. Review these receipts and local disk and RAM before batching the rest of the pilot.
-  Verify the two pilot evaluations used the same starts and worker signature. Require equal repeated v1 totals
+- Run a Modal fixture smoke of the production validators and writers, including the 41-arm load path at 12 GiB
+  and analysis with a voided start. Run the five first pilot trials through real checkpoint reload, round-2 replay
+  and practice collapse. Review their receipts, deployment overhead, disk and RAM before batching ten remaining trials.
+  Verify both pilot evaluations used matching starts, noise and worker signatures. Require equal repeated v1 totals
   before selection, and report the paired table including balanced discordance. Select each arm independently
   by highest raw practice success with ties to the smaller rate.
-  Publish all six trials and pin the selections before seed 0.
+  Publish all fifteen trials and pin the selections before seed 0. Publish failures before the registered review stops work.
 
 ### Final lock and analysis
 
-Before pilot training, generate Stage 2 practice and round-2 locks and a common final lock of 1,600 starts,
-160 per task. Exclude all phase-1 sources in §1.1, every Stage 1 practice, final and pool reset including
+Before pilot training, generate Stage 2 practice and round-2 locks and a common final lock of 800 starts,
+80 per task. Exclude all phase-1 sources in §1.1, every Stage 1 practice, final and pool reset including
 seeds 5–6, and all Stage 2 training and practice resets. Pin the generator, source and manifest digests and
-four audit starts per task. The final outcomes may not inform selection. The 26-arm final evaluates v1 once
-and five seeds each of RFT, SFT, RECAP-dense, GRPO and PPO on the common lock. Each container runs all arms of a start
+four audit starts per task. The final outcomes may not inform selection. The 41-arm final evaluates v1 once
+and five seeds each of RFT, SFT, RECAP-dense, GRPO, PPO, DSRL, EXPO and EXPO-FT. Each container runs all arms of a start
 with start- and decision-keyed noise. Check settled pose, observation, first frame and common-prefix noise
 hashes. Void mismatched starts across all arms, report voids by task, and recover missing work under the one
 pinned run ID. Use A2's ten-step hold, three-point persistence flag, strict success, length, action and gripper
 measurements. Draw the clip sample without viewing video from the four preregistered audit starts per task.
 
 The two-sided five-contrast Holm family at FWER .05 is GRPO−v1, PPO−v1, GRPO−RFT, PPO−RFT and PPO−GRPO.
-The descriptive contrasts are RFT−v1, SFT−v1, SFT−RFT, RECAP-dense−v1, RECAP-dense−RFT, GRPO−SFT and PPO−SFT.
+Descriptive contrasts are RFT−v1, SFT−v1, SFT−RFT, RECAP-dense versus v1 and same-seed RFT, each new Euler
+learner versus v1 and same-seed RFT, each of the five online methods versus same-seed SFT, and EXPO-FT−EXPO.
 Use the same effect and interval machinery for descriptive contrasts. Average paired success differences over
 common valid starts equally by task and then
 equally by seed. Report five seed differences, the estimate in percentage points, the paired seed-t 95% interval
@@ -640,9 +644,9 @@ and tests, and a two-way bootstrap interval resampling seeds and common starts w
 with adjusted p < .05 is a win. Apply the same threshold to a negative estimate for harm. Other results are
 inconclusive. Claims concern the two deployed recipes at this budget.
 
-At the first Holm threshold .010, 1,600 starts targets about a 3.9-point MDE in the planning approximation
-with q=.20 and an assumed between-seed SD of one point. At two points SD the MDE is about six points, with
-a 5.2-point planning floor. Before locking, publish the remote CPU sensitivity table for N=400, 800 and 1,600,
+At the first Holm threshold .010, the 800-start planning approximation with q=.20 and independent start error
+across seeds gives an 80%-power MDE of about 4.9 percentage points at 1 point between-seed SD and 6.6 points at 2.
+Before locking, publish the remote CPU sensitivity table for N=400, 800 and 1,600, highlighting the registered N=800,
 q=.10, .20 and .30, seed SD=0, 1, 2, 3.8 and 5 points, and shared-start fractions 0, .5 and 1. Show null
 rejection, power at four points, 80% MDE and cost. Common start error persists across seeds. Planning estimates
 use the previously observed 1.3 billing factor and 910–1,800 seconds per online round. The table below uses
@@ -650,14 +654,20 @@ the full L4 allowance for each RECAP-dense fit. These are planning estimates in 
 
 | Stage 2 work | Units | Estimated USD |
 |---|---:|---:|
-| Preflight, gate recording, zero-step fits, sampler and pilot practice | two pilot waves | 3.16 |
-| Online round-2 collection | 16 × 800 episodes | 11.48 |
-| Online training | 32 L4 rounds | 10.90–21.57 |
+| Preflight, gate recording, zero-step fits, sampler and pilot practice | five zero exports and two pilot waves | 5.04 |
+| Shared v1 Euler round-1 collection | 6 × 800 episodes | 4.31 |
+| Online round-2 collection | 40 × 800 episodes | 28.70 |
+| Online training | 80 L4 rounds | 27.26–53.91 |
 | `recap-dense (failed pre-registered gates)` fits | 5 × up to 3,600 L4-seconds | 6.74 |
-| Analysis-seed practice, including Stage 1 starts for RECAP-dense | 4,500 episodes | 3.28 |
-| Final paired evaluation | 26 × 1,600 episodes | 40.48 |
-| Final video and success-hold allowances | 1,040 candidate clips and hold checks | 7.17 |
-| Total | | 83.21–93.88 |
+| Analysis-seed practice, including Stage 1 starts for RECAP-dense | 6,000 episodes | 4.37 |
+| Final paired evaluation | 41 × 800 episodes | 31.92 |
+| Video and success-hold allowances | 1,640 candidate clips and practice/final hold checks | 6.78 |
+| Total | | approximately 115–142 |
+
+The final is about $37.56 including its hold and clip allowances. Shared Euler round 1 saves about $8.61
+versus collecting separately for the three Euler learners. At 800 starts, each addition adds about $16.90–22.23
+before the shared collection. A 10% evaluation slowdown for both EXPO families adds about $0.78 on the final
+episode line. These are planning estimates. Review measured worker time, memory and throughput after the first trials.
 
 **A9 (2026-12-12, user-delegated for Stage 2)**
 
@@ -667,8 +677,8 @@ the full L4 allowance for each RECAP-dense fit. These are planning estimates in 
 3. Use the Stage 2 runner with at most three concurrent fits or seed workflows by default and up to 64 Modal
    containers per rollout submission. Shard concurrency leaves starts, pairing and noise unchanged. Mount only
    the selected original rollout files for each fit and clean temporary demo packs.
-4. Complete the cheap fixture smoke and both end-to-end 1e-6 trials before requesting `reviewed` on stdin.
-   That review releases the other four pilot jobs.
+4. Complete the fixture smoke and the five first end-to-end trials before requesting `reviewed` on stdin.
+   That review releases the remaining ten pilot jobs.
 5. Submit every Modal job through the shared spend guard with the approved cumulative workspace cap in `CAP`.
 6. Keep Stage 2 run data and the failure record under `runs/stage2/`. Keep locks, exclusion rules and frozen
    selection under `experiments/05_comparison/stage2/`. Import Stage 1 evidence read-only, independently of
@@ -679,7 +689,7 @@ the full L4 allowance for each RECAP-dense fit. These are planning estimates in 
 **A9 additions (2026-12-12, user-approved)**
 
 9. The user stopped the Stage 1 400-start final before completion and read no outcomes. The official comparison
-   for all methods is the single Stage 2 final on the common 1,600-start lock.
+   for combined Stages 2, 3 and 4 is the single Stage 2 final on the common 800-start lock, 80 per task.
 10. Admit the five Stage 1 SFT-continue checkpoints, seeds 0–4 at the frozen 1e-4 selection. Verify the
     Stage 1 selection, pool, demo, training, action-gate and checkpoint digests and the seed practice collapse gate
     exactly as for the RFT anchors. SFT contrasts are descriptive.
@@ -692,6 +702,64 @@ the full L4 allowance for each RECAP-dense fit. These are planning estimates in 
     failures, nonfinite values and collapse stop the pipeline. The Stage 2 runner invokes the existing
     `infra/modal_posttrain.py` trainer and writes these fits and practices under `runs/stage2/`. The Stage 1
     checkout and runs are read-only inputs. RECAP-dense contrasts are descriptive.
-12. The final has 26 arms and 41,600 episodes. Keep all 26 arms of each start on one CPU container with 12 GiB,
+12. The final has 41 arms and 32,800 episodes. Keep all 41 arms of each start on one CPU container with 12 GiB,
     and verify the settled hashes and common-prefix noise across all arms. The five-contrast Holm family in §6
     applies. Use the flag in the analysis, README and W&B.
+
+**A9 S3c design decisions (2026-12-12, user-delegated)**
+
+13. Register **DSRL, fixed-variance noise PPO** as a 64-unit SiLU head with zero initial mean over v1's
+    112 initial noise coordinates, unit standard deviations, and a frozen base. Standardize binary returns by
+    four-replica group with population SD plus 1e-6. Keep unanimous groups at zero advantage. Require at least
+    50 mixed groups spanning six tasks. Draw 9,600 distinct decisions in one shuffled pass per round. Optimize
+    `.75 × (clip-[.8,1.2] PPO loss + .01 × standard-normal KL) + .25 × demo prefix MSE` in one Adam step.
+    Differentiate the demo loss through the frozen Euler decoder with detached observation caches, using a keyed
+    draw and actual valid demo-prefix coordinates. Try `1e-5` first, then `3e-6` and `3e-5`.
+14. Register **EXPO (frozen base)** and **EXPO-FT** as one common keyed v1-style Euler proposal plus one
+    Gaussian edit per decision. The edit is `.05 × tanh(μ + σ η)` on the normalized 5 × 7 prefix. Use a detached
+    masked-mean v1 prefix feature, task one-hot and base action for the editor. The editor and independent
+    action-conditioned twin Qs have two 128-unit SiLU hidden layers. Initialize all output weights at zero,
+    editor mean and Q biases at zero, editor log-std bias at −2, and clip log std to [−5, 1]. Score both actions by
+    min online Q, tie to the base, and postprocess once. Reuse the production selection rule for detached current
+    actors in TD backup. Fit both critics by MSE to sparse reward plus `.99^m` times the target min Q at the
+    selected successor, with zero bootstrap on success, failure or timeout. Use the full intended prefix for the
+    critic and mask actual execution in supervised losses. Optimize the editor with `.75 × (.01 × mean corrected
+    tanh log-density − min Q) + .25 × masked demo-prefix MSE` using a deterministic mean edit for demos. Keep Q
+    weights fixed for the editor derivative. EXPO-FT also updates the base action expert using `.75 ×` masked
+    rollout flow matching and `.25 ×` masked demo flow matching with noisy tails, using the Stage 2 freeze rule.
+    Try `1e-4` first, then `3e-5` and `3e-4`, with EXPO-FT's expert LR fixed at one-third of each trial rate.
+15. All five online learners retain 800+800 episodes, 200+200 accepted transactions in at most 200 attempts
+    per round, and 48 rollout decisions plus 16 common admitted demo frames per transaction. Round 1 uses the
+    exact Stage 1 selected reset, replica and base-noise keys. Collect one shared v1 Euler recording per seed
+    including the pilot for the three Euler learners, with intact images, FP32 prefixes, DSRL latent and joint
+    log density, full commands and counts, and within-episode successor keys. GRPO and PPO reuse Flow-SDE.
+    Every method and rate collects its own round 2 with its exact round-1 deployment. Train each round only on
+    its own data. Every Euler transaction uses one Adam step with disjoint components, grad norm at most 1 for
+    each, and all gradients evaluated against the same pre-step state. Keep likelihoods, Q and audit math in
+    FP32 and use the existing bf16 flow loss for FT. After acceptance update actor EMA at .999 and EXPO target Q
+    by Polyak .005. Deploy EMA actors with the accepted online Qs, carry online and target Qs into round 2 and
+    initialize raw and EMA actors there from round-1 EMA with fresh optimizer moments. Record unique draws,
+    effective passes, component steps and gradient time, and total transaction time. The 1,800 L4 worker-seconds
+    per round and 3,600 per fit cover
+    all initialization, replay, audit, backward and export work. Unreconciled work or a short fit blocks admission.
+16. Keep the real production-loader zero-step gate and A8 200-start paired rollout gate for all five online
+    methods. Use a sealed task/source/edit-key sidecar for the 64 original normalized prefixes and commands.
+    Verify v1 tensors, normalization, tokenizer, settings, auxiliary hashes and method-specific zero-step action
+    selection. Audit at least 512 distinct task-stratified decisions against the collecting policy. Seal separate
+    compatibility evidence per learner linked to the actual producer's recording and checkpoint digests. DSRL
+    requires max ratio error ≤ .001 and max old-to-current KL ≤ 1e-6 before training. EXPO checks replayed
+    candidates, scores, winners and commands, including verified zero-score base ties on the shared v1 recording.
+    Check every candidate for finiteness and round-start joint KL using DSRL behavior means or EXPO pre-squash
+    editor Gaussians. The .01 target stops the round and overshoot above .02 rolls back. A stop before step 200
+    fails admission. Track DSRL clip fraction with its informative denominator, ratio quantiles, per-task KL,
+    prior and latent tails, and movement under common base noise. Track EXPO score gaps, TD errors, twin
+    disagreement, edit saturation, winner changes, base and selected-command movement. Every deployed round
+    must show finite raw and EMA movement and positive EMA action change on the gate pack. Check frozen tensors
+    and expert movement for FT. Apply practice collapse to each round-2 deployment using co-located v1, all 200
+    pilot starts and the first ten locked starts per task for analysis, except for the registered dense policy gates.
+17. Keep the historical singleton base draw and chunk seed across all arms. Derive EXPO edit draws in the
+    separate versioned edit namespace from the locked decision's base-noise key, role and candidate index.
+    Share edit keys across EXPO variants and rates. Training draws have separate namespaces. Compare common input
+    hashes and record winners. Reuse verified frozen bases and prefix caches when numerics match. Use one Euler
+    solve per decision with four scalar Q scores for EXPO. Report measured p50/p95 latency, episode wall time,
+    prefix/expert/head calls and each arm's share of billed worker-seconds. The added methods remain descriptive.

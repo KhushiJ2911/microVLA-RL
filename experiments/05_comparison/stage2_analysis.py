@@ -4,14 +4,14 @@ from hashlib import sha256
 import json
 
 from core import protocols as p, stage2_protocol as s, stage_audit
-from core.evaluate import stage_void_reasons
-from core.stage2_evaluate import AUDIT_METHODS, start_key
+from core.stage2_evaluate import AUDIT_METHODS, NOISE_STREAMS, pairing_reasons, start_key
 
 
 shared = import_module("experiments.05_comparison.analysis")
 FAMILY = (("grpo", "v1"), ("ppo", "v1"), ("grpo", "rft"), ("ppo", "rft"), ("ppo", "grpo"))
 DESCRIPTIVE = (("rft", "v1"), ("sft", "v1"), ("sft", "rft"), (s.DENSE, "v1"), (s.DENSE, "rft"),
-               ("grpo", "sft"), ("ppo", "sft"))
+               *((method, anchor) for method in s.EULER_METHODS for anchor in ("v1", "rft")),
+               *((method, "sft") for method in s.METHODS), ("expo-ft", "expo"))
 
 
 def analyze(rows, expected, *, replicates=shared.BOOTSTRAP_REPLICATES):
@@ -28,7 +28,16 @@ def analyze(rows, expected, *, replicates=shared.BOOTSTRAP_REPLICATES):
                      estimate_pp=100 * entry["estimate"],
                      seed_t_ci95_pp=[100 * x for x in entry["conditional_seed_t_ci95"]],
                      bootstrap_ci95_pp=[100 * x for x in entry["seeds_and_starts_bootstrap_ci95"]])
-    return dict(seeds=list(s.SEEDS), alpha=.05, bootstrap_replicates=replicates,
+        for seed, paired in entry["per_seed"].items():
+            left = f"{entry['method']}:{seed}"
+            comparator = entry["comparator"]
+            right = "v1" if comparator == "v1" else f"{comparator}:{seed}"
+            both = sum(start[left] and start[right] for starts in outcomes.values() for start in starts)
+            neither = sum(not start[left] and not start[right] for starts in outcomes.values() for start in starts)
+            paired.update(both_succeed=both, both_fail=neither,
+                          mcnemar_exact_p=shared.bench.mcnemar(paired["only_method"], paired["only_comparator"]))
+    return dict(seeds=list(s.SEEDS), alpha=.05, planned_starts=len(expected), planned_rows=len(expected) * len(s.FINAL_ARMS),
+                bootstrap_replicates=replicates,
                 bootstrap_seed=shared.BOOTSTRAP_SEED, comparisons=contrasts,
                 valid_starts_per_task={str(task): len(results) for task, results in outcomes.items()},
                 voided_starts=voided, descriptive={s.display_arm(arm): metrics
@@ -44,6 +53,7 @@ def report(final, lock, admission):
             or run["selection_sha256"] != admission["selection_sha256"]
             or run["practice"] != admission["practice"]
             or run["source_sha256"] != admission["source_sha256"]
+            or run["noise_streams"] != NOISE_STREAMS or run["starts_per_task"] != s.FINAL_PER_TASK
             or run["run_id"] != summary["run_id"] or run["lock_sha256"] != lock["sha256"]
             or (final / "lock.json").read_bytes() != p.manifest_bytes(lock)
             or (final / "arms.json").read_bytes() != p.manifest_bytes(admission["arms"])
@@ -61,18 +71,20 @@ def report(final, lock, admission):
         if (row["run_id"] != run["run_id"] or row["protocol"] != lock["protocol"]
                 or row["lock_sha256"] != lock["sha256"] or row["modal_worker"] != run["worker"]
                 or row["checkpoint_sha256"] != arm["sha256"] or row["policy_spec"] != arm["spec"]
+                or row.get("bundle_components") != arm.get("bundle_components")
                 or row.get("mounted_checkpoint_sha256") != arm["sha256"]
                 or row["noise_seed"] != job["noise_seed"] or row["start"] != job["init"][1]
                 or type(row["strict_success"]) is not bool):
             raise ValueError("Stage 2 analysis row disagrees with its admission")
         by_start.setdefault(start_key(row), []).append(row)
-    for bundle in by_start.values():
-        reasons = stage_void_reasons(bundle)
+    for key, bundle in by_start.items():
+        reasons = pairing_reasons(bundle, expected[key])
         if any(row["voided"] is not bool(reasons) or row["void_reasons"] != reasons for row in bundle):
             raise ValueError("Stage 2 analysis pairing differs from the sealed final results")
     result = analyze(rows, set(expected))
     return p.seal_manifest(**result, run_id=run["run_id"], lock_sha256=lock["sha256"],
                            admission_sha256=admission["sha256"], voided_by_task=summary["voided_by_task"],
+                           deployment=summary["deployment"],
                            online_gpu_seconds={label: arm["gpu_seconds"] for label, arm in arms.items()
                                                if "gpu_seconds" in arm},
                            video_audit=stage_audit.audit_report(

@@ -311,9 +311,11 @@ def stage_collection_jobs(manifest, sampler):
         raise ValueError("Expected euler or flow-sde")
     pool = manifest.get("protocol") == "stage1-pool-v1"
     pilot = pool and manifest["seed"] == STAGE_SEEDS[0]
+    stage2_grouped = manifest.get("protocol") in ("stage2-round1-euler-v1", "stage2-round2-v1")
     return [dict(job, _stage_record=True, **settings[sampler],
                  **({"_progress": True} if pool else {}),
-                 **({"_verify_noise": True} if manifest.get("protocol") == "stage2-round2-v1" else {}),
+                 **({"_verify_noise": True} if stage2_grouped else {}),
+                 **({"_stage2_euler": True, "record_images": True} if stage2_grouped and sampler == "euler" else {}),
                  **({"_failure_video": True, "video": True} if pilot else {})) for job in manifest["jobs"]]
 
 

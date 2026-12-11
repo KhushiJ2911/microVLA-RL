@@ -79,6 +79,15 @@ def chunk_seed(job, chunk):
     return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "little")
 
 
+def edit_seed(base_seed):
+    key = f"stage2-edit-v1:{base_seed}:gaussian-edit:0"
+    return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "little")
+
+
+def edit_draw(seed):
+    return torch.randn(1, 35, generator=torch.Generator().manual_seed(seed))
+
+
 class _Episode:
     """Simulator state for one episode, shared by the local and subprocess paths."""
 
@@ -155,6 +164,8 @@ class _Trace:
         self.action_values = 0
         self.gripper_flips = 0
         self.last_gripper = None
+        self.edit_noise_digests = []
+        self.edit_winners = []
 
     def accept(self, prepared, proposal, actions, result, transition=None):
         self.obs, m, self.success, done = result
@@ -178,12 +189,20 @@ class _Trace:
         if self.record:
             if transition is not None and "features" in transition and not self.job.get("record_images"):
                 prepared = {}
-            executed = np.zeros_like(actions, dtype=np.float32)
+            executed = np.zeros_like(actions) if self.job.get("_stage2_euler") else np.zeros_like(actions, dtype=np.float32)
             executed[:m] = actions[:m]
             self.decisions.append({**prepared, "task_id": self.job["task_id"], "task_text": self.text,
                                    "proposal": proposal.to(torch.float16).numpy(),
                                    "executed_actions": executed, "m": m, "reward": int(self.success), "done": done,
                                    **(transition or {})})
+            if self.job.get("_stage2_euler"):
+                index = len(self.decisions) - 1
+                self.decisions[-1].update(
+                    selected_prefix=proposal[:5].float().numpy(), decision_index=index,
+                    successor_index=-1 if done else index + 1,
+                    successor_seed=np.uint64(0 if done else chunk_seed(self.job, index + 1)),
+                    terminal_kind=("continue" if not done else "success" if self.success else
+                                   "timeout" if self.elapsed >= self.limit else "failure"))
         return done
 
     def finish(self, policy, success_trace=(), strict_success=False):
@@ -213,11 +232,24 @@ class _Trace:
                        persistent_success=bool(success_trace and success_trace[-1]),
                        success_trace=list(success_trace), mean_abs_action=self.action_abs_sum / self.action_values,
                        gripper_flips=self.gripper_flips, **{FIRST_FRAME_FIELD: self.first_frame_hash})
+        if job.get("_deployment_metrics"):
+            count = len(self.latencies)
+            expo = policy.name in ("expo", "expo-ft")
+            row["deployment"] = dict(prefix_passes=count, expert_calls=count * policy.flow_steps,
+                                     noise_head_calls=count if policy.name == "dsrl" else 0,
+                                     editor_calls=count if expo else 0, q_scores=4 * count if expo else 0,
+                                     edit_wins=sum(self.edit_winners), edit_winners=self.edit_winners,
+                                     edit_noise_sha256=self.edit_noise_digests,
+                                     decision_latency_s=self.latencies,
+                                     p50_decision_s=float(np.percentile(self.latencies, 50)),
+                                     p95_decision_s=float(np.percentile(self.latencies, 95)))
         if job.get("_strict_success"):
             row["strict_success"] = strict_success
         if job.get("_stage_record"):
             row["sampler"] = "flow-sde" if job.get("sde") is not None else "euler"
             row["behavior_sha256"] = policy.checkpoint_sha256
+        if hasattr(policy, "bundle_components"):
+            row["bundle_components"] = policy.bundle_components
         if job.get("_progress"):
             from methods.progress import version_sha256
 
@@ -243,6 +275,8 @@ class _Trace:
 
 
 def _decide(policy, traces):
+    from methods.stage2_euler_policy import EulerPolicy
+
     if not 1 <= policy.n_exec <= policy.horizon:
         raise ValueError("Policy execution horizon must be positive and no larger than its chunk")
     prepared = []
@@ -266,7 +300,8 @@ def _decide(policy, traces):
     generators = [torch.Generator(device="cpu").manual_seed(chunk_seed(trace.job, len(trace.latencies)))
                   for trace in traces]
     dsrl = isinstance(policy, DSRLPolicy)
-    if isinstance(policy, (TinyVLA, DSRLPolicy)):
+    euler = isinstance(policy, EulerPolicy)
+    if isinstance(policy, (TinyVLA, DSRLPolicy, EulerPolicy)):
         # Draw each row at the historical singleton shape, independent of batch position and size.
         noises = [policy.sample_noise(1, generator) for generator in generators]
         for trace, noise in zip(traces, noises, strict=True):
@@ -282,7 +317,19 @@ def _decide(policy, traces):
         raise ValueError("A vector batch must use one sampler configuration")
     tick = time.perf_counter()
     record = any(trace.record for trace in traces)
-    if dsrl:
+    shared = record and traces[0].job.get("_stage2_euler") and not euler
+    if shared or euler and policy.name != "dsrl":
+        edit_keys = [edit_seed(g.initial_seed()) for g in generators]
+        eta = torch.cat([edit_draw(key) for key in edit_keys])
+        for trace, noise in zip(traces, eta, strict=True):
+            trace.edit_noise_digests.append(hashlib.sha256(noise.numpy().tobytes()).hexdigest())
+    if euler:
+        output = policy.act(batch, **kwargs, task_ids=[trace.job["task_id"] for trace in traces],
+                            edit_noise=None if policy.name == "dsrl" else eta, record=True)
+        if policy.name != "dsrl":
+            for trace, winner in zip(traces, output[2]["winner"], strict=True):
+                trace.edit_winners.append(bool(winner))
+    elif dsrl:
         output = policy.act(batch, **kwargs, task_ids=[trace.job["task_id"] for trace in traces], record=record)
     elif sde is not None:
         output = policy.act(batch, **kwargs, generator=generators, sde=sde)
@@ -293,10 +340,21 @@ def _decide(policy, traces):
         trace.latencies.append(latency)
     proposals, actions = output[:2]
     records = [None] * len(traces)
-    if (dsrl or sde is not None) and record:
+    if shared:
+        from methods.dsrl import logprob
+
+        eps = kwargs["noise"].float()
+        zero = torch.zeros_like(eps)
+        output = (*output, dict(features=policy.features(batch), z=eps, mean_old=zero, log_std_old=zero,
+                                logp_old=logprob(eps, zero, zero), base_prefix=proposals[:, :5].float()))
+    if (dsrl or euler or shared or sde is not None) and record:
         fields = {k: v.cpu().numpy() for k, v in output[2].items()}
         records = [{**{k: v[i] for k, v in fields.items()},
                     "chunk_seed": np.uint64(generators[i].initial_seed())} for i in range(len(traces))]
+        if shared or euler and policy.name != "dsrl":
+            for i, entry in enumerate(records):
+                entry["edit_seed"] = np.uint64(edit_keys[i])
+                entry["edit_noise_sha256"] = traces[i].edit_noise_digests[-1]
     elif record and any(trace.job.get("_stage_record") for trace in traces):
         records = [{"chunk_seed": np.uint64(g.initial_seed())} for g in generators]
     expected = (len(traces), policy.horizon)
@@ -505,8 +563,9 @@ class Results:
         self.rows[key] = row
 
 
-def _load_rollout_policy(spec, device, base_sha256, mounted_sha256=None):
-    policy = load_policy(spec, device, base_sha256=base_sha256)
+def _load_rollout_policy(spec, device, base_sha256, mounted_sha256=None, *, shared_base=None):
+    policy = (load_policy(spec, device, base_sha256=base_sha256) if shared_base is None else
+              load_policy(spec, device, base_sha256=base_sha256, shared_base=shared_base))
     if base_sha256 is not None and spec.startswith(TINY_SPECS):
         if mounted_sha256 is not None and policy.checkpoint_sha256 != mounted_sha256:
             raise ValueError("Worker-loaded checkpoint disagrees with the mounted digest")
@@ -723,11 +782,36 @@ def _vector_outputs(policies, bundles, num_envs, render_on_demand, render_env, r
 
 
 @contextmanager
-def evaluation_runner(arms, device, num_envs, render_on_demand, render_env=None):
+def evaluation_runner(arms, device, num_envs, render_on_demand, render_env=None, *, sequential=False):
     """Load each distinct policy once and run all arms of each job on one worker."""
     vector = render_env is not None or num_envs > 1
     if vector and any(not arm[0].startswith((*TINY_SPECS, "dsrl:")) for arm in arms.values()):
         raise ValueError("Vector rollouts require TinyVLA policies")
+    if sequential:
+        if vector:
+            raise ValueError("Stage 2 sequential model loading requires one environment per worker")
+        with ExitStack() as stack:
+            runner = Runner("", device, render_on_demand=render_on_demand, policy=False)
+            stack.callback(runner.close)
+
+            def run(shard):
+                metadata = shard_metadata()
+                shared_base = None
+                for bundle in shard:
+                    for spec, job in bundle:
+                        tick = time.perf_counter()
+                        source, *digests = arms[spec]
+                        policy = _load_rollout_policy(source, device, *digests,
+                                                      shared_base=shared_base if source.startswith("stage2-euler:") else None)
+                        if job.get("_arm") == "v1" and type(policy) is TinyVLA:
+                            shared_base = policy
+                        output = runner.run_policy(spec, policy, job)
+                        del policy
+                        output[0].update(metadata, worker_arm_seconds=time.perf_counter() - tick)
+                        yield output
+
+            yield run
+        return
     policies = {spec: _load_rollout_policy(arm[0], device, *arm[1:]) for spec, arm in arms.items()}
     with ExitStack() as stack:
         if not vector:
