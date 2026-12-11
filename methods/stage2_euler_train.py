@@ -518,7 +518,7 @@ def verify_base(v1, base, method):
     return names
 
 
-def train_euler_round(inputs, assets, output, started, limit, metrics, *, record_event):
+def train_euler_round(inputs, assets, output, started, limit, metrics, *, record_event, record_phase=None):
     config, recording, demos = (inputs[key] for key in ("config", "recording", "demos"))
     method, number = config["method"], config["round"]
     paths = {name: assets / name for name in ("v1.pt", "actor.pt", "gate.npz", "gate-keys.json")}
@@ -538,7 +538,8 @@ def train_euler_round(inputs, assets, output, started, limit, metrics, *, record
     verify_base(v1, initial.base, method)
     if number < 2 and weights_hash(v1.model) != weights_hash(initial.base.model):
         raise gates.GateError("Stage 2 Euler zero step must start from every v1 tensor")
-    shard_start = time.perf_counter()
+    if record_phase:
+        record_phase("shard_verification")
     files = {path.name: path for path in (assets / "rollouts").glob("*.npz")}
     if files.keys() != recording["shards"].keys() or any(
             s.digest(path) != recording["shards"][name] for name, path in files.items()):
@@ -553,19 +554,23 @@ def train_euler_round(inputs, assets, output, started, limit, metrics, *, record
         raise gates.GateError("DSRL needs 9,600 distinct decisions in its one shuffled pass")
     labels = np.repeat(replay.tasks, np.diff(replay.ends, prepend=0))
     indices = stratified_indices(labels, [config["seed"], number, 21])
-    replay_start = time.perf_counter()
+    if record_phase:
+        record_phase("singleton_replay")
     metrics.update(audit_decision_indices_sha256=array_hash(indices),
                    replay=replay_compatibility(initial, replay, recording, indices),
                    **{key: demos[key] for key in ("demo_episode_ids", "demo_pack_sha256", "demo_cache_admission")})
     gates.euler_replay_gate(metrics["replay"], inputs)
-    export_start = time.perf_counter()
+    if record_phase:
+        record_phase("export_reload_gate")
     device = "cuda"
     init_path = output.parent / "initialized.pt"
     initial.save(init_path, dict(stage2=config, step=0))
     policy = load_policy(f"stage2-euler:{init_path}", device)
-    demo_start = time.perf_counter()
+    if record_phase:
+        record_phase("demos")
     demo = prepare_demo(policy, assets, output, demos)
-    demo_end = time.perf_counter()
+    if record_phase:
+        record_phase("export_reload_gate")
     groups = components(policy, config["components"])
     optimizer = torch.optim.Adam([dict(params=params, lr=config["components"][name])
                                   for name, params in groups.items()])
@@ -588,9 +593,6 @@ def train_euler_round(inputs, assets, output, started, limit, metrics, *, record
             zero_update_bit_identical=True, initial_weights_sha256=hashes["base"],
             deployed_weights_sha256=hashes["base"]), deployment_components=hashes)
         init_path.replace(output)
-        metrics["zero_seconds"] = dict(setup=shard_start - started, shard_verification=replay_start - shard_start,
-                                       singleton_replay=export_start - replay_start, demos=demo_end - demo_start,
-                                       export_reload_gate=demo_start - export_start + (time.perf_counter() - demo_end))
         return
     initial_expert = {name: value.detach().clone() for name, value in initial.base.model.named_parameters()
                       if value.requires_grad} if method == "expo-ft" else {}

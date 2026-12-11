@@ -79,7 +79,7 @@ def dense_publication(state, metadata):
 
 
 def upload_saved(root):
-    from infra.modal_stage2 import saved_events
+    from infra.modal_stage2 import recover_zero_timing, saved_events
 
     fits = root / "fits"
     incomplete = []
@@ -104,13 +104,17 @@ def upload_saved(root):
             metrics = receipt["metrics"]
             p.write_manifest(path, telemetry_payload(out, fit_events(metrics), config, axis="step"))
         else:
+            config = start["inputs"]["config"]
             try:
-                updates = saved_events(start)
+                if config.get("round") == 0:
+                    evidence = recover_zero_timing(out, start)
+                    metrics = dict(error_type="interrupted", zero_seconds=evidence["zero_seconds"],
+                                   reserved_worker_seconds=evidence["reserved_worker_seconds"])
+                else:
+                    metrics = dict(error_type="interrupted", updates=saved_events(start))
             except GateError as exc:
                 incomplete.append(f"{out} — {exc}")
                 continue
-            config = start["inputs"]["config"]
-            metrics = dict(error_type="interrupted", updates=updates)
             recovered = telemetry_payload(out, fit_events(metrics), config, axis="step")
             marker = out / "wandb-recovery.done"
             if not marker.exists() or marker.read_text().strip() != recovered["sha256"]:

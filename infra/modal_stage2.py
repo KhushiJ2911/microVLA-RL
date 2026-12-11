@@ -39,12 +39,13 @@ def worker_sources():
     return sources
 
 
-def commit_events(entry_key, events, *, complete=False):
+def commit_events(entry_key, events, *, complete=False, zero_progress=None):
     """Commit the whole acknowledged prefix before the trainer can advance."""
     path = JOURNAL_ROOT / f"{entry_key[1]}.json"
-    if not events and not complete and path.exists():
+    if not events and not complete and len(zero_progress or []) <= 1 and path.exists():
         raise gates.GateError("Stage 2 fit already has a durable update journal")
-    record = p.seal_manifest(worker_entry=list(entry_key), updates=events, complete=complete)
+    timing = {} if zero_progress is None else dict(zero_progress=zero_progress)
+    record = p.seal_manifest(worker_entry=list(entry_key), updates=events, complete=complete, **timing)
     temporary = path.with_suffix(".pending")
     temporary.write_bytes(p.manifest_bytes(record))
     temporary.replace(path)
@@ -68,12 +69,15 @@ def fit_worker(inputs, limit, source_files, entry_key):
             metrics.update(worker_sources=sources, worker_source_sha256=verified,
                            journal_seconds=0., journal_commits=0)
             events = []
+            zero = inputs["config"]["round"] == 0
+            if zero:
+                metrics["zero_progress"] = [dict(phase="setup", elapsed_s=0.)]
 
             def persist(*, complete=False):
                 # Include serialization, local writes and synchronous Volume commits in the fit clock.
                 tick = time.perf_counter()
                 try:
-                    commit_events(entry_key, events, complete=complete)
+                    commit_events(entry_key, events, complete=complete, zero_progress=metrics.get("zero_progress"))
                     metrics["journal_commits"] += 1
                 finally:
                     metrics["journal_seconds"] += time.perf_counter() - tick
@@ -84,10 +88,21 @@ def fit_worker(inputs, limit, source_files, entry_key):
                 events.append(event)
                 persist()
 
+            def record_phase(name):
+                progress = metrics["zero_progress"]
+                progress.append(dict(phase=name, elapsed_s=time.perf_counter() - started))
+                metrics["zero_seconds"] = gates.zero_phase_seconds(inputs["config"]["method"], progress,
+                                                                   complete=name == "return")
+                persist(complete=name == "return")
+
             persist()
             metrics["cpu_inference"] = stage2_cpu_runtime()
-            train_round(inputs, ASSETS, path, started, limit, metrics, record_event=record_event)
-            persist(complete=True)
+            train_round(inputs, ASSETS, path, started, limit, metrics, record_event=record_event,
+                        record_phase=record_phase if zero else None)
+            if zero:
+                record_phase("return")
+            else:
+                persist(complete=True)
             checkpoint = path.read_bytes()
         except Exception as exc:
             import traceback
@@ -126,7 +141,7 @@ def approved_worker_sources(source_files):
             | {f"microvla/{name}": source_files[f"microvla/{name}"] for name in MICROVLA_REFERENCE_SOURCES})
 
 
-def saved_events(started):
+def saved_journal(started):
     key = started["worker_entry"]
     try:
         raw = b"".join(JOURNALS.read_file(f"/{key[1]}.json"))
@@ -142,7 +157,24 @@ def saved_events(started):
     if not record["complete"]:
         print(f"Incomplete Stage 2 update journal for {key}. Recovered {len(events)} acknowledged updates.",
               file=sys.stderr)
-    return events
+    return record
+
+
+def saved_events(started):
+    return saved_journal(started)["updates"]
+
+
+def recover_zero_timing(out, started):
+    """Keep partial evidence separate from training.json. It can never authorize another fit."""
+    record = saved_journal(started)
+    config = started["inputs"]["config"]
+    progress = record.get("zero_progress")
+    seconds = gates.zero_phase_seconds(config["method"], progress, complete=record["complete"])
+    evidence = p.seal_manifest(started_sha256=started["sha256"], journal_sha256=record["sha256"],
+                               zero_progress=progress, zero_seconds=seconds, last_phase=progress[-1]["phase"],
+                               reserved_worker_seconds=started["allocation_seconds"])
+    p.write_manifest(out / "zero-interruption.json", evidence)
+    return evidence
 
 
 def fit(out, inputs, assets, *, parent, spend_cap, source_files):
@@ -180,7 +212,16 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                 p.write_manifest(started_path, p.seal_manifest(inputs=inputs, allocation_seconds=limit,
                                                               app=app.name, worker_sources=sources,
                                                               worker_entry=list(entry)))
-                metrics, checkpoint = submit_stage2_fit(worker, started_path, inputs, limit, source_files, entry)
+                try:
+                    metrics, checkpoint = submit_stage2_fit(worker, started_path, inputs, limit, source_files, entry)
+                except Exception:
+                    if not inputs["config"]["round"] and started_path.is_file():
+                        try:
+                            evidence = recover_zero_timing(out, s.read_sealed(started_path))
+                            print(f"Interrupted zero-step worker: {evidence}", file=sys.stderr)
+                        except Exception as exc:
+                            print(f"Could not recover zero-step timing: {exc}", file=sys.stderr)
+                    raise
             charge(metrics["gpu_seconds"] * RATE)
 
         metrics["cumulative_gpu_seconds"] = metrics["gpu_seconds"] + (parent["metrics"]["gpu_seconds"] if parent else 0.)

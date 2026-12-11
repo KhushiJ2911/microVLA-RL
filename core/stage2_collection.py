@@ -137,6 +137,14 @@ class ExactStarts(ExactGroups):
                 or not same_shard(rows) or results.rows.keys() & jobs.keys()):
             self.invalidate("Unexpected or duplicate evaluation worker return")
             raise ValueError("Unexpected or duplicate evaluation worker return")
+        if self.smoke:
+            from core.stage2_diagnostic import DIRECTORY, VIDEO
+
+            clip = rows[0].pop("_diagnostic_video", None)
+            if not clip or sha256(clip).hexdigest() != rows[0].get("strict_diagnostic", {}).get("video_sha256"):
+                raise ValueError("Missing or damaged strict diagnostic video")
+            with atomic_write(results.out.parent / DIRECTORY / "commits" / VIDEO, "wb", overwrite=False) as file:
+                file.write(clip)
         for key, (row, trajectory, video) in zip(keys, outputs, strict=True):
             if trajectory is not None or row["arm"] != jobs[key]["_arm"] or bool(video) != jobs[key]["video"]:
                 raise ValueError("Evaluation return disagrees with admitted start")

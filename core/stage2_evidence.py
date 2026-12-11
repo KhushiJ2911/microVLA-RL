@@ -20,6 +20,26 @@ def measured(value):
     return type(value) in (int, float) and isfinite(value)
 
 
+def zero_phase_seconds(method, progress, *, complete):
+    """Validate elapsed worker-clock boundaries. Never infer the interrupted phase's duration."""
+    middle = ("singleton_replay", "export_reload_gate") if method in s.EULER_METHODS else ("flow_replay",)
+    expected = ("setup", "shard_verification", *middle, "demos", "export_reload_gate", "return")
+    if (not isinstance(progress, list) or not progress or len(progress) > len(expected)
+            or complete and len(progress) != len(expected)):
+        raise GateError("Missing Modal zero-step timing boundaries")
+    seconds = defaultdict(float)
+    previous = None
+    for name, boundary in zip(expected, progress):
+        elapsed = boundary.get("elapsed_s") if isinstance(boundary, dict) else None
+        if (not measured(elapsed) or boundary.get("phase") != name
+                or (elapsed != 0 if previous is None else elapsed <= previous["elapsed_s"])):
+            raise GateError("Invalid Modal zero-step timing boundary")
+        if previous is not None:
+            seconds[previous["phase"]] += elapsed - previous["elapsed_s"]
+        previous = boundary
+    return dict(seconds)
+
+
 def check_replay_gate(evidence):
     bins = evidence["replay_by_time"]
     coverage = evidence["audit_task_time_counts"]

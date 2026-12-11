@@ -1,11 +1,12 @@
 """Fail-closed Modal spend admission for submitters sharing the project ledger."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import fcntl
+from hashlib import sha256
 import json
-from math import ceil
+from math import ceil, isfinite
 import os
 from pathlib import Path
 import re
@@ -191,6 +192,8 @@ def metered_cost():
             if end <= today:
                 args.extend(["--end", end.isoformat()])
             total += parse_billing(modal_output(*args), start, min(end, today + timedelta(days=1)), cutoff)
+            if start == PROJECT_START and not total:
+                raise ValueError("Missing historical Stage 1 project billing")
             start = end
         return total
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError,
@@ -232,6 +235,84 @@ def ledger_path():
     return state.expanduser() / "microvla-rl" / "modal-spend-project.json"
 
 
+def receipt_expiry(completed):
+    if type(completed) not in (int, float) or not isfinite(completed) or completed < 0:
+        raise ValueError("Invalid receipt time")
+    return ceil(completed / HOUR) * HOUR + RECEIPT_TTL
+
+
+def carry_legacy(state, old, prefix, modified, now):
+    """Reconstruct outstanding charges without adopting the old workspace meter or its credits."""
+    pending = old["pending"]
+    if not isinstance(pending, dict):
+        raise ValueError("Invalid legacy reservations")
+    group = old.get("inflight")
+    if group is not None:
+        if group["released"]:
+            raise ValueError("Unresolved legacy releases require reconciliation")
+        if dollars(group["measured"]):
+            if group["receipt_id"] in pending:
+                raise ValueError("Ambiguous legacy receipt identity")
+            pending[group["receipt_id"]] = dict(complete=True, dollars=group["measured"],
+                                                completed_at=group["completed_at"])
+    # A legacy billing delta could shrink or remove an entire receipt. Its audit
+    # timestamp bounds completion from above, even for a removed receipt.
+    for event in old.get("receipt_audit", []):
+        if event["action"] not in {"credited", "billed", "expired", "shrunk", "increased", "reconciled_no_app",
+                                   "released_no_app"}:
+            continue
+        if now < receipt_expiry(event["at"]):
+            entry = pending.setdefault(event["id"], dict(complete=True, dollars="0", completed_at=event["at"]))
+            entry["dollars"] = str(max(dollars(entry["dollars"]), dollars(event["before"]), dollars(event["after"])))
+    for key, entry in pending.items():
+        if type(entry["complete"]) is not bool:
+            raise ValueError("Invalid legacy reservation")
+        if entry.get("app_name") and not entry["app_name"].startswith(APP_PREFIX):
+            continue
+        amount = dollars(entry["dollars"]) + dollars(entry.get("billed_while_running", 0))
+        if entry["complete"]:
+            completed = entry.get("completed_at", modified)
+            if now >= receipt_expiry(completed):
+                continue
+            carried = dict(complete=True, completed_at=completed)
+        else:
+            carried = dict(complete=False, created_at=entry.get("created_at", modified),
+                           pid=entry.get("pid"), app_name=entry.get("app_name"))
+        identity = f"legacy:{prefix}:{key}"
+        state["pending"][identity] = dict(carried, dollars=str(amount))
+        audit_receipt(state, identity, "carryover", now, 0, amount)
+
+
+def verify_handoff(state, locks, now):
+    """Old submitters must stay stopped. Pin read-only inputs and refuse subsequent drift."""
+    path = ledger_path()
+    paths = {path.with_name("modal-spend.json").resolve()}
+    if override := os.environ.get("MICROVLA_SPEND_LEDGER"):
+        paths.add(Path(override).expanduser().resolve())
+    snapshots = {}
+    for index, old in enumerate(sorted(paths)):
+        if old == path.resolve():
+            raise ValueError("Legacy and project ledgers must be separate")
+        # Older clients lock the sidecar and atomically replace the data file.
+        # Never create a missing legacy lock or open a legacy file for writing.
+        try:
+            lock = locks.enter_context(old.with_suffix(old.suffix + ".lock").open("rb"))
+        except FileNotFoundError:
+            pass
+        else:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        try:
+            data = old.read_bytes()
+        except FileNotFoundError:
+            snapshots[str(old)] = None
+            continue
+        snapshots[str(old)] = sha256(data).hexdigest()
+        if "legacy_sources" not in state:
+            carry_legacy(state, json.loads(data), index, old.stat().st_mtime, now)
+    if state.setdefault("legacy_sources", snapshots) != snapshots:
+        raise SpendRefused("Legacy Modal ledger changed after handoff. Stop older submitters and reconcile.")
+
+
 @contextmanager
 def ledger():
     path = ledger_path()
@@ -255,7 +336,7 @@ def ledger():
                         os.close(fd)
                 finally:
                     temporary.unlink(missing_ok=True)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, InvalidOperation) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, InvalidOperation, OverflowError) as exc:
         raise SpendRefused(f"Cannot verify Modal reservations in {path}. Submission refused.") from exc
 
 
@@ -288,10 +369,15 @@ def reconcile_interrupted(state, now):
 def check(cap, estimate=0, *, reservation_id=None, app_name=None):
     """Count complete billing hours plus each outstanding job in full under the ledger lock."""
     cap, estimate = min(dollars(cap), PROJECT_CAP), dollars(estimate)
-    with ledger() as state:
+    with ExitStack() as locks, ledger() as state:
         # A report fetched across an hour boundary cannot justify expiry at that boundary.
         now = time.time()
-        actual = metered_cost()
+        if "legacy_sources" in state and "billed_high_water" not in state:
+            raise ValueError("Missing project billing high-water mark")
+        verify_handoff(state, locks, now)
+        reported = metered_cost()
+        actual = max(reported, dollars(state.get("billed_high_water", 0)))
+        state["billed_high_water"] = str(actual)
         reconcile_interrupted(state, now)
         pending = state["pending"]
         running = completed_cost = Decimal(0)
@@ -301,7 +387,7 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
                 running += amount
                 continue
             # The partial hour containing completion does not count toward the two full hours.
-            expires = ceil(entry["completed_at"] / HOUR) * HOUR + RECEIPT_TTL
+            expires = receipt_expiry(entry["completed_at"])
             if now >= expires:
                 audit_receipt(state, key, "expired", now, amount, 0)
                 del pending[key]
