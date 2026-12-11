@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from core import protocols as p, stage2_evidence as gates, stage2_protocol as s, stage_evidence
 from core.policies import tiny_policy_spec
-from core.stage2_evaluate import EVALUATION_SMOKE, require_evaluation_smoke
+from core.stage2_evaluate import EVALUATION_SMOKE, require_evaluation_smoke, verify_final_returns
 from core.stage2_layout import REGISTRY, ROOT, RUN, STATE, input_path
 from core.stage_test_evidence import fixture_invocation, source_tree_hash, source_tree_manifest
 from infra.spend import assert_no_failure, record_failure
@@ -455,10 +455,16 @@ class Runner:
                  "commits/results.jsonl", "operation.json", "wandb-payload.json"]
         if final or name == EVALUATION_SMOKE:
             files.append("audit-videos/selection.json")
+        if name == EVALUATION_SMOKE:
+            files.extend(["strict-diagnostic/audit-videos/selection.json", "strict-diagnostic/audit-videos/episode-0001.mp4",
+                          "strict-diagnostic/commits/videos/hold.mp4"])
         await self.step(name, "evaluate", out, dict(lock=lock, arms=arms, gate=gate, starts_per_task=starts,
                                                    source=self.source, selection=selection, practices=practices),
                         files, source_receipt="summary.json")
-        return self.summary(name)
+        summary = self.summary(name)
+        if final:
+            verify_final_returns(out, lock, arms, summary)
+        return summary
 
     def summary(self, name):
         out = RUN / name
@@ -487,13 +493,14 @@ class Runner:
             receipt = self.round_receipt(self.trial_dir(method, s.PILOT, rate), 0)
             metrics = receipt["metrics"]
             elapsed = metrics["gpu_seconds"]
-            phases = metrics.get("zero_seconds", {})
+            progress = metrics.get("zero_progress")
+            phases = gates.zero_phase_seconds(method, progress, complete=True)
             if (receipt["inputs"]["config"] != s.fit_config(method, s.PILOT, rate, 0)
+                    or receipt["inputs"]["source_sha256"] != self.source or metrics["worker_source_sha256"] != self.source
                     or metrics["gpu"] != "L4" or not gates.measured(elapsed) or not 0 < elapsed <= s.ZERO_SECONDS
-                    or (method in s.EULER_METHODS and set(phases) != {
-                        "setup", "shard_verification", "singleton_replay", "demos", "export_reload_gate"})
-                    or any(not gates.measured(value) or value <= 0 for value in phases.values())
-                    or sum(phases.values()) > elapsed):
+                    or metrics.get("zero_seconds") != phases or progress[-1]["elapsed_s"] > elapsed
+                    or metrics.get("journal_commits") != len(progress) or not gates.measured(metrics.get("journal_seconds"))
+                    or not 0 < metrics["journal_seconds"] <= elapsed):
                 raise ValueError(f"Missing or invalid Modal zero-step timing for {method}")
             measurements[method] = dict(training_sha256=receipt["sha256"], worker_seconds=elapsed,
                                         remaining_seconds=s.ZERO_SECONDS - elapsed, phases=phases,
@@ -769,6 +776,9 @@ class Runner:
         await self.evaluation("final", admission["arms"], gate=None, selection=selection,
                               practices={str(seed): summary for seed, summary in practices.items()})
 
+    def verify_completed_final(self):
+        verify_final_returns(RUN / "final", self.locks()["final"], s.read_sealed(ADMISSION)["arms"], self.summary("final"))
+
     async def analysis(self):
         admission = s.read_sealed(ADMISSION)
         await self.step("analysis", "analysis", RUN / "analysis",
@@ -793,6 +803,8 @@ class Runner:
                     assert_no_failure()
                     check_predecessors(STATE, phase)
                     marker = STATE / f"{phase}.done"
+                    if (phase == "final" and marker.is_file()) or (phase == "analysis" and self.args.phase == "analysis"):
+                        self.verify_completed_final()
                     if marker.is_file():
                         saved = s.read_sealed(marker)
                         if saved["phase"] != phase or saved["files"] != file_hashes(map(Path, saved["files"])):

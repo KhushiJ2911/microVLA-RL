@@ -4,7 +4,7 @@ from hashlib import sha256
 import json
 
 from core import protocols as p, stage2_protocol as s, stage_audit
-from core.stage2_evaluate import AUDIT_METHODS, NOISE_STREAMS, pairing_reasons, start_key
+from core.stage2_evaluate import AUDIT_METHODS, NOISE_STREAMS, pairing_reasons, start_key, verify_final_returns
 
 
 shared = import_module("experiments.05_comparison.analysis")
@@ -64,6 +64,7 @@ def report(final, lock, admission):
             or s.digest(final / "arms.json") != run["arms_sha256"]
             or s.digest(final / "results.jsonl") != summary["results_sha256"]):
         raise ValueError("Stage 2 analysis requires the one admitted final evaluation")
+    verify_final_returns(final, lock, admission["arms"], summary)
     expected = {start_key(job): job for job in lock["jobs"]}
     arms = {entry["arm"]: entry for entry in admission["arms"]}
     rows = [json.loads(line) for line in (final / "results.jsonl").read_bytes().splitlines()]

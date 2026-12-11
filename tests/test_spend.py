@@ -20,6 +20,7 @@ APPS = ["modal", "app", "list", "--json"]
 @pytest.fixture(autouse=True)
 def reject_real_modal_cli(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.delenv("MICROVLA_SPEND_LEDGER", raising=False)
     run = subprocess.run
 
     def reject_modal(command, *args, **kwargs):

@@ -150,7 +150,7 @@ def flow_movement(gate, parent, raw, deployed):
                 ema_mean_abs_action_delta_vs_v1=ema["v1_delta"])
 
 
-def train_round(inputs, assets, output, started, limit, metrics, *, record_event=None):
+def train_round(inputs, assets, output, started, limit, metrics, *, record_event=None, record_phase=None):
     config = inputs["config"]
     setup_threads(2)
     torch.set_float32_matmul_precision("highest")
@@ -160,7 +160,8 @@ def train_round(inputs, assets, output, started, limit, metrics, *, record_event
 
         # The caller starts the L4 allowance at worker entry, including CPU replay and export.
         with count_feature_rows(metrics):
-            return train_euler_round(inputs, assets, output, started, limit, metrics, record_event=record_event)
+            return train_euler_round(inputs, assets, output, started, limit, metrics, record_event=record_event,
+                                     record_phase=record_phase)
     v1_path, actor_path = assets / "v1.pt", assets / "actor.pt"
     gate_path = assets / "gate.npz"
     v1 = TinyVLA.load(v1_path)
@@ -179,6 +180,8 @@ def train_round(inputs, assets, output, started, limit, metrics, *, record_event
     metrics.update({key: demos[key] for key in ("demo_episode_ids", "demo_pack_sha256", "demo_cache_admission")})
     reference = v1 if round_number < 2 else TinyVLA.load(actor_path)
     recording = inputs["recording"]
+    if record_phase:
+        record_phase("shard_verification")
     files = {path.name: path for path in (assets / "rollouts").glob("*.npz")}
     if files.keys() != recording["shards"].keys() or any(
             s.digest(path) != recording["shards"][name] for name, path in files.items()):
@@ -190,6 +193,8 @@ def train_round(inputs, assets, output, started, limit, metrics, *, record_event
     metrics.update(replay.metrics, decisions=int(replay.ends[-1]))
     if config["method"] == "grpo" and (metrics["mixed_groups"] < 50 or metrics["mixed_tasks"] < 6):
         raise gates.GateError("GRPO requires 50 mixed groups across six tasks")
+    if record_phase:
+        record_phase("flow_replay")
     if config["method"] in s.PPO_METHODS:
         episodes = [Episode(str(path), replay.tasks[i], recording["resets"][path.name],
                             inputs["behavior_sha256"], replay.successes[i], int(end - start), 0, 220)
@@ -211,6 +216,8 @@ def train_round(inputs, assets, output, started, limit, metrics, *, record_event
     metrics["replay"] = check_replay(audit, enforce=False)
     metrics["audit_decision_indices_sha256"] = ppo.array_hash(audit.indices)
     gates.check_replay_gate(metrics["replay"])
+    if record_phase:
+        record_phase("demos")
     pack = output.parent / "demos.npz"
     pack_subset(assets / "demos", demos["demos_per_task"], demos["pack_seed"], pack,
                 episode_ids=demos["demo_episode_ids"], verbose=False)
@@ -220,6 +227,8 @@ def train_round(inputs, assets, output, started, limit, metrics, *, record_event
     unpack_demo_cache(pack, target, pack_manifest(pack))
     pack.unlink()
     demo = DemoReplay(target, policy, False)
+    if record_phase:
+        record_phase("export_reload_gate")
     optimizer = torch.optim.AdamW(params, lr=config["lr"])
     metrics["initialization"] = initialization_parity(gate_path, reference, deploy(policy, params, names, "cpu"),
                                                       config["method"])

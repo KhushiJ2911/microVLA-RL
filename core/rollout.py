@@ -88,6 +88,11 @@ def edit_draw(seed):
     return torch.randn(1, 35, generator=torch.Generator().manual_seed(seed))
 
 
+def score_success_hold(env, action, cameras, frames, progress):
+    trace = envs.success_hold(env, action, cameras=cameras, frames=frames)
+    return trace, progress.strict_success(trace[-1]) if progress is not None else False
+
+
 class _Episode:
     """Simulator state for one episode, shared by the local and subprocess paths."""
 
@@ -136,9 +141,8 @@ class _Episode:
             self._capture_frame()
             if done:
                 if success and self.stage_eval:
-                    self.success_trace = envs.success_hold(env, action, cameras=self.cameras, frames=self.frames)
-                    if self.strict:
-                        self.strict_success = self.progress.strict_success(self.success_trace[-1])
+                    self.success_trace, self.strict_success = score_success_hold(
+                        env, action, self.cameras, self.frames, self.progress if self.strict else None)
                 return None, m, success, done
             if m < self.n_exec and advance is not None:
                 advance(obs, self.text)

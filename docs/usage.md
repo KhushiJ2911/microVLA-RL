@@ -113,9 +113,11 @@ EVAL=(--backend modal --wandb disabled --spend-cap "$CAP" --max-containers 8
 
 Dev runs 24 starts on each of tasks 4, 5, 8 and 9 and serves as a collapse check. The locked test uses 75 fresh random resets for each of the ten tasks and adds recorded RFT r2 as the third arm. The lock records the exclusion manifests and their hashes. Evaluation uses Euler, runs all arms of a start in the same worker, and checks settled observations, poses and the shared per-decision noise. In `test/summary.json`, the prespecified test is the two-sided exact McNemar test for RECAP versus matched RFT. Every pair includes a task-stratified paired 95% confidence interval for the success-rate difference.
 
-The spend guard sums complete UTC hours from `modal billing report --json` for apps whose descriptions start with `microvla-`, from 2026-12-08 00:00 UTC in seven-day pages. A failed or malformed report blocks submission. The project ledger starts fresh at `$XDG_STATE_HOME/microvla-rl/modal-spend-project.json` (by default under `~/.local/state`). The guard ignores the workspace ledger and its `MICROVLA_SPEND_LEDGER` override. Work submitted by older checkouts appears here only through project billing.
+The spend guard sums complete UTC hours from `modal billing report --json` for apps whose descriptions start with `microvla-`, from 2026-12-08 00:00 UTC in seven-day pages. A failed or malformed report or a missing Stage 1 billing baseline blocks submission. The guard stores the largest verified cumulative project total under the lock on `$XDG_STATE_HOME/microvla-rl/modal-spend-project.json` (by default under `~/.local/state`). A downward revision cannot reopen capacity, even after restart.
 
-Each submission adds its estimate to the report total and all outstanding reservations and receipts. Each job keeps the larger of its reservation and measured cost until two full UTC hours have elapsed after completion. For example, a job finishing at 10:15 UTC remains covered until 13:00 UTC. Billing increases never reduce receipts, so some costs count twice temporarily. After the ten-minute grace period, an exited client's reservation becomes a receipt when a successful Modal app listing shows the app is gone. The expiry clock starts at that check.
+Stop submitters in older checkouts before handoff and keep them stopped. Use the same state directory and any existing `MICROVLA_SPEND_LEDGER` override on every submission. The first check reads the sibling `modal-spend.json` and any override read-only, pins their contents and carries active reservations, recent receipts and outstanding group measurements into the project ledger. It conservatively restores recent reductions from audit entries. Workspace billing totals and credits are excluded. An unreadable ledger, unresolved releases or subsequent changes block submission pending reconciliation.
+
+Each submission adds its estimate to the billing high-water mark and all outstanding reservations and receipts. Each job keeps the larger of its reservation and measured cost until two full UTC hours have elapsed after completion. For example, a job finishing at 10:15 UTC remains covered until 13:00 UTC. Billing increases never reduce receipts, so some costs count twice temporarily. After the ten-minute grace period, an exited client's reservation becomes a receipt when a successful Modal app listing shows the app is gone. The expiry clock starts at that check.
 
 ## Stage 1 comparison
 
@@ -424,7 +426,10 @@ Use `all` in an interactive terminal, or run each phase in order with the same i
    round-2 collection, L4 fit and 200-start paired practice gate. Review `practice-smoke/summary.json`,
    `zero-parity/summary.json`, the six trial directories under `fits/` and their `training.json` and
    `operation.json` receipts. Review `zero-timings.json` for measured L4 time against the 120-second allowance,
-   including the Euler replay, demo and reload breakdown. Pilot batching requires the same measurements.
+   including the replay, demo and reload breakdown. Each zero-step phase boundary is committed to the fit
+   journal within the allowance. On a lost worker return, inspect `round-0/zero-interruption.json` for the
+   last acknowledged phase and completed durations. Recovery needs at least one journal commit.
+   Partial timings cannot release a batch. Pilot batching requires the complete reviewed L4 measurements.
    Each fit includes `journal_seconds` and `journal_commits` in its metrics. The worker clock includes
    that time. `smoke-resources.json` gives sampled aggregate runner process-tree RSS,
    minimum free space on the run and temporary filesystems, bytes retained per collection and the disk
@@ -448,10 +453,15 @@ Use `all` in an interactive terminal, or run each phase in order with the same i
    and execution within the worker memory and time limits. The smoke appends the first arm, restores the
    remaining rows from the sealed worker return and verifies the published audit sample. It checks the full
    hold trace for each success and reports the number of holds. Success rates do not affect this check.
-   Final evaluation requires the same passing receipt, source, checkpoints and verified recordings.
+   The same worker also runs a deterministic synthetic hold through the strict scorer and video encoder.
+   It checks that finger contact prevents strict success. The separate `strict-diagnostic/audit-videos/`
+   sample must contain the published diagnostic clip even when no policy succeeds. The synthetic inputs
+   contribute no scientific starts or outcomes. Final evaluation requires the same passing receipt, source,
+   checkpoints and verified recordings.
 8. `final` evaluates all 46 arms on each of 800 locked starts using one 12 GiB Modal CPU worker per start.
    It verifies pairing across all arms and publishes the 36,800 results, void counts and preselected video
-   audit under `runs/stage2/final/`.
+   audit under `runs/stage2/final/`. Completed-phase verification and analysis independently check the
+   single-touch returns against the commits and `returns_sha256`. Damaged returns block analysis without replay.
 9. `analysis` writes `runs/stage2/analysis/analysis.json` and publishes the six-contrast Holm family including
    PPO-dense − PPO, descriptive comparisons for the offline anchors, `recap-dense (failed pre-registered gates)`,
    Euler learners and online methods versus SFT, and A2 metrics to W&B.

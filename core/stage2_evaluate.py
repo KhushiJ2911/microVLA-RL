@@ -5,7 +5,7 @@ import json
 
 import numpy as np
 
-from core import envs, protocols as p, stage2_evidence as gates, stage2_protocol as s, stage_audit
+from core import envs, protocols as p, stage2_diagnostic, stage2_evidence as gates, stage2_protocol as s, stage_audit
 from core.evaluate import stage_void_reasons, summarize_episodes
 from core.policies import tiny_spec_parts
 from core.stage2_collection import ExactStarts
@@ -53,7 +53,7 @@ def bundles_for(jobs, arms, audit_starts, *, final=False):
              for arm in arms] for job in jobs]
 
 
-def smoke_measurements(rows, job):
+def smoke_measurements(rows, job, *, out=None, run_id=None, publish=False):
     """One full video-enabled shard. No success-rate criterion or model selection."""
     from infra.modal_app import STAGE_EVALUATION_TIMEOUT
 
@@ -73,10 +73,13 @@ def smoke_measurements(rows, job):
                         and start_key(row) == start_key(job) and row["noise_seed"] == job["noise_seed"]
                         and row["start"] == job["init"][1] and not row["voided"]
                         and scored(row) and row.get("video_sha256") for row in rows))
-    passed = (complete and gates.integer(peak, minimum=1) and peak <= FINAL_MEMORY_MIB * 1024
+    diagnostic = None
+    if out is not None and run_id:
+        diagnostic = stage2_diagnostic.evidence(out, rows[0], run_id, publish=publish)
+    passed = (complete and diagnostic is not None and gates.integer(peak, minimum=1) and peak <= FINAL_MEMORY_MIB * 1024
               and gates.measured(elapsed) and 0 < elapsed <= STAGE_EVALUATION_TIMEOUT
               and gates.measured(cost) and cost > 0)
-    return dict(passed=passed, completed=complete, episodes=len(rows), task_id=job["task_id"],
+    return dict(passed=passed, completed=complete, episodes=len(rows), task_id=job["task_id"], strict_diagnostic=diagnostic,
                 scored_holds=sum(row.get("success") is True and scored(row) for row in rows),
                 start=job["init"][1], peak_rss_kib=peak, elapsed_s=elapsed, estimated_cost_usd=cost)
 
@@ -96,7 +99,7 @@ def require_evaluation_smoke(out, practice, arms, source_sha256):
         raise ValueError("Invalid or stale Stage 2 evaluation smoke receipt")
     job = practice["jobs"][0]
     rows = [json.loads(line) for line in (out / "results.jsonl").read_bytes().splitlines()]
-    measurements = smoke_measurements(rows, job)
+    measurements = smoke_measurements(rows, job, out=out, run_id=summary["run_id"])
     if (not measurements["passed"] or measurements != summary["gates"][EVALUATION_SMOKE]
             or pairing_reasons(rows, job) or any(
                 row["modal_worker"] != worker or row["worker_source_sha256"] != source_sha256
@@ -118,6 +121,18 @@ def require_evaluation_smoke(out, practice, arms, source_sha256):
                     for (spec, locked), row in zip(bundles[0], rows, strict=True))):
             raise ValueError("Evaluation smoke publication disagrees with sealed return")
     return summary["sha256"]
+
+
+def verify_final_returns(out, lock, arms, summary):
+    """Check the entire single-touch journal independently of the published JSONL."""
+    if lock["protocol"] != "stage2-final-v1" or summary["lock_sha256"] != lock["sha256"] or summary["checkpoints"] != arms:
+        raise ValueError("Final return journal disagrees with admission")
+    bundles = bundles_for(lock["jobs"], arms, p.stage_audit_starts(lock), final=True)
+    journal = ExactStarts(out, summary["run_id"], bundles)
+    with Results(out / "commits", completion_path=out / "summary.json", unique=True) as results:
+        if (not results.completed or journal.recover(results, complete=True) != summary.get("returns_sha256")
+                or len(results.rows) != len(bundles) * len(arms)):
+            raise ValueError("Completed final return bundles disagree with the sealed summary")
 
 
 def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, source_files, selection=None, practices=None,
@@ -167,6 +182,8 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, sourc
         jobs = lock["jobs"] if final else p.stage_practice_jobs(lock, starts_per_task)
         audit_starts = p.stage_audit_starts(lock) if final else set()
     bundles = bundles_for(jobs, arms, audit_starts, final=final)
+    if smoke:
+        bundles[0][0][1]["_strict_diagnostic"] = True
     config = RolloutConfig(memory=FINAL_MEMORY_MIB if final or smoke else 6144)
     worker = _worker_signature(config)
     admission = dict(protocol=lock["protocol"], lock_sha256=lock["sha256"], source_sha256=source_sha256,
@@ -235,7 +252,7 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, sourc
         failure = None
         try:
             if smoke:
-                measurements = smoke_measurements(rows, jobs[0])
+                measurements = smoke_measurements(rows, jobs[0], out=out, run_id=run["run_id"], publish=not results.completed)
                 summary["gates"][EVALUATION_SMOKE] = measurements
                 if not measurements["passed"]:
                     raise gates.GateError("Stage 2 evaluation smoke failed", **measurements)

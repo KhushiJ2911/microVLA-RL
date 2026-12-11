@@ -82,6 +82,7 @@ def fixture_invocation():
     cases = {
         "test_gae_success_failure_timeout": ("success", "failure", "timeout"),
         "test_zero_step_checks_the_real_method_initializer": s.FLOW_METHODS,
+        "test_evaluation_smoke_admission_and_final_refusals": (False, True),
         "test_real_zero_step_production_reload_and_task_keys": s.EULER_METHODS,
         "test_run_updates_accept_journal_and_reject": s.EULER_METHODS,
         "test_ppo_dense_ema_euler_with_strict_scoring_only": (False, True),

@@ -348,6 +348,14 @@ def evaluation_shard(arms, bundles, config, source_files=None, entry_key=None):
         with evaluation_runner(arms, device, config.num_envs, config.render_on_demand, settings,
                                sequential=sequential) as run:
             outputs = list(run(bundles))
+        if bundles[0][0][1].get("_strict_diagnostic"):
+            from core.stage2_diagnostic import exercise
+
+            if source_files is None or entry_key is None:
+                raise ValueError("Strict diagnostic requires a verified Stage 2 evaluation worker")
+            first = outputs[0][0]
+            first["strict_diagnostic"], first["_diagnostic_video"] = exercise(
+                first["shard_id"], _worker_signature(config), verified)
     elapsed = time.perf_counter() - start
     if source_files is not None:
         import resource

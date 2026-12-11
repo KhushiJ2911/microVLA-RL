@@ -394,11 +394,12 @@ def test_all_46_arms_and_stage1_anchor_admission():
         anchor["stage1"] = lineage
 
 
-def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch):
+@pytest.mark.parametrize("success", [False, True])
+def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch, success):
     """Exercise the runner, dispatcher, journal and video checks with a synthetic Modal response."""
     from contextlib import nullcontext
     from hashlib import sha256
-    from core import stage2_evaluate as ev
+    from core import rollout, stage2_evaluate as ev, stage_test_evidence
     from core.stage_test_evidence import source_tree_hash
     from infra import modal_app
     from scripts import stage2_jobs
@@ -453,12 +454,23 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch):
                        bundle_components=arm.get("bundle_components"), start=job["init"][1], device="cpu",
                        checkpoint_sha256=arm["sha256"], mounted_checkpoint_sha256=arm["sha256"],
                        worker_source_sha256=source, worker_arm_seconds=1.,
-                       success=True, persistent_success=True, strict_success=True, success_trace=[True] * 10,
+                       success=success, persistent_success=success, strict_success=success,
+                       success_trace=[True] * 10 if success else [],
                        policy_calls=1, wall_time_s=1.,
                        deployment=deployment, shard_id="one", host_cpu="cpu", noise_sha256=["noise"],
                        settled_pose_sha256="pose", settled_obs_sha256="obs", first_frame_sha256="frame",
                        worker_peak_rss_kib=8000000, worker_elapsed_s=46.)
             outputs.append((row, None, video))
+        assert bundle[0][1]["_strict_diagnostic"]
+        with monkeypatch.context() as worker:
+            worker.setattr(modal_app, "claim_stage2_entry", lambda key: None)
+            worker.setattr(modal_app, "_rollout_runtime", lambda *_: ("cpu", None, {}))
+            worker.setattr(modal_app, "stage2_cpu_runtime", lambda: {})
+            worker.setattr(stage_test_evidence, "verify_worker_source", lambda files: source_tree_hash(manifest=files))
+            worker.setattr(rollout, "evaluation_runner", lambda *a, **kw: nullcontext(lambda _: outputs))
+            outputs, _, _ = modal_app.evaluation_shard(mounted, bundles, config, sources, entry)
+        for row, _, _ in outputs:
+            row.update(worker_peak_rss_kib=8000000, worker_elapsed_s=46.)
         yield outputs, 46., {}
         assert len((smoke / "commits/results.jsonl").read_bytes().splitlines()) == 1
 
@@ -485,13 +497,34 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch):
     receipt = s.read_sealed(smoke / "summary.json")
     assert s.read_sealed(runner.ADMISSION)["evaluation_smoke_sha256"] == receipt["sha256"]
     gate = receipt["gates"][ev.EVALUATION_SMOKE]
-    assert gate["passed"] and gate["completed"] and gate["episodes"] == gate["scored_holds"] == 46
+    assert gate["passed"] and gate["completed"] and gate["episodes"] == 46
+    assert gate["scored_holds"] == (46 if success else 0)
+    probe = gate["strict_diagnostic"]
+    assert probe["success_trace"] == [True] * 10 and probe["strict_success"] and not probe["contact_strict_success"]
+    assert probe["worker"] == receipt["worker"] and probe["worker_source_sha256"] == source
+    clip = smoke / "strict-diagnostic/audit-videos/episode-0001.mp4"
+    assert s.digest(clip) == probe["video_sha256"] == s.digest(smoke / "strict-diagnostic/commits/videos/hold.mp4")
+    import av
+
+    with av.open(str(clip)) as video:
+        assert len(list(video.decode(video=0))) == 10
+    original = clip.read_bytes()
+    clip.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="damaged published"):
+        asyncio.run(obj.final())
+    clip.write_bytes(original)
+    first = json.loads((smoke / "results.jsonl").read_bytes().splitlines()[0])
+    for change in (None, dict(strict_success=False), dict(contact_strict_success=True), dict(success_trace=[]),
+                   dict(shard_id="other"), dict(worker={}), dict(worker_source_sha256="different")):
+        altered = dict(first, strict_diagnostic=None if change is None else first["strict_diagnostic"] | change)
+        with pytest.raises(ValueError, match="strict diagnostic"):
+            ev.stage2_diagnostic.evidence(smoke, altered, receipt["run_id"])
     assert gate["elapsed_s"] == 46 and gate["peak_rss_kib"] == 8000000
     assert gate["estimated_cost_usd"] == pytest.approx(46 * modal_app.RolloutConfig(memory=12288).hourly_cost / 3600)
     assert len(list((smoke / "commits/videos").glob("*.mp4"))) == 46
     audit = s.read_sealed(smoke / "audit-videos/selection.json")
     flagged = [entry for entry in audit["episodes"] if entry["method"] == s.DENSE]
-    assert len(flagged) == len(s.SEEDS)
+    assert len(flagged) == (len(s.SEEDS) if success else 0)
     assert all(entry["display_label"] == s.DENSE_LABEL and entry["arm_label"] == s.display_arm(entry["arm"])
                for entry in flagged)
     assert receipt["arm_labels"]["recap-dense:0"] == f"{s.DENSE_LABEL}:0"
@@ -500,7 +533,7 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch):
         {ev.start_key(practice["jobs"][0])}, receipt["run_id"], receipt["results_sha256"],
         ev.stage_audit.MAX_PER_METHOD, ev.stage_audit.DEFAULT_SEED, methods=ev.AUDIT_METHODS)
     assert report["method_labels"][s.DENSE] == s.DENSE_LABEL
-    assert report["selected_per_method"][s.DENSE] == len(s.SEEDS)
+    assert report["selected_per_method"][s.DENSE] == len(flagged)
     for changed, digest in ((arms[::-1], source), (arms, "different")):
         with pytest.raises(ValueError, match="stale"):
             ev.require_evaluation_smoke(smoke, practice, changed, digest)
@@ -559,7 +592,59 @@ def test_single_touch_return_repair_conflicts_and_ambiguity(tmp_path):
             exact.recover(results)
 
 
-def test_evaluation_smoke_requires_complete_measured_worker():
+def test_completed_final_rechecks_sealed_returns_before_analysis(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from core import stage2_evaluate as ev
+    from core.rollout import Results, job_key
+    from core.stage2_collection import ExactStarts
+
+    analysis = import_module("experiments.05_comparison.stage2_analysis")
+    final = tmp_path / "final"
+    monkeypatch.setattr(runner, "RUN", tmp_path)
+    monkeypatch.setattr(runner, "ADMISSION", tmp_path / "admission.json")
+    job = dict(suite=p.SUITE, task_id=1, init=["random", 23], noise_seed=7)
+    lock = p.seal_manifest(protocol="stage2-final-v1", jobs=[job])
+    arms = [dict(arm="v1", spec="tiny:base", sha256="a" * 64)]
+    admission = p.seal_manifest(arms=arms, lock_sha256=lock["sha256"], source_sha256="source",
+                                selection_sha256="selection", evaluation_smoke_sha256="smoke", practice={})
+    p.write_manifest(runner.ADMISSION, admission)
+    p.write_manifest(final / "lock.json", lock)
+    p.write_manifest(final / "arms.json", arms)
+    run = dict(protocol=lock["protocol"], noise_streams=ev.NOISE_STREAMS, starts_per_task=s.FINAL_PER_TASK,
+               arms_sha256=s.digest(final / "arms.json"), lock_sha256=lock["sha256"], source_sha256="source",
+               selection_sha256="selection", evaluation_smoke_sha256="smoke", practice={})
+    run_id = sha256(p.manifest_bytes(run)).hexdigest()
+    p.write_manifest(final / "run-id.json", dict(run, run_id=run_id))
+    bundles = ev.bundles_for(lock["jobs"], arms, set(), final=True)
+    exact = ExactStarts(final, run_id, bundles)
+    keys = {job_key(*item) for item in bundles[0]}
+    exact.submit(keys)
+    row = dict(job, arm="v1", policy_spec="tiny:base", checkpoint_sha256=arms[0]["sha256"], success=False,
+               shard_id="shard", host_cpu="cpu")
+    with Results(final / "commits", unique=True) as results:
+        exact.receive(results, [(row, None, None)])
+        returns = exact.recover(results)
+    published = json.dumps(row).encode() + b"\n"
+    (final / "results.jsonl").write_bytes(published)
+    summary = p.seal_manifest(run_id=run_id, checkpoints=arms, lock_sha256=lock["sha256"], worker_source_sha256="source",
+                              results_sha256=sha256(published).hexdigest(), returns_sha256=returns)
+    p.write_manifest(final / "summary.json", summary)
+    obj = runner.Runner.__new__(runner.Runner)
+    obj.locks = lambda: {"final": lock}
+    obj.verify_completed_final()
+    _, returned = exact.paths(keys)
+    # Even re-sealing an otherwise matching bundle must break the pinned aggregate.
+    returned.write_bytes(p.manifest_bytes(p.seal_manifest(run_id=run_id, rows=[row], extra=True)))
+    for verify in (obj.verify_completed_final, lambda: analysis.report(final, lock, admission)):
+        with pytest.raises(ValueError, match="final return bundles"):
+            verify()
+    returned.write_bytes(b"{}")
+    with pytest.raises(ValueError, match="Invalid sealed receipt"):
+        obj.verify_completed_final()
+    assert (final / "results.jsonl").read_bytes() == published
+
+
+def test_evaluation_smoke_requires_complete_measured_worker(tmp_path, monkeypatch):
     from core import stage2_evaluate as ev
     from infra.modal_app import STAGE_EVALUATION_TIMEOUT
 
@@ -567,12 +652,17 @@ def test_evaluation_smoke_requires_complete_measured_worker():
     rows = [dict(job, arm=label, start=42, voided=False, strict_success=False, video_sha256="video",
                  success=False, persistent_success=False, success_trace=[],
                  worker_peak_rss_kib=8000000, worker_elapsed_s=300., modal_cost=.01) for label in s.FINAL_ARMS]
-    assert ev.smoke_measurements(rows, job)["passed"]
-    assert not ev.smoke_measurements(rows[:-1], job)["passed"]
+    assert not ev.smoke_measurements(rows, job)["passed"]
+    options = dict(out=tmp_path, run_id="run")
+    with pytest.raises(ValueError, match="strict diagnostic"):
+        ev.smoke_measurements(rows, job, **options)
+    monkeypatch.setattr(ev.stage2_diagnostic, "evidence", lambda *a, **kw: dict(strict_success=True))
+    assert ev.smoke_measurements(rows, job, **options)["passed"]
+    assert not ev.smoke_measurements(rows[:-1], job, **options)["passed"]
     for changes in (dict(worker_peak_rss_kib=12288 * 1024 + 1), dict(worker_elapsed_s=STAGE_EVALUATION_TIMEOUT + 1),
                     dict(modal_cost=0), dict(voided=True), dict(video_sha256=None), dict(strict_success=None),
                     dict(success=True, success_trace=[True] * 9, persistent_success=True)):
-        assert not ev.smoke_measurements([dict(row, **changes) for row in rows], job)["passed"]
+        assert not ev.smoke_measurements([dict(row, **changes) for row in rows], job, **options)["passed"]
 
 
 def test_final_pairing_checks_noise_and_hashes_across_all_46_arms():
@@ -715,24 +805,36 @@ def test_zero_timings_require_measured_full_exports(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "RUN", tmp_path)
     monkeypatch.setattr(runner, "STATE", tmp_path)
     obj = runner.Runner.__new__(runner.Runner)
+    obj.source = "a" * 64
     receipts = {}
     for method in s.METHODS:
         rate = s.METHOD_RATES[method][0]
-        phases = dict(setup=10., shard_verification=10., singleton_replay=60., demos=10., export_reload_gate=15.)
-        metrics = dict(gpu="L4", gpu_seconds=119., journal_seconds=1.)
-        if method in s.EULER_METHODS:
-            metrics["zero_seconds"] = phases
+        replay = ["singleton_replay", "export_reload_gate"] if method in s.EULER_METHODS else ["flow_replay"]
+        names = ["setup", "shard_verification", *replay, "demos", "export_reload_gate", "return"]
+        progress = [dict(phase=name, elapsed_s=i * 10.) for i, name in enumerate(names)]
+        phases = gates.zero_phase_seconds(method, progress, complete=True)
+        metrics = dict(gpu="L4", gpu_seconds=119., journal_seconds=1., worker_source_sha256=obj.source,
+                       zero_seconds=phases, zero_progress=progress, journal_commits=len(progress))
         receipts[obj.trial_dir(method, s.PILOT, rate)] = p.seal_manifest(
-            inputs=dict(config=s.fit_config(method, s.PILOT, rate, 0)), metrics=metrics)
+            inputs=dict(config=s.fit_config(method, s.PILOT, rate, 0), source_sha256=obj.source), metrics=metrics)
     obj.round_receipt = lambda directory, number: receipts[directory]
     report = obj.zero_timings()
     assert report["methods"]["expo-ft"]["remaining_seconds"] == 1
+    assert report["methods"]["expo-ft"]["phases"]["export_reload_gate"] == 20
+    assert report["methods"]["ppo"]["phases"]["flow_replay"] == 10
     (tmp_path / "smoke.reviewed.json").touch()
     p.write_manifest(tmp_path / "zero-timings.json", report)
     metrics["gpu_seconds"] = 121.
     with pytest.raises(ValueError, match="zero-step timing"):
         asyncio.run(obj.pilot())
     metrics["gpu_seconds"] = 119.
+    for change in (dict(zero_progress=progress[:-1]), dict(journal_commits=1), dict(journal_seconds=float("nan")),
+                   dict(worker_source_sha256="other"), dict(zero_progress=progress[::-1])):
+        with monkeypatch.context() as patch:
+            for key, value in change.items():
+                patch.setitem(metrics, key, value)
+            with pytest.raises(ValueError, match="zero-step timing"):
+                asyncio.run(obj.pilot())
     phases.pop("singleton_replay")
     with pytest.raises(ValueError, match="zero-step timing"):
         obj.zero_timings()
@@ -912,7 +1014,8 @@ def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch):
 
     calls = []
 
-    def train(inputs, assets, output, started, limit, metrics, *, record_event):
+    def train(inputs, assets, output, started, limit, metrics, *, record_event, record_phase):
+        assert record_phase is None
         calls.append(1)
         record_event({"step": 1, "loss": 1.})
         output.write_bytes(b"checkpoint")
@@ -928,13 +1031,74 @@ def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch):
     monkeypatch.setattr(modal_stage2, "stage2_cpu_runtime", lambda: {})
     monkeypatch.setattr(stage2_online, "train_round", train)
     key = ("fit", "fixture")
-    metrics, data = modal_stage2.fit_worker({"source_sha256": "approved"}, 120, {}, key)
+    metrics, data = modal_stage2.fit_worker(dict(source_sha256="approved", config={"round": 1}), 120, {}, key)
     assert data == b"checkpoint" and metrics["worker_source_sha256"] == "approved"
     assert metrics["journal_commits"] == 3 and 0 < metrics["journal_seconds"] <= metrics["gpu_seconds"]
     with pytest.raises(RuntimeError, match="reservation stays charged"):
         modal_stage2.fit_worker({}, 120, {}, key)
     assert calls == [1] and [record["complete"] for record in commits] == [False, False, True]
     assert commits[1]["updates"] == [dict(step=1, loss=1.)]
+
+
+def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from infra import modal_stage2 as fit
+    from methods import stage2_online
+
+    class WorkerKilled(BaseException):
+        pass
+
+    volume, submissions = {}, []
+    root = tmp_path / "journal"
+    root.mkdir()
+    monkeypatch.setattr(fit, "JOURNAL_ROOT", root)
+    monkeypatch.setattr(fit, "JOURNALS", SimpleNamespace(
+        commit=lambda: volume.update({"/" + file.name: file.read_bytes() for file in root.glob("*.json")}),
+        read_file=lambda name: [volume[name]]))
+    monkeypatch.setattr(fit, "claim_stage2_entry", lambda _: None)
+    monkeypatch.setattr(fit, "verify_worker_source", lambda _: "source")
+    monkeypatch.setattr(fit, "worker_sources", dict)
+    monkeypatch.setattr(fit, "approved_worker_sources", lambda _: {})
+    monkeypatch.setattr(fit, "training_image_for", lambda *_: None)
+    monkeypatch.setattr(fit, "stage2_cpu_runtime", dict)
+    monkeypatch.setattr(fit, "reserve", lambda *a, **kw: nullcontext(lambda _: pytest.fail("released")))
+
+    def interrupted(*args, record_phase, **kwargs):
+        record_phase("shard_verification")
+        record_phase("singleton_replay")
+        raise WorkerKilled
+
+    def remote(*args):
+        submissions.append(args)
+        with pytest.raises(WorkerKilled):
+            fit.fit_worker(*args)
+        raise TimeoutError("hard timeout")
+
+    def function(**kwargs):
+        assert kwargs["timeout"] == 120 and kwargs["retries"] == 0
+        return lambda _: SimpleNamespace(remote=remote)
+
+    app = SimpleNamespace(name="fixture", run=nullcontext, function=function)
+    monkeypatch.setattr(fit, "modal", SimpleNamespace(App=lambda _: app, enable_output=nullcontext))
+    monkeypatch.setattr(stage2_online, "train_round", interrupted)
+    config = s.fit_config("expo", s.PILOT, s.METHOD_RATES["expo"][0], 0)
+    inputs = dict(config=config, source_sha256="source", behavior_sha256=p.V1_SHA256, actor_sha256=p.V1_SHA256,
+                  recording=dict(sampler="euler", producer="v1", behavior_sha256=p.V1_SHA256))
+    out = tmp_path / "round-0"
+    with pytest.raises(TimeoutError):
+        fit.fit(out, inputs, {}, parent=None, spend_cap=10, source_files={})
+    evidence = s.read_sealed(out / "zero-interruption.json")
+    assert evidence["last_phase"] == "singleton_replay" and evidence["reserved_worker_seconds"] == 120
+    assert set(evidence["zero_seconds"]) == {"setup", "shard_verification"}
+    assert all(seconds > 0 for seconds in evidence["zero_seconds"].values())
+    assert evidence["started_sha256"] == s.read_sealed(out / "started.json")["sha256"]
+    assert not (out / "training.json").exists() and not (out / "latest.pt").exists()
+    with pytest.raises(gates.GateError, match="full allowance stays charged"):
+        fit.fit(out, inputs, {}, parent=None, spend_cap=10, source_files={})
+    assert len(submissions) == 1
+    volume[next(iter(volume))] = b"{}"
+    with pytest.raises(gates.GateError, match="Incomplete Stage 2 update journal"):
+        fit.recover_zero_timing(out, s.read_sealed(out / "started.json"))
 
 
 def test_durable_fit_journal_recovers_without_dict_and_reports_gaps(tmp_path, monkeypatch, capsys):
@@ -1438,8 +1602,10 @@ def test_zero_step_checks_the_real_method_initializer(tmp_path, monkeypatch, met
                                  progress_sha256=s.PROGRESS_SHA256),
                   demos=dict(demos_per_task=5, pack_seed=0, demo_episode_ids=[1],
                              demo_pack_sha256="a" * 64, demo_cache_admission="content"))
+    phases = []
     with pytest.raises(gates.GateError, match="initialization changed the actor"):
-        online.train_round(inputs, tmp_path, tmp_path / "latest.pt", 0., 120, {})
+        online.train_round(inputs, tmp_path, tmp_path / "latest.pt", 0., 120, {}, record_phase=phases.append)
+    assert phases == ["shard_verification", "flow_replay", "demos", "export_reload_gate"]
     assert calls == (["ppo"] if method in s.PPO_METHODS else []) + ["demo", "optimizer"]
     assert not (tmp_path / "latest.pt").exists()
 

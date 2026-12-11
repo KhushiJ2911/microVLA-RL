@@ -126,26 +126,34 @@ def test_mse_above_one_and_sparse_validation():
 
 
 def test_original_pool_import_selects_only_locked_groups(tmp_path, monkeypatch):
-    jobs, episodes = [], []
-    for task in p.TASKS:
-        for group in range(40):
-            reset = task * 40 + group
-            for replica in range(4):
-                jobs.append(dict(task_id=task, group_id=str(reset), reset_seed=reset, replica_id=replica))
-                episodes.append(Episode(f"{reset}-{replica}.npz", task, reset, p.V1_SHA256, False, 1, 5, 220))
-    lock = p.seal_manifest(protocol="stage1-pool-v1", jobs=jobs,
-                           round_one_group_ids=[str(i) for i in range(400) if i % 2 == 0])
+    from core.rollout import SETTLED_FIELDS, chunk_seed
+
+    lock = p.stage_locks(list(range(50)), {}, p.FINAL_PER_TASK)["pools"]["pools"]["0"]
+
+    def pairing(job):
+        return dict(task=job["task_id"], reset=job["reset_seed"], replica=job["replica_id"],
+                    group=job["group_id"], noise_seed=job["noise_seed"],
+                    chunks=[chunk_seed(job, i) for i in range(2)],
+                    **{field: p.manifest_sha256(dict(field=field, init=job["init"])) for field in SETTLED_FIELDS})
+
+    episodes = [Episode(f"{job['reset_seed']}-{job['replica_id']}.npz", job["task_id"], job["reset_seed"],
+                        p.V1_SHA256, True, 2, 10, 220) for job in lock["jobs"]]
     receipt = dict(sha256="a" * 64, sampler="flow-sde", progress_sha256=s.PROGRESS_SHA256,
                    shard_sha256={ep.shard: "b" * 64 for ep in episodes})
     (tmp_path / "results.jsonl").touch()
 
-    def validate(directory, original):
+    def validate(directory, original, *, pairing_out):
         assert original == lock and len(original["jobs"]) == 1600
+        pairing_out.extend(pairing(job) for job in original["jobs"])
         return episodes, receipt
 
     monkeypatch.setattr(stage2_data, "stage_recording", validate)
     index = stage2_data.round1_index(tmp_path, lock)
-    assert len(index["shards"]) == 800 and all(reset % 2 == 0 for reset in index["resets"].values())
+    expected = [pairing(job) for job in s.euler_round1(lock)["jobs"]]
+    assert len(index["shards"]) == 800 and set(index["shards"]) == {
+        f"{row['reset']}-{row['replica']}.npz" for row in expected}
+    assert index["pairing"] == expected
+    assert index["pairing_sha256"] == p.manifest_sha256(dict(pairing=expected))
     assert index["progress_sha256"] == s.PROGRESS_SHA256
     gates.behavior_identity(s.fit_config(s.PPO_DENSE, 0, 1e-6, 1), p.V1_SHA256, p.V1_SHA256, index, None)
     receipt["progress_sha256"] = "0" * 64
