@@ -106,8 +106,8 @@ The pilot seed's pool and models are never used in the final analysis.
 4. **Collapse check:** practice-test success ≥ v1's practice success − 10 points.
 5. **RECAP only:** on the practice test, good-label (β = 1) success > bad-label success.
 
-- Zero-update parity is also verified as **rollout success parity** on the practice test (v1 vs the 0-step
-  checkpoint, same starts and noise).
+- A8 requires v1 and each 0-step checkpoint to record equal practice success counts on the same starts and
+  noise, with discordant starts reported. Bit-identical weights and gate actions remain required.
 - The flip and collapse gates apply to the **deployed** checkpoints (EMA, with β as deployed), for every analysis
   seed, before the final evaluation.
 - Practice and final admission require an explicit zero-update parity result and a finite movement measurement.
@@ -519,3 +519,27 @@ committed evidence files are never edited by hand.
    variants are excluded before the seed fits. Publish both tables and the Modal compute charge after the Modal run.
 
 **A7 power and cost tables** are pending the Modal CPU report.
+
+**A8 (2026-12-11, user-approved before the freeze phase)**
+
+- The freeze phase stopped at the SFT-continue zero-step rollout parity gate. On 200 pilot practice starts, v1 and
+  the zero-step SFT-continue arm both succeeded on 147, both failed on 51, and each succeeded alone on one. Each arm
+  recorded 148 successes.
+- The Modal S2g check found zero differing tensors between v1 and the SFT-continue and RFT zero-step exports in the
+  deployed, raw and EMA-overlay weights. They shared the same normalization, tokenizer and config and produced
+  bit-identical actions on all 64 gate decisions. The training receipts carry `zero_update_bit_identical: true`.
+- On the same worker, v1 and its zero-step copy produced identical action sequences on 181 of 200 starts. Compared
+  with its earlier sampler-parity run, v1 differed on 53 starts' action sequences and one outcome.
+
+The zero-step rollout gate passes only when all of the following hold.
+
+1. The practice summary contains a paired record for v1 and the zero-step arm in either key order.
+2. The record has `complete_pairs == planned_starts` and `incomplete_pairs == 0`.
+3. The zero-step arm and v1 have equal practice success counts on the locked starts with shared noise.
+4. In the pair's key order, `both_succeed + only_a` equals the first arm's success count and
+   `both_succeed + only_b` equals the second arm's success count. All four cells sum to `planned_starts`.
+5. Each mode has at most one zero-step arm.
+
+Freeze and final admission apply the same rule. The sealed selection records each zero-step arm's parity
+verdict and the number of discordant starts (`only_a + only_b`). Bit-identical weights and gate actions
+remain required through `zero_update_bit_identical: true` on every training receipt.
