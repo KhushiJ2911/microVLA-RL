@@ -177,7 +177,7 @@ def validate_flow_sde_shard(data, job, row, path):
 
 
 def stage_recording(directory, locked, *, collecting=False, worker_signature=None, behavior_sha256=None,
-                    expected_sampler=None):
+                    expected_sampler=None, expected_producer=None):
     """Validate committed episodes against the locked manifest and build or verify their receipt."""
     folder = Path(directory)
     manifest = (folder / "manifest.json").read_bytes()
@@ -192,11 +192,19 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
     grouped = locked["protocol"] in (("stage2-round1-euler-v1", "stage2-round2-v1") if stage2 else ("stage1-pool-v1",))
     behavior = behavior_sha256 if stage2 else protocols.V1_SHA256
     progress_digest = progress.version_sha256()
+    # A9. Reconstruct the exact collection flags from the requested producer.
+    if stage2:
+        from core import stage2_protocol as s
+
+        if not expected_producer or config.get("producer") != expected_producer:
+            raise ValueError("Stage 2 collection differs from the requested producer")
+        if expected_producer == s.PPO_DENSE and (progress_digest != s.PROGRESS_SHA256 or not spec.startswith("tiny:")):
+            raise ValueError("PPO-dense requires the pinned progress implementation and TinyVLA")
     if stage2 and sampler != (expected_sampler or ("flow-sde" if grouped else "euler")):
         raise ValueError("Stage 2 recording requires its locked sampler")
     if not grouped and sampler != "euler":
         raise ValueError("Practice gate decisions require Euler rollouts")
-    jobs = protocols.stage_collection_jobs(locked, sampler)
+    jobs = protocols.stage_collection_jobs(locked, sampler, producer=expected_producer)
     expected = {job_key(spec, job): job for job in jobs}
     results = (folder / "results.jsonl").read_bytes()
     if not results.endswith(b"\n"):
@@ -214,10 +222,12 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
             raise ValueError(f"Stage 2 worker-loaded checkpoint differs from the admitted behavior in {folder}")
         if stage2 and spec.startswith("stage2-euler:") and row.get("policy") != config.get("producer"):
             raise ValueError(f"Stage 2 Euler worker policy differs from the recorded producer in {folder}")
+        if stage2 and expected_producer == s.PPO_DENSE and row.get("policy") != "tiny":
+            raise ValueError(f"PPO-dense requires the TinyVLA producer in {folder}")
         if row.get("device") != "cpu":
             raise ValueError(f"Stage 1 collection requires a recorded CPU device in {folder}")
-        if grouped and not stage2 and row.get("progress_sha256") != progress_digest:
-            raise ValueError(f"Stage 1 pool has a different or missing progress implementation in {folder}")
+        if job and job.get("_progress") and row.get("progress_sha256") != progress_digest:
+            raise ValueError(f"Different or missing progress implementation in {folder}")
         worker = row.get("modal_worker")
         if worker_signature is None:
             worker_signature = worker
@@ -268,7 +278,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                     if stage2:
                         if data["done"].dtype != np.bool_ or not np.isin(data["reward"], (0, 1)).all():
                             raise ValueError("Stage 2 requires Boolean terminals and binary rewards")
-                    else:
+                    if job.get("_progress"):
                         progress.validate_inputs(data, row["policy_calls"])
                     if job.get("_failure_video") and not row["success"]:
                         video = Path(row["video"])
@@ -297,6 +307,8 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                        modal_cost=sum(row.get("modal_cost", 0.) for row in rows.values())) if stage2
                   else dict(base_sha256=protocols.V1_SHA256, progress_sha256=progress_digest))
     if stage2 and grouped:
+        if expected_producer == s.PPO_DENSE:
+            provenance["progress_sha256"] = progress_digest
         provenance["pairing"] = sorted([
             dict(task=job["task_id"], reset=job["reset_seed"], replica=job["replica_id"],
                  noise_seed=job["noise_seed"], first_chunk_seed=chunk_seed(job, 0),

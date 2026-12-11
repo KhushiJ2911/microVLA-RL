@@ -529,3 +529,20 @@ within ~0.3% (0.00789 vs 0.00789; 0.01019 vs 0.01017; 0.02026 vs 0.02027; GPU no
 - Freeze stopped on `zero-step rollout parity failed for sft-continue`: v1 vs the bit-identical 0-step export gave 147/1/1/51 on 200 pilot starts (148 vs 148 successes). S2g showed 0 differing tensors and bitwise-equal gate actions; rollout evaluation itself is not bitwise repeatable (181/200 identical action sequences on the same worker; v1 vs its own earlier run differed on 1 outcome).
 - User approved A8: pass = complete pairs, equal success counts, consistent table, bit-identical weights/gate actions still required. Discordant starts are recorded in selection.json and W&B (2 per method here: sft, rft, dense).
 - Sol S2h; Astra round 1 MUST-FIX (Modal .git stub in a test; int type checks on pair counters), round 2 PASS.
+
+## 2026-12-12 — A9, S3g registration and billing correction
+
+Before Stage 2 outcomes, the user requested the S3e PPO-dense design in the S3g retry.
+Add PPO-dense with the same pilot sweep, budgets and gates as PPO. Publish both independent winners
+and use sparse PPO's winner for both analysis arms to isolate shaping at a common rate. Add only
+PPO-dense − PPO to the confirmatory Holm family. PLAN §6 specifies six tests, five analysis seeds
+and one final of 46 arms on 800 shared starts. No time-only control.
+
+The previous draft incorrectly counted earlier work from November. Per the user's S3g addendum
+and notes/INTEGRITY.md, the $210 cumulative cap starts at 2026-12-08 00:00 UTC and covers only
+`microvla-` apps in hourly per-app billing, with pending costs retained. Workspace totals cannot
+measure this project. No execution or outcome inspection in this coding pass.
+
+Static review also found that the spend-wave test doubles returned a digest without creating the
+file hashed by the current mount path. Corrected the fixtures to supply that file. The Stage 2 usage
+guide had stale pilot and final counts, now aligned with PLAN §6. Modal verification remains pending.

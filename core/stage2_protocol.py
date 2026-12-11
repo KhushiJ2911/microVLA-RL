@@ -9,7 +9,11 @@ from core.stage2_layout import input_path
 from core.rollout import atomic_bytes
 
 
-FLOW_METHODS = ("grpo", "ppo")
+# A9 reward ablation. DENSE below is the separate, flagged RECAP recipe.
+PPO_DENSE = "ppo-dense"
+PROGRESS_SHA256 = "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f"
+PPO_METHODS = ("ppo", PPO_DENSE)
+FLOW_METHODS = ("grpo", *PPO_METHODS)
 EULER_METHODS = ("dsrl", "expo", "expo-ft")
 METHODS = (*FLOW_METHODS, *EULER_METHODS)
 ANCHORS = {"sft": "sft-continue", "rft": "rft"}
@@ -170,6 +174,9 @@ def fit_config(method, seed, lr, round_number):
         raise ValueError("Invalid Stage 2 fit identity")
     budget = {} if round_number else dict(steps=0, max_attempts=0, round_seconds=ZERO_SECONDS)
     settings = SETTINGS.copy()
+    if method in PPO_METHODS:
+        settings.update(reward_mode="dense" if method == PPO_DENSE else "sparse",
+                        progress_sha256=PROGRESS_SHA256 if method == PPO_DENSE else None)
     if method in EULER_METHODS:
         for key in ("adamw", "gamma", "gae_lambda", "ridge", "folds", "clip", "freeze"):
             del settings[key]

@@ -35,11 +35,15 @@ def pairing_reasons(rows, job):
 
 
 def bundles_for(jobs, arms, audit_starts, *, final=False):
+    if (any(job.get("_progress") for job in jobs)
+            or any(arm.get("method", arm["arm"].partition(":")[0]) in s.PPO_METHODS
+                   and arm.get("sampler", "euler") != "euler" for arm in arms)):
+        raise ValueError("Stage 2 evaluation forbids progress snapshots and requires Euler PPO deployment")
     if (len({arm["arm"] for arm in arms}) != len(arms)
             or len({(arm["spec"], arm.get("sampler", "euler")) for arm in arms}) != len(arms)):
         raise ValueError("Stage 2 evaluation arms must have distinct episode keys")
     return [[(arm["spec"], dict(job, _eval=True, _stage_eval=True, _verify_noise=True,
-                               _strict_success=final, video=start_key(job) in audit_starts,
+                               _strict_success=True, video=start_key(job) in audit_starts,
                                _deployment_metrics=True,
                                _arm=arm["arm"], _method=arm.get("method", arm["arm"].partition(":")[0]),
                                sde=p.stage_sde_settings() if arm.get("sampler") == "flow-sde" else None))
@@ -112,8 +116,8 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, selec
                         or (arm.get("method") in s.EULER_METHODS and (row.get("policy") != arm["method"]
                             or row.get("bundle_components") != arm["bundle_components"]))
                         or row["modal_worker"] != worker or row["device"] != "cpu" or type(row["success"]) is not bool
-                        or (final and (type(row.get("strict_success")) is not bool
-                            or row["strict_success"] and row.get("persistent_success") is not True))):
+                        or type(row.get("strict_success")) is not bool
+                        or row["strict_success"] and row.get("persistent_success") is not True):
                     raise ValueError("Stage 2 evaluation row disagrees with the admission")
             reasons = pairing_reasons(pair, bundle[0][1])
             if reasons:

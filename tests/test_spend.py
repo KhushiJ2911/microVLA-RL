@@ -11,7 +11,7 @@ from infra import spend
 from core.update_audit import stratified_indices
 
 
-BILLING = ["modal", "billing", "summary", "--json"]
+BILLING = ["modal", "billing", "report", "--json", "--resolution", "h"]
 APPS = ["modal", "app", "list", "--json"]
 
 
@@ -35,16 +35,23 @@ def billing_ledger(tmp_path, monkeypatch):
     return path, billing
 
 
-def test_billing_sums_compute_breakdown_before_credits(monkeypatch):
+@pytest.fixture
+def single_page(monkeypatch):
+    monkeypatch.setattr(spend, "utc_today", lambda: spend.PROJECT_START)
+
+
+def app_row(description, cost):
+    return dict(description=description, cost=cost, object_id="ap-fixture", interval_start="2026-12-08T00:00:00")
+
+
+def test_billing_sums_only_project_apps(monkeypatch, single_page):
     def billing(command, **kwargs):
-        assert command == BILLING
-        return SimpleNamespace(stdout=json.dumps({"metered_cost": "28.98", "billed_cost": "0",
-                                               "adjustments": {"credits": "-28.98"},
-                                               "metered_cost_breakdown": {
-                                                   "ephemeral_apps": "11.99", "deployed_apps": "1.50",
-                                                   "Sandboxes": "0.25", "GPU H100": .6, "CPU": .15,
-                                                   "Volumes": "10.00", "Network Egress": "1.00",
-                                                   "Sandbox Storage": "3.49"}}))
+        assert command == BILLING + ["--start", spend.PROJECT_START.isoformat()]
+        return SimpleNamespace(stdout=json.dumps([
+            app_row("microvla-train", "11.99"),
+            app_row("microvla-eval", "2.50"),
+            {"description": "sob-train", "cost": 99},
+        ]))
 
     monkeypatch.setattr(subprocess, "run", billing)
     assert spend.metered_cost() == Decimal("14.49")
@@ -115,30 +122,17 @@ def test_stage1_failure_stops_cap_wait_and_preserves_running_reservation(billing
     assert spend.check(10) == billing.actual + 1
 
 
-def test_billing_falls_back_to_text_without_json_flag(monkeypatch):
+def test_billing_requires_json_without_workspace_fallback(monkeypatch, single_page):
     calls = []
 
     def billing(command, **kwargs):
         calls.append(command)
-        if command == BILLING:
-            raise subprocess.CalledProcessError(2, command, stderr="Error: No such option: --json")
-        return SimpleNamespace(stdout="""
-             Metered Cost:                1,250.00
-          │  \x1b[2mEphemeral Apps:\x1b[0m       $1,200.00 │
-          │  Deployed Apps:                  12.50 │
-             Sandboxes:                       1.00
-             NVIDIA A100:                     0.25
-             Volumes:                        36.00
-             Network Egress:                  0.25
-             Credits:                    -1,213.75
-             Free Storage:                  -36.00
-             Network Egress Allowance:       -0.25
-             Billed Cost:                    $0.00
-        """)
+        raise subprocess.CalledProcessError(2, command, stderr="Error: No such option: --json")
 
     monkeypatch.setattr(subprocess, "run", billing)
-    assert spend.metered_cost() == Decimal("1213.75")
-    assert calls == [BILLING, BILLING[:-1]]
+    with pytest.raises(spend.SpendRefused):
+        spend.metered_cost()
+    assert calls == [BILLING + ["--start", spend.PROJECT_START.isoformat()]]
 
 
 @pytest.mark.parametrize("payload", [
@@ -148,23 +142,23 @@ def test_billing_falls_back_to_text_without_json_flag(monkeypatch):
 ])
 def test_billing_without_verifiable_compute_refuses(monkeypatch, payload):
     def billing(command, **kwargs):
-        assert command == BILLING
+        assert command[:len(BILLING)] == BILLING
         return SimpleNamespace(stdout=payload)
 
     monkeypatch.setattr(subprocess, "run", billing)
-    with pytest.raises(spend.SpendRefused, match="Cannot verify cumulative Modal compute billing"):
+    with pytest.raises(spend.SpendRefused, match="Cannot verify cumulative Modal project billing"):
         spend.metered_cost()
 
 
-def test_legacy_metered_total_is_preserved_and_compute_is_monotone(tmp_path, monkeypatch, capsys):
+def test_legacy_metered_total_is_preserved_and_compute_is_monotone(tmp_path, monkeypatch, capsys, single_page):
     path = tmp_path / "ledger.json"
     path.write_text(json.dumps({"metered": "15.34", "pending": {}}))
     monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(path))
     compute = "11.99"
 
     def billing(command, **kwargs):
-        assert command == BILLING
-        return SimpleNamespace(stdout=json.dumps({"metered_cost_breakdown": {"ephemeral_apps": compute}}))
+        assert command[:len(BILLING)] == BILLING
+        return SimpleNamespace(stdout=json.dumps([app_row("microvla-test", compute)]))
 
     monkeypatch.setattr(subprocess, "run", billing)
     assert spend.check(12) == Decimal("11.99")
@@ -172,16 +166,17 @@ def test_legacy_metered_total_is_preserved_and_compute_is_monotone(tmp_path, mon
     compute = "11.00"
     assert spend.check(12) == Decimal("11.99")
     assert "keeping the ledger value" in capsys.readouterr().err
-    assert json.loads(path.read_text()) == {"metered": "15.34", "compute": "11.99", "pending": {}}
+    assert json.loads(path.read_text()) == {"metered": "15.34", "compute": "11.99", "pending": {},
+                                            "billing_scope": spend.BILLING_SCOPE}
 
 
-def test_billing_admission_reserves_inflight_and_unbilled_receipts(tmp_path, monkeypatch):
+def test_billing_admission_reserves_inflight_and_unbilled_receipts(tmp_path, monkeypatch, single_page):
     monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(tmp_path / "ledger.json"))
     actual = "5.43"
 
     def billing(command, **kwargs):
-        assert command == BILLING
-        return SimpleNamespace(stdout=json.dumps(dict(metered_cost_breakdown=dict(ephemeral_apps=actual))))
+        assert command[:len(BILLING)] == BILLING
+        return SimpleNamespace(stdout=json.dumps([app_row("microvla-test", actual)]))
 
     monkeypatch.setattr(subprocess, "run", billing)
     with spend.reserve(7., 1.5) as receipt:
@@ -491,6 +486,11 @@ def test_fixed_stratified_audit_covers_rare_strata_and_has_no_duplicates():
         stratified_indices(labels[:511], 3)
 
 
+def fake_slim_checkpoint(source, target):
+    target.write_bytes(b"fixture")  # _mount_policies also hashes the mounted file.
+    return "checkpoint"
+
+
 def test_collection_admits_only_one_bounded_wave_before_cap_refusal(tmp_path, monkeypatch):
     from pathlib import Path
 
@@ -499,7 +499,7 @@ def test_collection_admits_only_one_bounded_wave_before_cap_refusal(tmp_path, mo
 
     monkeypatch.setenv("MICROVLA_SPEND_LEDGER", str(tmp_path / "ledger.json"))
     monkeypatch.setattr(spend, "metered_cost", lambda: Decimal("5"))
-    monkeypatch.setattr(modal_app, "slim_checkpoint", lambda *_: "checkpoint")
+    monkeypatch.setattr(modal_app, "slim_checkpoint", fake_slim_checkpoint)
     jobs = make_jobs("libero_spatial", [0], "random:5", 0)
     wave_sizes = []
 
@@ -547,7 +547,7 @@ def test_rollouts_block_wave_when_stop_marker_appears_during_setup(tmp_path, mon
     monkeypatch.setattr(bench_rollout, "modal", modal)
     for module in (modal_app, bench_rollout):
         monkeypatch.setattr(module, "rollout_function", lambda *_, **__: SimpleNamespace(starmap=starmap))
-    monkeypatch.setattr(modal_app, "slim_checkpoint", lambda *_: "checkpoint")
+    monkeypatch.setattr(modal_app, "slim_checkpoint", fake_slim_checkpoint)
     jobs = make_jobs("libero_spatial", [0], "random:2", 0)
     spec = "tiny:mock"
     with pytest.raises(spend.SpendRefused, match="blocked by .*failure.json"):
