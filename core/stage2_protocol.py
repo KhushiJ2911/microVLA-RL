@@ -3,6 +3,7 @@ from hashlib import file_digest, sha256
 import json
 from pathlib import Path
 import random
+import re
 
 from core import protocols as p
 from core.stage2_layout import input_path
@@ -146,23 +147,47 @@ def lock_digests(locks):
     return {f"{name}.json": sha256(p.manifest_bytes(locks[name])).hexdigest() for name in GENERATOR}
 
 
+def _stored_locks(directory):
+    locks = {name: read_sealed(directory / f"{name}.json") for name in GENERATOR}
+    if (directory / "locks.sha256").read_bytes() != p.stage_lock_sidecar(lock_digests(locks)):
+        raise ValueError("Stage 2 locks disagree with their exclusions, generator or sidecar")
+    return locks
+
+
 def write_locks(directory, exclusions):
     locks = generate_locks(exclusions)
-    for name, value in locks.items():
-        p.write_manifest(directory / f"{name}.json", value)
     sidecar = directory / "locks.sha256"
-    data = p.stage_lock_sidecar(lock_digests(locks))
-    if not sidecar.exists():
-        atomic_bytes(sidecar, data)
-    elif sidecar.read_bytes() != data:
-        raise ValueError("Stage 2 locks disagree with their sidecar")
+    paths = {name: directory / f"{name}.json" for name in GENERATOR}
+    if sidecar.exists() or any(path.exists() for path in paths.values()):
+        if not sidecar.is_file() or not all(path.is_file() for path in paths.values()):
+            raise ValueError("Incomplete Stage 2 locks")
+        stored = _stored_locks(directory)
+        previous = stored["practice"].get("generator_sha256")
+        if not isinstance(previous, str) or not re.fullmatch(r"[0-9a-f]{64}", previous):
+            raise ValueError("Invalid Stage 2 generator digest")
+
+        # Reconstruct the old seals from regenerated jobs, including every nested pool.
+        # Compare canonical bytes so even changes like true -> 1 fail before any write.
+        def prior_seal(record):
+            return p.seal_manifest(**dict(record, generator_sha256=previous))
+
+        pools = {seed: prior_seal(pool) for seed, pool in locks["round2"]["pools"].items()}
+        expected = dict(practice=prior_seal(locks["practice"]), final=prior_seal(locks["final"]),
+                        round2=prior_seal(dict(locks["round2"], pools=pools)))
+        if p.manifest_bytes(stored) != p.manifest_bytes(expected):
+            raise ValueError("Stage 2 jobs or lock metadata changed")
+        if previous == locks["practice"]["generator_sha256"]:
+            return locks
+
+    for name, path in paths.items():
+        atomic_bytes(path, p.manifest_bytes(locks[name]))
+    atomic_bytes(sidecar, p.stage_lock_sidecar(lock_digests(locks)))
     return locks
 
 
 def read_locks(directory, exclusions):
-    locks = {name: read_sealed(directory / f"{name}.json") for name in GENERATOR}
-    if (locks != generate_locks(exclusions)
-            or (directory / "locks.sha256").read_bytes() != p.stage_lock_sidecar(lock_digests(locks))):
+    locks = _stored_locks(directory)
+    if locks != generate_locks(exclusions):
         raise ValueError("Stage 2 locks disagree with their exclusions, generator or sidecar")
     return locks
 
