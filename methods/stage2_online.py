@@ -74,6 +74,15 @@ def actor_candidate(policy, replay, demo, indices, demo_rng, optimizer, params, 
                 grad_norm=norm.item()), reason
 
 
+def update_actor_ema(ema, params, decay):
+    """Expose just the ordered deployment parameters to Stage 1's EMA updater."""
+    from train import update_ema
+
+    actor = torch.nn.ParameterList(params)
+    shadows = {name: value for (name, _), value in zip(actor.named_parameters(), ema, strict=True)}
+    update_ema(shadows, actor, decay)
+
+
 def run_updates(policy, ema, replay, demo, audit, config, params, deadline, metrics, optimizer, *, record_event=None):
     seed, round_number = config["seed"], config["round"]
     draws_rng = np.random.default_rng([seed, round_number, 1])
@@ -95,9 +104,7 @@ def run_updates(policy, ema, replay, demo, audit, config, params, deadline, metr
         diagnostics, reason = actor_candidate(policy, replay, demo, indices, demo_rng, optimizer, params, audit)
         accepted = reason is None
         if accepted:
-            with torch.no_grad():
-                for shadow, actor in zip(ema, params, strict=True):
-                    shadow.lerp_(actor, .001)
+            update_actor_ema(ema, params, config["ema"])
             metrics["accepted_steps"] += 1
             if diagnostics["kl"] >= .01:
                 reason = "kl_target_reached"

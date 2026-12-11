@@ -203,7 +203,7 @@ def test_ft_zero_gradient_cannot_fake_expert_movement():
     deployed = deepcopy(raw)
     with torch.no_grad():
         for _ in range(200):
-            deployed.weight.copy_(train.candidate_ema([deployed.weight], [raw.weight])[0])
+            deployed.weight.copy_(train.candidate_ema([deployed.weight], [raw.weight], s.SETTINGS["ema"])[0])
         assert bitwise(initial["weight"], deployed.weight)
         changed = deepcopy(raw)
         changed.weight.add_(.01)
@@ -287,6 +287,8 @@ def test_expo_atomic_rollback_includes_critic_and_expert(tiny_euler):
 
 @pytest.mark.parametrize("method", s.EULER_METHODS)
 def test_run_updates_accept_journal_and_reject(tiny_euler, monkeypatch, method):
+    from train import update_ema
+
     path, obs = tiny_euler
     policy = EulerPolicy(TinyVLA.load(path), method, 24)
     config = s.fit_config(method, 0, s.METHOD_RATES[method][0], 1)
@@ -317,8 +319,10 @@ def test_run_updates_accept_journal_and_reject(tiny_euler, monkeypatch, method):
     audit = train.CandidateAudit(policy, replay, np.arange(size))
     real_measure = audit.measure
     initial = policy.component_hashes()
-    params = [param for name, group in groups.items() if name != "twin_q" for param in group]
-    start = [param.detach().clone() for param in params]
+    # Reference Stage 1 directly on the deployed modules, independent of optimizer groups.
+    actor = torch.nn.ModuleList([policy.actor, policy.base.model] if method == "expo-ft" else [policy.actor])
+    named = [(name, param) for name, param in actor.named_parameters() if param.requires_grad]
+    expected = {name: param.detach().clone() for name, param in named}
     monkeypatch.setattr(s, "STEPS", 1)
     for reject in (False, True):
         before = policy.component_hashes()
@@ -339,8 +343,10 @@ def test_run_updates_accept_journal_and_reject(tiny_euler, monkeypatch, method):
             assert events[0]["stop_reason"] == "kl_overshoot" and metrics["accepted_steps"] == 0
         else:
             trained, ema = run()
-            assert all(torch.equal(value, old * .999 + param.detach() * .001)
-                       for value, old, param in zip(ema, start, trained, strict=True))
+            update_ema(expected, actor, .999)
+            for value, actual, (name, param) in zip(ema, trained, named, strict=True):
+                assert actual is param, name
+                assert bitwise(value, expected[name]), name
             assert policy.component_hashes()["actor"] != initial["actor"]
             if method != "dsrl":
                 assert policy.component_hashes()["target_q"] != initial["target_q"]
