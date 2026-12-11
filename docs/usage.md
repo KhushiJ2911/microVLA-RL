@@ -405,20 +405,26 @@ W&B uses the same credentials and Modal CPU uploader as Stage 1.
 Use `all` in an interactive terminal, or run each phase in order with the same input paths.
 
 1. `preflight` validates prior locks and exclusions, selection, pools, both anchor recipes, practice summaries
-   and the gate recording before submitting the Modal CPU power and cost calculation
+   and the gate recording. It seals the Stage 1 inventory in `.stage2-runner/stage1.json` and rechecks it
+   on resume, import and final admission. A pinned Modal collector and the submitting host compare edit-noise
+   vectors in `preflight/edit-noise/agreement.json`. The launcher sets the CPU environment before Torch loads.
+   Collection, evaluation and analysis recheck the agreement. Preflight also runs the Modal CPU power and cost calculation
    and the sealed fixtures in `tests/test_stage2.py`, `tests/test_dsrl.py`, `tests/test_expo.py`,
    `tests/test_ppo_dense_rewards.py`, `tests/test_project_billing.py` and `tests/test_spend.py`. Review the reports in
    `runs/stage2/preflight/` and enter `reviewed`.
 2. `locks` verifies the phase-1 and Stage 1 reset exclusions, then seals the new practice, round-2 and final jobs.
 3. `smoke` verifies the pilot pool and demos, records the Euler action-gate inputs, evaluates sampler parity,
-   and exports six zero-step checkpoints. Before training, a collector and an L4 worker independently replay
+   and compares every selected Stage 1 replica's settled hashes and common chunk keys with the Euler recording.
+   Each seed gets a `recordings/v1-euler-<seed>/round1-pairing.json` receipt before fitting.
+   Smoke exports the six zero-step checkpoints one at a time. Before training, a collector and an L4 worker independently replay
    the three Euler exports on CPU with the same pinned image. They compare exact hashes of all 64 singleton
    decisions, including features, proposals, commands, candidate scores and winners. Inspect both worker
    receipts and `replay.json` under `runs/stage2/cross-worker-replay/`. A mismatch stops smoke.
    After A8 parity, smoke runs each method's first learning rate through its own
    round-2 collection, L4 fit and 200-start paired practice gate. Review `practice-smoke/summary.json`,
    `zero-parity/summary.json`, the six trial directories under `fits/` and their `training.json` and
-   `operation.json` receipts. Check round-0 `metrics.gpu_seconds` against the 120-second allowance.
+   `operation.json` receipts. Review `zero-timings.json` for measured L4 time against the 120-second allowance,
+   including the Euler replay, demo and reload breakdown. Pilot batching requires the same measurements.
    Each fit includes `journal_seconds` and `journal_commits` in its metrics. The worker clock includes
    that time. `smoke-resources.json` gives sampled aggregate runner process-tree RSS,
    minimum free space on the run and temporary filesystems, bytes retained per collection and the disk
@@ -430,14 +436,18 @@ Use `all` in an interactive terminal, or run each phase in order with the same i
    Report any different dense winner alongside this common-rate comparison. W&B receives the full grid.
 6. `seeds` imports the RFT and SFT-continue anchors. It trains `recap-dense (failed pre-registered gates)`
    through the Stage 1 trainer at 1e-4 in `runs/stage2/recap-dense/` and records v1, good and bad deployment
-   results on the Stage 1 seed practice starts. Then it runs the online recipes and evaluates all ten arms
+   results on the Stage 1 seed practice starts. Seed 0 completes its fit and practice first. The runner verifies
+   `recap-dense/smoke.json` before releasing the other seeds and reuses the seed-0 deployment.
+   Then it runs the online recipes and evaluates all ten arms
    per seed on 100 Stage 2 practice starts. `--max-parallel` bounds concurrent seed workflows.
 7. `admission` rechecks exact-budget receipts, anchors, practice and frozen selection for all 46 final arms.
    It runs those checkpoints together on the first locked Stage 2 practice start using the final worker
    configuration, strict scoring and audit recording for every arm. The sealed receipt in
    `runs/stage2/evaluation-smoke/summary.json` records completion, worker peak RSS in KiB, elapsed seconds
    and estimated compute cost from worker time. The check requires complete pairing, intact audit clips
-   and execution within the worker memory and time limits. Success rates do not affect this check.
+   and execution within the worker memory and time limits. The smoke appends the first arm, restores the
+   remaining rows from the sealed worker return and verifies the published audit sample. It checks the full
+   hold trace for each success and reports the number of holds. Success rates do not affect this check.
    Final evaluation requires the same passing receipt, source, checkpoints and verified recordings.
 8. `final` evaluates all 46 arms on each of 800 locked starts using one 12 GiB Modal CPU worker per start.
    It verifies pairing across all arms and publishes the 36,800 results, void counts and preselected video
@@ -465,9 +475,14 @@ If a phase fails, wait for its active jobs to drain, then inspect `runs/stage2/f
 receipt and `runs/stage2/logs/`. After resolving a recoverable problem, archive the failure record under the
 same run directory and rerun that phase with the same input paths. You can lower concurrency or increase
 a smaller `CAP` up to the $210 ceiling. The runner reuses only hash-verified receipts and resumes incomplete
-final bundles under their original admission. Round-2 collection commits returned four-episode groups from
+final bundles under their original admission. Each final start has a submission under `final/start-attempts/`.
+The host stores its clips and seals all arm rows and video digests under `returned/` before appending rows.
+Resume only fills missing rows from that return. Duplicate or conflicting outcomes and submissions without
+a sealed return block further work pending reconciliation. Never resubmit an ambiguous start.
+Round-2 collection commits returned four-episode groups from
 durable receipts that bind the four shard hashes. A wave refused by the final stop check is archived under
-`group-attempts/unsent/` and can be submitted on resume. Submitted groups with no return evidence block admission.
+`group-attempts/unsent/` and can be submitted on resume. Fits refused before the SDK call archive
+`started.json` under the fit's `unsent/` directory. Submitted groups with no return evidence block admission.
 Internal worker retries also require
 an unused atomic worker claim. An unreconciled fit or collection retains its spend reservation.
 

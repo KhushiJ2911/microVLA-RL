@@ -11,9 +11,9 @@ from core.common import MICROVLA_REFERENCE_SOURCES, microvla_root
 from core.rollout import atomic_bytes
 from core.stage2_layout import input_path
 from core.stage_test_evidence import verify_worker_source
-from infra.modal_app import claim_stage2_entry, image_for, modal, stage2_cpu_runtime
+from infra.modal_app import claim_stage2_entry, image_for, modal, stage2_cpu_runtime, submit_stage2_fit
 from infra.modal_sft import CPU, CPU_RATE, MEMORY_MIB, MEMORY_RATE, GPU_RATES
-from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name
+from infra.spend import MARGIN, reserve, stage_app_name
 from methods.sft import output_lock
 
 
@@ -180,8 +180,7 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                 p.write_manifest(started_path, p.seal_manifest(inputs=inputs, allocation_seconds=limit,
                                                               app=app.name, worker_sources=sources,
                                                               worker_entry=list(entry)))
-                assert_no_failure()
-                metrics, checkpoint = worker.remote(inputs, limit, source_files, entry)
+                metrics, checkpoint = submit_stage2_fit(worker, started_path, inputs, limit, source_files, entry)
             charge(metrics["gpu_seconds"] * RATE)
 
         metrics["cumulative_gpu_seconds"] = metrics["gpu_seconds"] + (parent["metrics"]["gpu_seconds"] if parent else 0.)

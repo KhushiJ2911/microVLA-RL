@@ -190,6 +190,30 @@ def test_ft_editor_motion_holds_base_features_and_draws_fixed(tmp_path, tiny_eul
     assert gate.movement(gate.measure(policy), initial)["actor_delta"] > 0
 
 
+def test_ft_zero_gradient_cannot_fake_expert_movement():
+    from copy import deepcopy
+
+    raw = torch.nn.Linear(256, 1, bias=False)
+    with torch.no_grad():
+        raw.weight.copy_(torch.linspace(-1., 1., 256))
+    initial = {"weight": raw.weight.detach().clone()}
+    optimizer = torch.optim.Adam(raw.parameters(), lr=1e-4)
+    raw.weight.grad = torch.zeros_like(raw.weight)
+    optimizer.step()
+    deployed = deepcopy(raw)
+    with torch.no_grad():
+        for _ in range(200):
+            deployed.weight.copy_(train.candidate_ema([deployed.weight], [raw.weight])[0])
+        assert bitwise(initial["weight"], deployed.weight)
+        changed = deepcopy(raw)
+        changed.weight.add_(.01)
+    for actor, ema in ((raw, deployed), (changed, deployed), (raw, changed)):
+        with pytest.raises(gates.GateError, match="expert movement"):
+            train.expert_movement(initial, actor, ema)
+    assert train.expert_movement(initial, changed, changed) == dict(raw_changed_expert_tensors=1,
+                                                                   changed_expert_tensors=1)
+
+
 def test_ft_masks_tail_and_owns_only_the_action_expert(tiny_euler):
     path, obs = tiny_euler
     policy = EulerPolicy(TinyVLA.load(path), "expo-ft", 24)

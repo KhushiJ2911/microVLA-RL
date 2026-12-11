@@ -475,10 +475,11 @@ def artifact_stem(key):
 class Results:
     """Write artifacts before the JSONL commit and repair only unfinished runs."""
 
-    def __init__(self, out, *, completion_path=None):
+    def __init__(self, out, *, completion_path=None, unique=False):
         self.out = Path(out)
         self.path = self.out / "results.jsonl"
         self.completion_path = completion_path
+        self.unique = unique
         self.rows = {}
         self.identities = {}
 
@@ -503,7 +504,7 @@ class Results:
                         break
                     row = json.loads(line)
                     self._check_identity(row)
-                    self.rows[job_key(row["policy_spec"], row)] = row
+                    self.rows[self._commit_key(row)] = row
         except BaseException:
             self.lock.close()
             raise
@@ -545,8 +546,14 @@ class Results:
         if self.identities.setdefault(spec, digest) != digest:
             raise ValueError(f"Checkpoint changed for {spec}. Choose a new output directory.")
 
-    def commit(self, row, trajectory=None, video=None):
+    def _commit_key(self, row):
         key = job_key(row["policy_spec"], row)
+        if self.unique and key in self.rows:
+            raise ValueError(f"Duplicate evaluation commit for {key}")
+        return key
+
+    def commit(self, row, trajectory=None, video=None):
+        key = self._commit_key(row)
         previous = self.rows.get(key, {})
         self._check_identity(row)
         stem = artifact_stem(key)

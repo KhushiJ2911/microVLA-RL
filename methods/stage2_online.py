@@ -131,6 +131,25 @@ def initialization_parity(gate_path, reference, initialized, method):
     return evidence
 
 
+def flow_movement(gate, parent, raw, deployed):
+    def actions(policy):
+        proposals, commands = gate.actions(policy)
+        if not finite(proposals, commands):
+            raise gates.GateError("Nonfinite Stage 2 Flow proposals or executable commands")
+        return proposals
+
+    prior = actions(parent)
+
+    def measure(policy):
+        current = actions(policy)
+        return dict(v1_delta=(current - gate.reference).abs().mean().item(),
+                    parent_delta=(current - prior).abs().mean().item())
+
+    actor, ema = measure(raw), measure(deployed)
+    return dict(raw=actor, ema=ema, finite_commands=True, raw_mean_abs_action_delta_vs_v1=actor["v1_delta"],
+                ema_mean_abs_action_delta_vs_v1=ema["v1_delta"])
+
+
 def train_round(inputs, assets, output, started, limit, metrics, *, record_event=None):
     config = inputs["config"]
     setup_threads(2)
@@ -236,9 +255,7 @@ def train_round(inputs, assets, output, started, limit, metrics, *, record_event
     metrics["movement"] = dict(decisions=64, noise_seed=0)
     if round_number:
         action_gate = ActionGates(gate_path, v1, v1)
-        metrics["movement"].update(
-            raw_mean_abs_action_delta_vs_v1=action_gate.measure(raw, conditioned=False)["mean_abs_action_delta_vs_v1"],
-            ema_mean_abs_action_delta_vs_v1=action_gate.measure(reloaded, conditioned=False)["mean_abs_action_delta_vs_v1"])
+        metrics["movement"].update(flow_movement(action_gate, reference, raw, reloaded))
     else:
         parity = ActionGates(gate_path, v1, reloaded)
         metrics["movement"].update(raw_mean_abs_action_delta_vs_v1=0.,

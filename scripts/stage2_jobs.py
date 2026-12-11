@@ -17,7 +17,7 @@ from infra.spend import record_failure, stage_step
 
 def flatten(values, prefix=""):
     for key, value in values.items():
-        name = prefix + key.replace(s.DENSE + ":", s.DENSE_LABEL + ":")
+        name = prefix + (s.DENSE_LABEL if key == s.DENSE else key.replace(s.DENSE + ":", s.DENSE_LABEL + ":"))
         if isinstance(value, dict):
             yield from flatten(value, name + "/")
         elif ("wilson" in key or "paired_normal95" == key or "ci95" in key) and isinstance(
@@ -32,6 +32,8 @@ def flatten(values, prefix=""):
 
 def telemetry_payload(out, events, config, *, axis=None, label=None):
     name = label or (f"{out.parent.name}-{out.name}" if out.is_relative_to(RUN / "fits") else out.name)
+    if name.startswith(s.DENSE + "-practice-"):
+        name = f"{s.DENSE_LABEL} practice seed {name.rsplit('-', 1)[1]}"
     identity = dict(group="stage2", name=name,
                     id=p.manifest_sha256(dict(stage=2, out=str(out)))[:32], resume="allow")
     axes = {key: axis for event in events for key in event if key != axis} if axis else {}
@@ -61,11 +63,34 @@ def fit_events(metrics):
               for event in metrics.get("updates", ()))]
 
 
+def dense_publication(state, metadata):
+    telemetry = state / "fit-telemetry.json"
+    gate = metadata["gates"]
+    failed = gate["passed"] is False
+    saved = {} if failed and not telemetry.exists() else json.loads(telemetry.read_bytes())
+    events = saved.get("events", []) if failed else saved["events"]
+    seed = metadata["config"]["seed"]
+    event = dict(flatten(gate, "action_gate/"))
+    if failed:
+        event["action_gate/reason"] = gate["reason"]
+    config = dict(method=s.DENSE_LABEL, checkpoint_sha256=metadata.get("checkpoint_sha256"),
+                  seed=seed, recipe=metadata["config"], failed=failed)
+    return [*events, event], config, f"{s.DENSE_LABEL} seed {seed}"
+
+
 def upload_saved(root):
     from infra.modal_stage2 import saved_events
 
     fits = root / "fits"
     incomplete = []
+    for result in (root / s.DENSE).glob("seed-*/training.json"):
+        out = result.parent
+        path = out / "wandb-payload.json"
+        if not path.exists():
+            metadata = json.loads(result.read_bytes())
+            state = STATE / "steps" / f"{s.DENSE}-{metadata['config']['seed']}"
+            events, config, label = dense_publication(state, metadata)
+            p.write_manifest(path, telemetry_payload(out, events, config, label=label))
     for started in fits.glob("*/round-*/started.json"):
         out = started.parent
         path = out / "wandb-payload.json"
@@ -113,6 +138,10 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
             validate(s.read_sealed(path))
         else:
             write_report(path, cap)
+    elif kind == "edit-noise":
+        from infra.modal_stage2_replay import check_host_edits
+
+        check_host_edits(out, cap, source_files)
     elif kind == "demo":
         from core.stage2_data import demo_evidence
 
@@ -121,7 +150,14 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
     elif kind == "import-pool":
         from core.stage2_data import round1_index
 
-        p.write_manifest(out / "index.json", round1_index(Path(args["pool"]), args["lock"]))
+        pool = Path(args["pool"])
+        inventory = s.read_sealed(STATE / "stage1.json")
+        index = round1_index(pool, args["lock"])
+        receipt = pool / "collection-manifest.json"
+        if (args["inventory_sha256"] != inventory["sha256"] or s.digest(receipt) != inventory["files"][str(receipt)]
+                or index["recording_sha256"] != s.read_sealed(receipt)["sha256"]):
+            raise ValueError("Stage 1 imported pool differs from preflight")
+        p.write_manifest(out / "index.json", index)
     elif kind == "collect":
         from core.stage2_data import collect
 
@@ -163,12 +199,18 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
                                    value_steps=p.STAGE_RECAP_CRITIC["value_steps"], rollouts=[], recap_run=None,
                                    replay_demos_per_task=S1_DEMOS_PER_TASK, save_every=50, group="stage2",
                                    wandb="disabled", spend_cap=cap)
-        metadata = run_modal_posttrain(settings, stage2_dense=args["expected"], source_files=source_files)
-        telemetry = json.loads((stage_wandb.runner_state() / "fit-telemetry.json").read_bytes())
-        events = [*telemetry["events"], dict(flatten(metadata["gates"], "action_gate/"))]
-        publish(out, events, dict(method=s.DENSE_LABEL, checkpoint_sha256=metadata["checkpoint_sha256"],
-                                  seed=args["seed"], recipe=metadata["config"]), cap,
-                label=f"{s.DENSE_LABEL} seed {args['seed']}")
+        try:
+            metadata = run_modal_posttrain(settings, stage2_dense=args["expected"], source_files=source_files)
+        except SystemExit:
+            result = out / "training.json"
+            if result.exists():
+                metadata = json.loads(result.read_bytes())
+                if metadata.get("gates", {}).get("passed") is False:
+                    events, config, label = dense_publication(stage_wandb.runner_state(), metadata)
+                    publish(out, events, config, cap, failed=True, label=label)
+            raise
+        events, config, label = dense_publication(stage_wandb.runner_state(), metadata)
+        publish(out, events, config, cap, label=label)
     elif kind == "evaluate":
         from core.stage2_evaluate import evaluate
 
@@ -233,6 +275,10 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     with stage_step():
         source_files = approved_source(STATE, job["source_sha256"])
+        if job["kind"] in ("collect", "evaluate", "analysis"):
+            from infra.modal_stage2_replay import require_edit_agreement
+
+            require_edit_agreement(RUN / "preflight/edit-noise/agreement.json", job["source_sha256"])
         execute(job["kind"], out, job["parameters"], float(os.environ["CAP"]), args.max_containers,
                 source_files=source_files)
 

@@ -5,9 +5,10 @@ import json
 
 import numpy as np
 
-from core import protocols as p, stage2_evidence as gates, stage2_protocol as s, stage_audit
+from core import envs, protocols as p, stage2_evidence as gates, stage2_protocol as s, stage_audit
 from core.evaluate import stage_void_reasons, summarize_episodes
 from core.policies import tiny_spec_parts
+from core.stage2_collection import ExactStarts
 from core.rollout import Results, atomic_bytes, chunk_seed, edit_draw, edit_seed, job_key, pending_evaluation
 
 
@@ -58,15 +59,25 @@ def smoke_measurements(rows, job):
 
     peak, elapsed = rows[0]["worker_peak_rss_kib"], rows[0]["worker_elapsed_s"]
     cost = sum(row["modal_cost"] for row in rows)
+
+    def scored(row):
+        trace = row.get("success_trace")
+        return (type(row.get("success")) is bool and type(row.get("strict_success")) is bool
+                and isinstance(trace, list) and len(trace) == (envs.SUCCESS_HOLD_STEPS if row["success"] else 0)
+                and all(type(value) is bool for value in trace)
+                and row.get("persistent_success") is bool(trace and trace[-1])
+                and (not row["strict_success"] or row["persistent_success"]))
+
     complete = ([row["arm"] for row in rows] == list(s.FINAL_ARMS)
                 and all(row["worker_peak_rss_kib"] == peak and row["worker_elapsed_s"] == elapsed
                         and start_key(row) == start_key(job) and row["noise_seed"] == job["noise_seed"]
                         and row["start"] == job["init"][1] and not row["voided"]
-                        and type(row["strict_success"]) is bool and row.get("video_sha256") for row in rows))
+                        and scored(row) and row.get("video_sha256") for row in rows))
     passed = (complete and gates.integer(peak, minimum=1) and peak <= FINAL_MEMORY_MIB * 1024
               and gates.measured(elapsed) and 0 < elapsed <= STAGE_EVALUATION_TIMEOUT
               and gates.measured(cost) and cost > 0)
     return dict(passed=passed, completed=complete, episodes=len(rows), task_id=job["task_id"],
+                scored_holds=sum(row.get("success") is True and scored(row) for row in rows),
                 start=job["init"][1], peak_rss_kib=peak, elapsed_s=elapsed, estimated_cost_usd=cost)
 
 
@@ -95,6 +106,17 @@ def require_evaluation_smoke(out, practice, arms, source_sha256):
         raise ValueError("Stage 2 evaluation smoke rows disagree with the receipt")
     stage_audit.audit_report(out, rows, {start_key(job)}, summary["run_id"], summary["results_sha256"],
                              stage_audit.MAX_PER_METHOD, stage_audit.DEFAULT_SEED, methods=AUDIT_METHODS)
+    bundles = bundles_for([job], arms, {start_key(job)})
+    journal = ExactStarts(out, summary["run_id"], bundles, smoke=True)
+    with Results(out / "commits", completion_path=out / "summary.json", unique=True) as results:
+        if (journal.recover(results, complete=True) != summary.get("returns_sha256")
+                or len(results.rows) != len(arms) or any(
+                    dict(results.rows[job_key(spec, locked)], display_label=s.display_arm(locked["_arm"]),
+                         protocol=practice["protocol"],
+                         lock_sha256=practice["sha256"], run_id=summary["run_id"], voided=False,
+                         void_reasons=[]) != row
+                    for (spec, locked), row in zip(bundles[0], rows, strict=True))):
+            raise ValueError("Evaluation smoke publication disagrees with sealed return")
     return summary["sha256"]
 
 
@@ -159,20 +181,24 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, sourc
     run = dict(admission, run_id=sha256(p.manifest_bytes(admission)).hexdigest())
     summary_path, results_path = out / "summary.json", out / "results.jsonl"
     marker = out / "run-id.json"
-    with output_lock(out), Results(out / "commits", completion_path=summary_path) as results:
-        if not marker.exists() and (results.rows or summary_path.exists() or results_path.exists()):
+    with output_lock(out), Results(out / "commits", completion_path=summary_path, unique=final or smoke) as results:
+        if not marker.exists() and (results.rows or summary_path.exists() or results_path.exists()
+                                    or (out / "start-attempts").exists()):
             raise ValueError("Stage 2 evaluation cannot adopt results without its original admission")
         for filename, value in (("run-id.json", run), ("lock.json", lock), ("arms.json", arms)):
             p.write_manifest(out / filename, value)
-        if final or smoke:
+        exact = ExactStarts(out, run["run_id"], bundles, smoke=smoke) if final or smoke else None
+        if exact is not None:
+            returns = exact.recover(results, complete=results.completed)
             stage_audit.check_recordings(out, results.rows.values(), audit_starts)
-        if results.completed:
-            if next(pending_evaluation(results, bundles, worker), None) is not None:
-                raise ValueError("Committed Stage 2 results have missing or unpaired rows")
-        else:
+        if not results.completed:
             collect_evaluation_modal(results, bundles, 1, config=config, spend_cap=spend_cap,
                                      max_containers=max_containers, stage=True, original=True, source_files=source_files,
-                                     expected_digests={arm["spec"]: arm["sha256"] for arm in arms})
+                                     expected_digests={arm["spec"]: arm["sha256"] for arm in arms}, exact=exact)
+            if exact is not None:
+                returns = exact.recover(results)
+        if (results.completed or exact is not None) and next(pending_evaluation(results, bundles, worker), None) is not None:
+            raise ValueError("Committed Stage 2 results have missing or unpaired rows")
         if len(results.rows) != len(arms) * len(jobs):
             raise ValueError("Incomplete Stage 2 evaluation journal")
         rows, voided = [], Counter()
@@ -191,7 +217,8 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, sourc
             reasons = pairing_reasons(pair, bundle[0][1])
             if reasons:
                 voided[str(pair[0]["task_id"])] += 1
-            rows.extend(dict(row, protocol=lock["protocol"], lock_sha256=lock["sha256"], run_id=run["run_id"],
+            rows.extend(dict(row, display_label=s.display_arm(row["arm"]),
+                             protocol=lock["protocol"], lock_sha256=lock["sha256"], run_id=run["run_id"],
                              voided=bool(reasons), void_reasons=reasons) for row in pair)
         valid = [dict(row, policy_spec=row["arm"]) for row in rows if not row["voided"]]
         metrics = {} if smoke else summarize_episodes(valid, [arm["arm"] for arm in arms], verify_pairing=False,
@@ -202,6 +229,9 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, sourc
                        worker=worker, worker_source_sha256=source_sha256,
                        lock_sha256=lock["sha256"], run_id=run["run_id"], gates={})
         summary["deployment"] = deployment_metrics(rows, arms)
+        summary["arm_labels"] = {arm["arm"]: s.display_arm(arm["arm"]) for arm in arms}
+        if exact is not None:
+            summary["returns_sha256"] = returns
         failure = None
         try:
             if smoke:
@@ -227,11 +257,11 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, sourc
                 measurements = gates.dense_practice(summary, label)
                 summary["gates"][label] = measurements
                 if not measurements["collapse"]:
-                    raise gates.GateError("Stage 2 RECAP-dense practice collapse gate failed", **measurements)
+                    raise gates.GateError(f"{s.DENSE_LABEL} practice collapse gate failed", **measurements)
         except gates.GateError as exc:
             failure = exc
             summary["failure"] = dict(reason=str(exc), measurements=exc.measurements)
-        data = "".join(json.dumps(row, allow_nan=False) + "\n" for row in rows).encode()
+        data = "".join(json.dumps(row, sort_keys=True, allow_nan=False) + "\n" for row in rows).encode()
         summary = p.seal_manifest(**summary, results_sha256=sha256(data).hexdigest())
         if results_path.exists():
             if results_path.read_bytes() != data:

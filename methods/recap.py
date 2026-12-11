@@ -177,7 +177,7 @@ def validate_flow_sde_shard(data, job, row, path):
 
 
 def stage_recording(directory, locked, *, collecting=False, worker_signature=None, behavior_sha256=None,
-                    expected_sampler=None, expected_producer=None):
+                    expected_sampler=None, expected_producer=None, pairing_out=None):
     """Validate committed episodes against the locked manifest and build or verify their receipt."""
     folder = Path(directory)
     manifest = (folder / "manifest.json").read_bytes()
@@ -280,6 +280,11 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                             edit_stream = validate_shard(data, job, row, config["producer"])
                             if edit_stream is not None:
                                 edits[key] = edit_stream
+                    if pairing_out is not None:
+                        pairing_out.append(dict(task=row["task_id"], reset=row["reset_seed"], replica=row["replica_id"],
+                                                group=row["group_id"], noise_seed=row["noise_seed"],
+                                                chunks=data["chunk_seed"].tolist(),
+                                                **{field: row[field] for field in SETTLED_FIELDS}))
                     if stage2:
                         if data["done"].dtype != np.bool_ or not np.isin(data["reward"], (0, 1)).all():
                             raise ValueError("Stage 2 requires Boolean terminals and binary rewards")

@@ -55,6 +55,11 @@ def selection_manifest(rows, audit_starts, run_id, results_sha256, count, seed, 
                      task_id=row["task_id"], start=row["start"], recorded_video=row["video"],
                      video=f"episode-{i:04d}.mp4", video_sha256=row["video_sha256"])
                 for i, row in enumerate(selected, 1)]
+    if methods is not None:
+        from core.stage2_protocol import display_arm
+
+        for entry in episodes:
+            entry.update(display_label=display_arm(entry["method"]), arm_label=display_arm(entry["arm"]))
     return seal_manifest(run_id=run_id, results_sha256=results_sha256, seed=seed,
                          requested_per_method=count, episodes=episodes)
 
@@ -106,7 +111,12 @@ def audit_report(out, rows, audit_starts, run_id, results_sha256, count, seed, *
     if any(not _has_clip(path.parent / entry["video"], entry["video_sha256"]) for entry in episodes):
         raise ValueError(f"Missing or damaged published audit clips: {path.parent}")
     counts = Counter(entry["method"] for entry in episodes)
+    labels = {}
     if methods is None:
         methods = (*STAGE_METHODS, *sorted({row["method"] for row in rows if row["method"].endswith("-tuned")}))
+    else:
+        from core.stage2_protocol import display_arm
+
+        labels["method_labels"] = {method: display_arm(method) for method in methods}
     return dict(selection=str(SELECTION_PATH), selection_sha256=manifest["sha256"], starts=len(audit_starts),
-                recorded_episodes=recorded, selected_per_method={method: counts[method] for method in methods})
+                recorded_episodes=recorded, selected_per_method={method: counts[method] for method in methods}, **labels)
