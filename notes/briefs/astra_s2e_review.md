@@ -1,0 +1,3 @@
+The saved diff matches the only tracked change. The Modal test worker now uses a 60-minute `TIMEOUT`, and its spend reservation doubles automatically through `TIMEOUT * rate * MARGIN`. The 30-minute references in `tests/` and `docs/` apply to the demo audit. No Python or tests were run.
+
+MUST-FIX — Account for two untracked files outside the stated scope: `experiments/05_comparison/stage1/exclusions.json` and `experiments/05_comparison/stage1/exclusions.sha256`.

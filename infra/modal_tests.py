@@ -19,7 +19,7 @@ from infra.spend import MARGIN, assert_no_failure, record_failure, reserve, stag
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REMOTE_ROOT = "/opt/microvla-rl"
-TIMEOUT = 30 * 60
+TIMEOUT = 60 * 60
 CONFIG = RolloutConfig(cpu=4, memory=8192)
 
 
