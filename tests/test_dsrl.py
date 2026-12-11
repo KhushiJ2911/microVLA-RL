@@ -33,6 +33,17 @@ def test_initial_noise_matches_112_base_coordinates():
     torch.testing.assert_close(record["logp_old"], torch.distributions.Normal(0., 1.).log_prob(eps).sum((1, 2)))
 
 
+def test_stage2_fixed_noise_joint_gaussian_kl_and_likelihood():
+    eps = torch.linspace(-1, 1, 112).reshape(1, 16, 7)
+    old_mean = torch.zeros_like(eps)
+    new_mean = torch.full_like(eps, .25)
+    unit_log_std = torch.zeros_like(eps)
+    kl = dsrl.gaussian_kl(old_mean, unit_log_std, new_mean, unit_log_std)
+    torch.testing.assert_close(kl, torch.tensor([112 * .25**2 / 2]))
+    log_ratio = dsrl.logprob(eps, new_mean, unit_log_std) - dsrl.logprob(eps, old_mean, unit_log_std)
+    torch.testing.assert_close(log_ratio, -kl, atol=1e-5, rtol=0)
+
+
 @torch.inference_mode()
 def test_batched_wrapper_matches_euler_and_records_compact_shards(tmp_path, synthetic_replay, monkeypatch):
     base, _, _, data = synthetic_replay

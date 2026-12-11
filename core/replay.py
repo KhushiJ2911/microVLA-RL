@@ -120,7 +120,7 @@ class DemoReplay:
         if not len(ids):
             raise ValueError("No demo frames available")
 
-    def sample(self, count, rng, *, execution_prefix=False, conditioned=False):
+    def sample(self, count, rng, *, execution_prefix=False, conditioned=False, with_identity=False):
         from train import normalize, release_pages
 
         data = self.data
@@ -144,4 +144,7 @@ class DemoReplay:
                 obs["executed_count"] = int(count)
                 if conditioned:
                     obs["label"] = 1
+        if with_identity:
+            for (obs, _, _), i in zip(samples, idx, strict=True):
+                obs.update(task_id=int(data.arrays["task"][i]), demo_index=int(i))
         return samples

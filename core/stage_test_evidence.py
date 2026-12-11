@@ -51,6 +51,7 @@ def approved_source(state, expected):
 
 def stage2_fixture_passed(report, request):
     return (report.get("stage") == 2 and report.get("exit_code") == 0 and report.get("skip_count") == 0
+            and report.get("memory_mib") == 12288
             and report.get("source_tree_sha256") == request["source_sha256"]
             and report.get("request_sha256") == request["sha256"])
 

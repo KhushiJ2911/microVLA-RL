@@ -176,7 +176,8 @@ def validate_flow_sde_shard(data, job, row, path):
         raise ValueError(f"Flow-SDE shard {path} has incorrect transition variance s2")
 
 
-def stage_recording(directory, locked, *, collecting=False, worker_signature=None, behavior_sha256=None):
+def stage_recording(directory, locked, *, collecting=False, worker_signature=None, behavior_sha256=None,
+                    expected_sampler=None):
     """Validate committed episodes against the locked manifest and build or verify their receipt."""
     folder = Path(directory)
     manifest = (folder / "manifest.json").read_bytes()
@@ -184,13 +185,14 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
         raise ValueError("Stage 1 manifest seed, sha256 or job list disagrees with its lock")
     config = json.loads((folder / "collection.json").read_bytes())
     sampler, spec = config["sampler"], config["policy_spec"]
-    if config["lock_sha256"] != locked["sha256"] or not spec.startswith("tiny:"):
-        raise ValueError("Stage 1 collection config disagrees with its lock")
     stage2 = locked.get("stage") == 2 and behavior_sha256 is not None
-    grouped = locked["protocol"] in (("stage2-round2-v1",) if stage2 else ("stage1-pool-v1",))
+    if config["lock_sha256"] != locked["sha256"] or not spec.startswith(
+            ("tiny:", "stage2-euler:") if stage2 else "tiny:"):
+        raise ValueError("Stage 1 collection config disagrees with its lock")
+    grouped = locked["protocol"] in (("stage2-round1-euler-v1", "stage2-round2-v1") if stage2 else ("stage1-pool-v1",))
     behavior = behavior_sha256 if stage2 else protocols.V1_SHA256
     progress_digest = progress.version_sha256()
-    if stage2 and sampler != ("flow-sde" if grouped else "euler"):
+    if stage2 and sampler != (expected_sampler or ("flow-sde" if grouped else "euler")):
         raise ValueError("Stage 2 recording requires its locked sampler")
     if not grouped and sampler != "euler":
         raise ValueError("Practice gate decisions require Euler rollouts")
@@ -210,6 +212,8 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                              f"Expected the preregistered v1 behavior checkpoint in {folder}")
         if stage2 and row.get("mounted_checkpoint_sha256") != behavior:
             raise ValueError(f"Stage 2 worker-loaded checkpoint differs from the admitted behavior in {folder}")
+        if stage2 and spec.startswith("stage2-euler:") and row.get("policy") != config.get("producer"):
+            raise ValueError(f"Stage 2 Euler worker policy differs from the recorded producer in {folder}")
         if row.get("device") != "cpu":
             raise ValueError(f"Stage 1 collection requires a recorded CPU device in {folder}")
         if grouped and not stage2 and row.get("progress_sha256") != progress_digest:
@@ -257,6 +261,10 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                         validate_flow_sde_shard(data, job, row, folder / shard)
                     else:
                         validate_proposal_prefix(data["proposal"], data["m"], row["policy_calls"], folder / shard)
+                        if stage2:
+                            from core.stage2_euler_data import validate_shard
+
+                            validate_shard(data, job, row, config["producer"])
                     if stage2:
                         if data["done"].dtype != np.bool_ or not np.isin(data["reward"], (0, 1)).all():
                             raise ValueError("Stage 2 requires Boolean terminals and binary rewards")
@@ -304,7 +312,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
     return episodes, receipt
 
 
-def pack_gate_decisions(episodes, path):
+def pack_gate_decisions(episodes, path, *, key_path=None):
     fields = (*RecapReplay.obs_fields, "m")
     offsets = np.cumsum([0, *(episode.decisions for episode in episodes)])
     if offsets[-1] < GATE_DECISIONS:
@@ -313,6 +321,7 @@ def pack_gate_decisions(episodes, path):
     indices = np.sort(rng.choice(offsets[-1], GATE_DECISIONS, replace=False))
     shards = np.searchsorted(offsets[1:], indices, side="right")
     observations = {field: [] for field in fields}
+    keys = []
     for shard in np.unique(shards):
         decisions = indices[shards == shard] - offsets[shard]
         episode = episodes[shard]
@@ -321,10 +330,18 @@ def pack_gate_decisions(episodes, path):
                 if len(data[field]) != episode.decisions:
                     raise ValueError(f"Invalid gate episode: {episode.shard}")
                 observations[field].append(data[field][decisions])
+            if key_path is not None:
+                from core.rollout import edit_seed
+
+                keys.extend(dict(task=episode.task, reset=episode.reset, decision=int(i),
+                                 chunk_seed=int(data["chunk_seed"][i]), edit_seed=edit_seed(int(data["chunk_seed"][i])))
+                            for i in decisions)
     arrays = {field: np.concatenate(values) for field, values in observations.items()}
     if not np.all((arrays["m"] >= 1) & (arrays["m"] <= EXECUTE)):
         raise ValueError("Invalid executed-action counts in gate decisions")
     np.savez_compressed(path, **arrays)
+    if key_path is not None:
+        protocols.write_manifest(key_path, protocols.seal_manifest(decisions=keys))
 
 
 class RecapReplay(RolloutReplay):

@@ -1,6 +1,5 @@
 """Shared transactional actor update and EMA export for Stage 2 GRPO and PPO."""
 from dataclasses import asdict
-from hashlib import sha256
 import json
 import time
 
@@ -16,6 +15,7 @@ from methods import ppo
 from methods.grpo import FlowAudit, GroupReplay, check_replay
 from methods.recap import ActionGates, Episode
 from methods.sft import pack_manifest, pack_subset, unpack_demo_cache
+from methods.stage2_euler_policy import identical, weights_hash
 
 
 EXPORT_RESERVE = 90
@@ -116,14 +116,6 @@ def run_updates(policy, ema, replay, demo, audit, config, params, deadline, metr
     # This optimizer is never exported, including the moments of a rejected candidate.
 
 
-def weights_hash(model):
-    digest = sha256()
-    for name, tensor in sorted(model.state_dict().items()):
-        digest.update(f"{name}:{tuple(tensor.shape)}:{tensor.dtype}:".encode())
-        digest.update(memoryview(tensor.detach().cpu().contiguous().reshape(-1).view(torch.uint8).numpy()))
-    return digest.hexdigest()
-
-
 def deploy(policy, ema, names, device):
     state = policy.model.state_dict()
     weights = {**state, **dict(zip(names, ema, strict=True))}
@@ -143,12 +135,17 @@ def train_round(inputs, assets, output, started, limit, metrics, *, record_event
     config = inputs["config"]
     setup_threads(2)
     torch.set_float32_matmul_precision("highest")
+    if config["method"] in s.EULER_METHODS:
+        from methods.stage2_euler_train import train_euler_round
+
+        return train_euler_round(inputs, assets, output, started, limit, metrics, record_event=record_event)
     v1_path, actor_path = assets / "v1.pt", assets / "actor.pt"
     gate_path = assets / "gate.npz"
     v1 = TinyVLA.load(v1_path)
     if v1.checkpoint_sha256 != protocols.V1_SHA256 or s.digest(actor_path) != inputs["actor_sha256"]:
         raise gates.GateError("Stage 2 worker checkpoint digest mismatch")
-    if s.digest(gate_path) != inputs["gate_pack_sha256"]:
+    if (s.digest(gate_path) != inputs["gate_pack_sha256"]
+            or s.digest(assets / "gate-keys.json") != inputs["gate_keys_sha256"]):
         raise gates.GateError("Stage 2 worker gate pack digest mismatch")
     policy = TinyVLA.load(actor_path, "cuda")
     policy.trainable("vision+prefix")
@@ -202,6 +199,10 @@ def train_round(inputs, assets, output, started, limit, metrics, *, record_event
     optimizer = torch.optim.AdamW(params, lr=config["lr"])
     metrics["initialization"] = initialization_parity(gate_path, reference, deploy(policy, params, names, "cpu"),
                                                       config["method"])
+    metrics["initialization"]["gate_keys_sha256"] = inputs["gate_keys_sha256"]
+    if (v1.model_config != policy.model_config or not identical(v1.adapter.norm, policy.adapter.norm)
+            or not identical(v1.adapter.tok, policy.adapter.tok)):
+        raise gates.GateError("Stage 2 flow replay changed v1 config, normalization or tokenizer")
     if round_number:
         run_updates(policy, ema, replay, demo, audit, config, params, started + limit, metrics, optimizer,
                     record_event=record_event)

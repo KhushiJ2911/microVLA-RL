@@ -25,21 +25,28 @@ Every post-training method lands **1–4 points above v1**, and they agree in di
 No single difference is statistically conclusive: at this success rate, about 600 paired starts are needed to detect a
 5-point change. The gains concentrate on the three hardest tasks.
 
-## Stage 2 official comparison
+## Combined Stages 2–4 official comparison
 
-The user stopped the Stage 1 400-start final before completion and read no outcomes. The Stage 2 final will
-evaluate 26 arms on one common lock of 1,600 starts. Every arm of a start shares one container and its paired noise.
+The user stopped the Stage 1 400-start final before completion and read no outcomes. The combined experiment has
+one final with 41 arms on 800 locked starts, 80 per task, for 32,800 arm-episodes. All arms of each start share one
+container and paired input noise.
 
 | Arm | Checkpoints | Role |
 |---|---:|---|
 | v1 | 1 | Shared reference |
-| RFT | 5 | Admitted Stage 1 anchors |
 | SFT-continue | 5 | Admitted Stage 1 anchors at 1e-4, descriptive |
+| RFT | 5 | Admitted Stage 1 anchors |
 | recap-dense (failed pre-registered gates) | 5 | Stage 2 fits at 1e-4, descriptive |
 | Flow-SDE GRPO | 5 | Stage 2 fits, confirmatory comparisons with v1 and RFT |
 | Flow-SDE PPO | 5 | Stage 2 fits, confirmatory comparisons with v1, RFT and GRPO |
+| DSRL, fixed-variance noise PPO | 5 | Frozen v1 with a learned noise mean, descriptive |
+| EXPO (frozen base) | 5 | Twin Q selects the base prefix or one bounded Gaussian edit, descriptive |
+| EXPO-FT | 5 | EXPO with supervised action-expert updates, descriptive |
 
-The full protocol, descriptive contrasts and cost estimates are in the [Stage 2 plan](experiments/05_comparison/PLAN.md#6-stage-2-flow-sde-grpo-and-ppo-with-a-cross-fitted-critic).
+Each online method has three pilot learning rates and five analysis seeds, with 800 episodes and 200 accepted
+updates in each of two rounds. The first Holm threshold is .010, with a planning MDE of about 4.9 points at
+800 starts under one-point between-seed SD, 20% discordance and independent start error. Estimated combined Modal
+spend is $115–142. See the [combined experiment plan](experiments/05_comparison/PLAN.md#6-combined-stages-24-comparison).
 
 ## Methods
 
@@ -51,6 +58,7 @@ The full protocol, descriptive contrasts and cost estimates are in the [Stage 2 
 | [`methods/grpo.py`](methods/grpo.py) | Flow-SDE GRPO | one stochastic denoising step gives an exact likelihood, so PPO works with group-relative advantages | [03](experiments/03_grpo_vs_online_rft) |
 | [`methods/recap.py`](methods/recap.py) | RECAP | train on all data with a good/bad advantage label, deploy with "good" | [04](experiments/04_offline_recap_vs_rft) |
 | [`methods/dsrl.py`](methods/dsrl.py) | DSRL | keep the policy frozen and learn a policy over its input noise | coded, not run yet |
+| [`methods/expo.py`](methods/expo.py) | EXPO and EXPO-FT | score one base proposal and one Gaussian edit with twin Q | [05](experiments/05_comparison/PLAN.md#6-combined-stages-24-comparison) |
 | [microVLA-camera-shift](https://github.com/KhushiJ2911/microVLA-camera-shift) | Human-video co-training | add human/proxy video to SFT for camera robustness | separate repo |
 
 ## Experiments

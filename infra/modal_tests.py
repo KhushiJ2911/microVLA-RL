@@ -1,6 +1,7 @@
 """Run pytest against the current working tree on an ephemeral Modal CPU worker."""
 import argparse
 from collections import Counter
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -146,10 +147,11 @@ def _submit_tests(args, pytest_args):
 
     app = modal.App(stage_app_name("microvla-tests"))
     image, env = image_for_tests()
-    worker = app.function(name="run_pytest", image=image, env=env, cpu=CONFIG.cpu, memory=CONFIG.memory,
+    config = replace(CONFIG, memory=12288) if args.stage2_report is not None else CONFIG
+    worker = app.function(name="run_pytest", image=image, env=env, cpu=config.cpu, memory=config.memory,
                           timeout=TIMEOUT, max_containers=1, single_use_containers=True, retries=0,
                           serialized=True, include_source=False)(run_pytest)
-    rate = CONFIG.hourly_cost / 3600
+    rate = config.hourly_cost / 3600
     failure = None
     with reserve(args.spend_cap, TIMEOUT * rate * MARGIN, app_name=app.name) as receipt:
         with modal.enable_output(), app.run(), stage_step():
@@ -183,6 +185,7 @@ def _submit_tests(args, pytest_args):
 
         report = protocols.seal_manifest(
             stage=2, exit_code=exit_code, skip_count=skip_count, worker_seconds=seconds,
+            memory_mib=config.memory,
             request_sha256=args.stage2_request["sha256"], source_tree_sha256=evidence["source_tree_sha256"])
         protocols.write_manifest(args.stage2_report.parent / "attempts" / f"{uuid4().hex}.json", report)
         if stage2_fixture_passed(report, args.stage2_request):

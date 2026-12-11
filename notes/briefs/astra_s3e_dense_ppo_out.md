@@ -1,0 +1,69 @@
+Add **PPO-dense** as a sixth online method. I recommend making **PPO-dense − PPO** the sixth confirmatory Holm contrast, using the learning rate selected by sparse PPO for both arms’ five analysis seeds, and omitting a time-only arm. This gives a direct reward ablation for an estimated **$16.90–22.23** above S3d. The combined final becomes **46 arms × 800 shared starts = 36,800 episodes**.
+
+The one required collection change is in **round two**. The Stage 1 Flow-SDE pool already records and validates the geometry needed for Φ. The current Stage 2 round-two jobs do not request it. I checked the source and historical evidence through read-only access. I did not inspect mounted rollout shards, change files, or run repository code, tests, simulations, or Modal jobs.
+
+## Reward and critic
+
+Use the existing `methods.progress.from_recording` unchanged. The full SHA-256 of `methods/progress.py` is `72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f`. Pin that literal digest in the protocol and check it against the collection and training receipts. A6 uses simultaneous left- and right-**whole-finger** contact with the named goal bowl, including each finger body and pad. The historical field name is `bowl_pad_contacts`. The Stage 1 log documents both the demo grasp check and the video review of the ten highest-Φ pilot failures. [Potential implementation](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/methods/progress.py>) · [Stage 1 evidence](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/notes/research_log.md:456>)
+
+For each complete episode, keep the recorded binary task reward immutable. Let \(\phi_t\) be the potential of the pre-action state at replanning decision \(t\), \(Y\in\{0,1\}\) the terminal success, and \(\phi_T=0\) at success, failure, or timeout. Derive the training arrays episode by episode:
+
+\[
+r'_t=r_t+\phi_{t+1}-\phi_t,\qquad
+G'_t=\sum_{k=t}^{T-1}r'_k=Y-\phi_t.
+\]
+
+Use \(\gamma=1\) per replanning decision, including a shortened last action chunk. The last shaping increment is \(-\phi_{T-1}\), even on success. From a given start, every policy’s return shifts by the same \(-\phi_0\), preserving policy ordering under the common start distribution. Intermediate shaping increments provide training signal while final evaluation still measures LIBERO success. [PLAN A4](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/experiments/05_comparison/PLAN.md:372>)
+
+**Fit the dense critic directly to \(Y-\phi_t\).** Use PPO’s single frozen-v1 feature pass on pre-action images, instruction, and robot state. Keep the five task-balanced folds, all four siblings of a start together, train-fold feature standardization, affine ridge penalty \(10^{-3}\), and unpenalized intercept. Clip held-out predictions to the fixed shaped-return support \([-0.7,1]\). Freeze them for the round. Compute GAE with shaped rewards, \(\lambda=.95\), zero terminal bootstrap, and the existing once-per-round standardization. Report held-out shaped-return MSE against the training-fold mean baseline. Both MSEs can exceed one, so the current binary Brier validator needs a dense branch. [PPO critic and GAE](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/methods/ppo.py>) · [Critic admission](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/core/stage2_evidence.py:141>)
+
+This choice matters scientifically. If one constructs \(V'_t=V_t-\phi_t\) from the sparse critic and privileged state, the potential cancels in every TD residual and hence in GAE. Fitting the shaped target with the same observation-only critic lets the experiment measure how shaping affects finite-data value estimation and policy updates. Privileged geometry enters training labels and rewards only.
+
+## Recording and deployment
+
+| Path | Design |
+|---|---|
+| **Round 1** | Reuse the same v1 Flow-SDE recording as sparse PPO. Stage 1 pool jobs set `_progress=True`. Their validator checks each row’s progress digest and each shard’s field shapes, types, finiteness, and settled initial heights. Validate the original pool, then mount only the 800 episodes selected by `round_one_group_ids`. Carry the full Φ digest into the Stage 2 index. No new collection. |
+| **Round 2** | Enable `_progress=True` for the `ppo-dense` producer on its own Flow-SDE collection. At every **pre-action** decision store `eef_position[3]`, `bowl_pose[7]`, `plate_pose[7]`, `bowl_pad_contacts[2]` as booleans, and `initial_bowl_plate_z[2]`. The existing serial and vector recorders already snapshot at the correct instant. The next row in the same shard supplies the nonterminal successor. Validate all five fields, raw sparse rewards, terminal ordering, producer, behavior SHA, and Φ digest before sealing the index. A round-two shard lacking geometry cannot supply dense training. |
+| **Practice and final** | Export the ordinary PPO TinyVLA EMA actor and deploy with Euler. Neither actor nor critic receives the five geometry fields as features. Evaluation never requests progress snapshots or calls Φ. The existing A2 strict-success audit may still read contacts after the action for scoring. |
+
+[Collection flags](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/core/protocols.py:308>) · [Shard validation](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/methods/recap.py:179>) · [Round-one import](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/core/stage2_data.py:44>) · [Serial recorder](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/core/rollout.py:378>) · [Vector recorder](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/core/rollout.py:647>) · [Evaluation jobs](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/core/stage2_evaluate.py:37>)
+
+## Matched training and gates
+
+- **Data and compute.** Use 800 + 800 complete episodes, all outcomes, and 200 + 200 accepted updates in at most 200 attempts per round. Each update uses 48 rollout decisions and 16 admitted demo frames, totaling 19,200 rollout draws and 6,400 demo draws per fit. Charge Φ validation and computation, feature extraction, all five solves, replay, updates, audits, and export to the same 1,800 L4-seconds per round and 3,600 per fit. Round two uses that arm’s deployed round-one EMA as behavior and initialization, fresh AdamW moments, and only its own current-round data.
+- **Actor.** Inherit PPO’s Flow-SDE likelihood, ratio clip \([.9,1.1]\), `.75` surrogate and `.25` executed-prefix demo loss, frozen vision and prefix, gradient norm cap 1, and accepted-step EMA `.999`. Pair resets, replicas, base noise, and demo draws. Round-two trajectories can diverge as a consequence of training. Report realized decision counts and effective passes.
+- **Learning rate.** Run all three rates \(\{3\times10^{-7},10^{-6},3\times10^{-6}\}\) for each PPO arm on pilot seed 100, with \(10^{-6}\) first. For analysis seeds 0–4, use sparse PPO’s highest raw practice-success rate for **both** arms, breaking ties toward the smaller rate. Publish all six pilot outcomes and each arm’s independent winner. This is a proposed exception to S3d’s independent selection rule. It preserves the reward-only interpretation and costs no extra fits. If dense prefers another rate, disclose that the final estimates shaping at the sparse-selected rate.
+- **Admission.** Apply PPO’s real zero-step export/reload and 64-decision bit-identical weight, prefix, and command checks. A8 requires 200 complete pairs, consistent integer cells, equal success totals, and publication of both discordant cells. Retain the five-point sampler gate, the ≥512-decision old-policy replay audit across all nine times, ratio error ≤\(10^{-3}\), KL ≤\(10^{-6}\), candidate KL stop/rollback at `.01/.02`, positive finite trained EMA movement, full held-out critic coverage, and positive raw advantage dispersion. Every pilot deployment must meet the v1-minus-ten-point collapse bound on 200 starts, and every analysis deployment on 100. A short round fails admission. The combined pilot now has **six first trials for review, then twelve remaining trials**. [PPO budget and gates](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/experiments/05_comparison/PLAN.md:588>) · [Pilot selection](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/scripts/stage2_runner.py:465>)
+
+## Analysis and cost
+
+**Register PPO-dense − PPO as confirmatory before final access.** The user has made reward shaping a principal question, and this design gives it a same-seed, common-LR comparator. Add exactly this contrast to the existing five-test, two-sided Holm family at FWER `.05`. The first threshold moves from `.010` to `.00833`. Estimate the difference in sparse task success on common valid starts, weighting tasks equally and then the five seeds equally. Report all five seed differences, the df=4 paired seed-t interval conditional on the lock, the Holm-adjusted test, within-seed McNemar tables, and the two-way seed/start bootstrap interval. Void a mismatched start across all 46 arms. [Registered estimator and existing family](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/experiments/05_comparison/PLAN.md:624>)
+
+At 800 starts, assuming paired discordance \(q=.20\) and independent start error across seeds, the **approximate 80%-power MDE** at the first six-test threshold is **5.2 percentage points** for a 1-point between-seed SD and **7.1 points** for a 2-point SD. The corresponding planning power for a four-point effect is roughly **55% and 30%**. The five-test plan quotes MDEs of 4.9 and 6.6 points. These are planning approximations. Shared-start error can persist across seeds, so retain the registered shared-error sensitivity table and update it for six tests. An inconclusive result would leave smaller benefits and harms unresolved. [Power model](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/experiments/05_comparison/stage2_power.py>)
+
+**Omit the time-only arm.** Dense versus sparse answers the total-effect question. A time-only arm would distinguish episode-specific geometry from typical progress by task and decision index, at approximately another **$17–22** and five final arms. Without it, limit attribution to the complete shaping recipe. Report Φ increments by task and decision index, terminal decrements, and shaped-advantage dispersion from the training recordings to aid interpretation.
+
+| Increment over the 41-arm S3d plan | Estimated USD |
+|---|---:|
+| Shared Flow-SDE round one | $0.00 |
+| Eight own-policy round-two collections × 800 episodes | $5.74 |
+| Sixteen L4 rounds × 910–1,800 seconds | $5.45–10.78 |
+| Zero export and 1,300 zero-step, pilot, and analysis practice episodes | $0.99 |
+| Five final arms × 800 starts on the 12 GiB worker | $3.89 |
+| Incremental hold and video allowances | $0.82 |
+| **Total added** | **$16.90–22.23** |
+
+The estimate uses PLAN §4’s measured **$0.00069 per recorded episode**, **$0.00056 per evaluation episode**, the S3c **$0.000288/L4-second** rate, the **1.3 billing factor**, and S3d’s final-worker price adjustment. The combined estimate is approximately **$132–164**, with about **$42** for the 46-arm final including holds and clips. It assumes the added arm joins existing v1 practice waves and all 46 arms fit on the 12 GiB final worker. Dense snapshot overhead and 46-arm memory use remain unmeasured. [Measured rates](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/experiments/05_comparison/PLAN.md:251>) · [800-start cost model](</home/keyu/Documents/ChatGPT/microVLA-RL-stage2/experiments/05_comparison/stage2_power.py>)
+
+## Implementation map and acceptance tests
+
+| Implementation point | Required change and test |
+|---|---|
+| `core/protocols.py:stage_collection_jobs`, `core/stage2_data.py:collect`, `recording_index`, `methods/recap.py:stage_recording` | Thread the dense producer through job creation **and validator reconstruction**. Propagate the fixed full digest from source to row, receipt, index, and fit. Test a valid Stage 1 import, serial/vector pre-action alignment, missing or malformed contact flags, shifted initial heights, a changed digest, and a sparse round-two index substituted for dense. |
+| `methods/ppo.py:advantages`, `cross_fit`, `terminal_gae` | Add a reward mode with explicit sparse and shaped validation. Test every suffix against \(Y-\phi_t\) on success, failure, timeout, and one-decision episodes. Include a negative increment, a short last chunk, and adjacent shards with different starts. Test zero Φ reproduces sparse PPO and an oracle value shift reproduces its GAE residuals. Retain binary validation on the raw shard. |
+| `methods/stage2_online.py:train_round`, `core/stage2_evidence.py:behavior_identity`, `admitted_round`, `exact_budget` | Dispatch both PPO arms through the same actor path. Seal reward mode, Φ, targets, predictions, fold assignment, and advantage digests. Verify one feature pass, five solves, complete held-out coverage, shaped MSE, and identical caps and draw counts. Reject a sparse critic receipt presented as dense, sibling leakage, an early stop, or uncharged shaping work. |
+| `core/stage2_protocol.py:fit_config`, `scripts/stage2_runner.py:smoke`, `pilot_selection`, `core/stage2_evidence.py:select_learning_rates` | Register `ppo-dense` as Flow-SDE, distinct from flagged `recap-dense`. Test 18 pilot trials, both independent winners in evidence, the common PPO analysis rate even when winners differ, and six first-trial receipts before batching. |
+| `core/stage2_evaluate.py:bundles_for`, `experiments/05_comparison/stage2_analysis.py:analyze`, `stage2_power.py:costs` and `report` | Exercise ordinary EMA loading and Euler action selection with progress snapshots and Φ computation set to raise if called. Include practice and final with A2 strict scoring active. Smoke the 46-arm worker and a synthetic 36,800-row final with a globally voided start. Assert one v1 result per start, same-seed dense/sparse pairing, six Holm inputs, and zero incremental round-one cost. |
+
+DESIGN READY

@@ -117,7 +117,8 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
         from core.stage2_data import collect
 
         receipt = collect(out, args["lock"], Path(args["checkpoint"]), args["behavior"],
-                          spend_cap=cap, max_containers=concurrency)
+                          spend_cap=cap, max_containers=concurrency, producer=args.get("producer", "v1"),
+                          sampler=args.get("sampler", "euler"))
         publish(out, [dict(flatten(receipt["per_task"], "collect/"))],
                 dict(stage=2, recording_sha256=receipt["sha256"], lock_sha256=receipt["lock_sha256"],
                      config=args.get("trial")), cap)
@@ -181,6 +182,7 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
         report = analysis.report(Path(args["final"]), args["lock"], args["admission"])
         p.write_manifest(out / "analysis.json", report)
         values = dict(flatten(report["descriptive"], "final/"))
+        values.update(flatten(report["deployment"], "deployment/"))
         values.update(flatten(report["online_gpu_seconds"], "gpu_seconds/"))
         for contrast in report["comparisons"]:
             key = f"{contrast['method_label']}_vs_{contrast['comparator_label']}/"

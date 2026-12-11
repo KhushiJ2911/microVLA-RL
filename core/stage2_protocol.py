@@ -9,14 +9,19 @@ from core.stage2_layout import input_path
 from core.rollout import atomic_bytes
 
 
-METHODS = ("grpo", "ppo")
-ANCHORS = {"rft": "rft", "sft": "sft-continue"}
+FLOW_METHODS = ("grpo", "ppo")
+EULER_METHODS = ("dsrl", "expo", "expo-ft")
+METHODS = (*FLOW_METHODS, *EULER_METHODS)
+ANCHORS = {"sft": "sft-continue", "rft": "rft"}
 DENSE = "recap-dense"
 DENSE_LABEL = "recap-dense (failed pre-registered gates)"
 SEEDED_METHODS = (*ANCHORS, DENSE, *METHODS)
 PILOT = 100
 SEEDS = p.ANALYSIS_SEEDS
 RATES = (1e-6, 3e-7, 3e-6)
+METHOD_RATES = {**dict.fromkeys(FLOW_METHODS, RATES), "dsrl": (1e-5, 3e-6, 3e-5),
+                **dict.fromkeys(("expo", "expo-ft"), (1e-4, 3e-5, 3e-4))}
+FINAL_PER_TASK = 80
 STEPS, ROLLOUT_BATCH, DEMO_BATCH, ROUND_SECONDS = 200, 48, 16, 1800
 ZERO_SECONDS = 120
 EPISODES = 800
@@ -32,7 +37,13 @@ FINAL_ARMS = ("v1", *(f"{method}:{seed}" for seed in SEEDS for method in SEEDED_
 
 def display_arm(arm):
     method, sep, seed = arm.partition(":")
-    return DENSE_LABEL + sep + seed if method == DENSE else arm
+    labels = {DENSE: DENSE_LABEL, "dsrl": "DSRL, fixed-variance noise PPO",
+              "expo": "EXPO (frozen base)", "expo-ft": "EXPO-FT"}
+    for name in EULER_METHODS:
+        prefix = f"{name}-{PILOT}-"
+        if arm.startswith(prefix):
+            return f"{labels[name]} pilot {arm.removeprefix(prefix)}"
+    return labels.get(method, method) + sep + seed
 
 
 def digest(path):
@@ -119,7 +130,7 @@ def generate_locks(exclusions):
                              pools=pools)
     prior_resets = sorted(used)
     rng = random.Random(GENERATOR["final"])
-    jobs = generate(rng, 160)
+    jobs = generate(rng, FINAL_PER_TASK)
     audit_starts = [[task, reset] for task in p.TASKS for reset in rng.sample(
         [job["init"][1] for job in jobs if job["task_id"] == task], p.STAGE_AUDIT_PER_TASK)]
     final = p.seal_manifest(**common, protocol="stage2-final-v1", generator_seed=GENERATOR["final"],
@@ -154,11 +165,35 @@ def read_locks(directory, exclusions):
 
 def fit_config(method, seed, lr, round_number):
     if (method not in METHODS or type(seed) is not int or seed not in (PILOT, *SEEDS)
-            or lr not in RATES or type(round_number) is not int or round_number not in (0, 1, 2)
-            or (round_number == 0 and (seed, lr) != (PILOT, RATES[0]))):
+            or lr not in METHOD_RATES[method] or type(round_number) is not int or round_number not in (0, 1, 2)
+            or (round_number == 0 and (seed, lr) != (PILOT, METHOD_RATES[method][0]))):
         raise ValueError("Invalid Stage 2 fit identity")
     budget = {} if round_number else dict(steps=0, max_attempts=0, round_seconds=ZERO_SECONDS)
-    return dict(SETTINGS | budget, method=method, seed=seed, lr=lr, round=round_number)
+    settings = SETTINGS.copy()
+    if method in EULER_METHODS:
+        for key in ("adamw", "gamma", "gae_lambda", "ridge", "folds", "clip", "freeze"):
+            del settings[key]
+        settings.update(rollout_sampler="euler", optimizer="Adam", audit_size=512)
+        if method == "dsrl":
+            settings.update(clip=.2, fixed_std=1., prior_weight=.01, rollout_passes=1,
+                            freeze="entire base", components={"noise_head": lr})
+        else:
+            components = dict(editor=lr, twin_q=lr)
+            if method == "expo-ft":
+                components["action_expert"] = lr / 3
+            settings.update(edit_bound=.05, gamma=.99, polyak=.005, entropy=.01, base_proposals=1,
+                            candidates=2, freeze="vision+prefix" if method == "expo-ft" else "entire base",
+                            components=components)
+    return dict(settings | budget, method=method, seed=seed, lr=lr, round=round_number)
+
+
+def euler_round1(lock):
+    selected = set(lock["round_one_group_ids"])
+    jobs = [job for job in lock["jobs"] if job["group_id"] in selected]
+    if len(selected) != EPISODES // 4 or len(jobs) != EPISODES or {j["group_id"] for j in jobs} != selected:
+        raise ValueError("Stage 2 Euler collection requires the original selected Stage 1 groups")
+    return p.seal_manifest(stage=2, protocol="stage2-round1-euler-v1", seed=lock["seed"],
+                           source_lock_sha256=lock["sha256"], jobs=jobs)
 
 
 def fit_name(method, seed, lr):

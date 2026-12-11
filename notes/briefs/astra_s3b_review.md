@@ -1,0 +1,4 @@
+# Astra review S3b (commit a5875ae in this worktree)
+Read-only; run NOTHING. Sol is concurrently editing the working tree for S3d (DSRL/EXPO, 800 starts), so review the COMMITTED state: use `git show a5875ae:<path>` / `git diff phase2-comparison..a5875ae` (also in notes/briefs/s3b.diff). Brief Sol had: notes/briefs/sol_s3b_fix.md; Sol's report: notes/briefs/sol_s3b_report.md; your previous review: notes/briefs/astra_s3a_review.md.
+Check each of your 13 items is truly fixed, check the SFT and RECAP-dense additions for fairness/correctness (RECAP-dense must exactly reproduce the Stage 1 dense recipe at 1e-4 on the Stage 1 seed pools; descriptive status; gates recorded but flip/good>bad do not stop), Stage 1 behaviour unchanged, anything that crashes on Modal. Note the final will become 800 starts and 41 arms in S3d (don't flag 1,600/26 as bugs).
+Rank must-fix by severity with file:line and concrete fix. End with exactly one line: VERDICT: PASS or VERDICT: MUST-FIX.
