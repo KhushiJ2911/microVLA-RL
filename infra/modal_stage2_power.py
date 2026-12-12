@@ -50,7 +50,7 @@ def write_report(out, cap):
         with modal.enable_output(), receipt.run(app):
             assert_no_failure()
             report, seconds = worker.remote()
-        receipt(seconds * RATE)
-    validate(report)
-    p.write_manifest(Path(out), p.seal_manifest(**report, modal_compute=dict(worker_seconds=seconds,
-                                                                            estimated_usd=seconds * RATE)))
+        validate(report)
+        p.write_manifest(Path(out), p.seal_manifest(**report, modal_compute=dict(worker_seconds=seconds,
+                                                                                estimated_usd=seconds * RATE)))
+        receipt.succeeded(seconds * RATE)

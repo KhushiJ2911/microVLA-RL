@@ -236,17 +236,17 @@ def main(argv=None):
             with modal.enable_output(), receipt.run(app):
                 assert_no_failure()
                 report, seconds = worker.remote(remote_paths)
-            receipt(seconds * rate)
-
-    report["base"]["path"] = str(paths[0])
-    for path, row in zip(paths[1:], report["comparisons"], strict=True):
-        row["checkpoint"]["path"] = str(path)
-    report["gate"].update(recording=str(GATE_RECORDING), recording_sha256=recording_digest)
-    report["compute"] = dict(cpu=CONFIG.cpu, memory_mib=CONFIG.memory, worker_seconds=seconds, modal_cost=seconds * rate)
-    out = output_path(parser, out)
-    with atomic_write(out, "w", overwrite=False) as file:
-        json.dump(report, file, indent=2, allow_nan=False)
-        file.write("\n")
+            report["base"]["path"] = str(paths[0])
+            for path, row in zip(paths[1:], report["comparisons"], strict=True):
+                row["checkpoint"]["path"] = str(path)
+            report["gate"].update(recording=str(GATE_RECORDING), recording_sha256=recording_digest)
+            report["compute"] = dict(cpu=CONFIG.cpu, memory_mib=CONFIG.memory,
+                                     worker_seconds=seconds, modal_cost=seconds * rate)
+            out = output_path(parser, out)
+            with atomic_write(out, "w", overwrite=False) as file:
+                json.dump(report, file, indent=2, allow_nan=False)
+                file.write("\n")
+            receipt.succeeded(seconds * rate)
     print_report(report)
 
 

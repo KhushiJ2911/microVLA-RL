@@ -585,8 +585,7 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                             print(f"{episodes}/{total} episodes", flush=True)
                 if pending or returned != len(wave):
                     raise RuntimeError("Modal returned an incomplete rollout wave")
-            if exact is None:
-                receipt(wave_seconds * config.hourly_cost / 3600)
+            receipt.succeeded(wave_seconds * config.hourly_cost / 3600)
     if not quiet:
         throughput = 60 * episodes / (time.perf_counter() - start)
         print(f"{episodes} episodes, {throughput:.2f} episodes/min, "

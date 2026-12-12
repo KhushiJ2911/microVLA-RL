@@ -58,9 +58,11 @@ def check_host_edits(out, cap, source_files):
             with modal.enable_output(), charge.run(app):
                 assert_no_failure()
                 result = worker.remote(source_files)
-            charge(result["seconds"] * rate)
-        p.write_manifest(path, p.seal_manifest(app=app.name, host=host, worker=result))
-    require_edit_agreement(path, source_tree_hash(manifest=source_files))
+            p.write_manifest(path, p.seal_manifest(app=app.name, host=host, worker=result))
+            require_edit_agreement(path, source_tree_hash(manifest=source_files))
+            charge.succeeded(result["seconds"] * rate)
+    else:
+        require_edit_agreement(path, source_tree_hash(manifest=source_files))
 
 
 def singleton_hashes(root, digests):
@@ -116,16 +118,21 @@ def replay_worker(digests, source_files):
                 hashes=hashes, worker_seconds=time.perf_counter() - start)
 
 
-def check_replay(results, digests, source):
+def check_replay_worker(role, worker, digests, source):
     from core import stage2_protocol as s, stage_evidence
 
-    cpu, l4 = results["collector"], results["l4"]
-    if (cpu["role"] != "collector" or l4["role"] != "l4"
-            or any(worker["source_sha256"] != source or worker["artifacts"] != digests for worker in (cpu, l4))
-            or cpu["cpu_inference"] != l4["cpu_inference"] or cpu["hashes"] != l4["hashes"]
-            or set(cpu["hashes"]) != set(s.EULER_METHODS)
+    if (worker["role"] != role or worker["source_sha256"] != source or worker["artifacts"] != digests
+            or set(worker["hashes"]) != set(s.EULER_METHODS)
             or any(len(rows) != 64 or not all(map(stage_evidence.is_digest, rows))
-                   for rows in cpu["hashes"].values())):
+                   for rows in worker["hashes"].values())):
+        raise ValueError("Stage 2 cross-worker CPU replay mismatch")
+
+
+def check_replay(results, digests, source):
+    for role in ("collector", "l4"):
+        check_replay_worker(role, results[role], digests, source)
+    cpu, l4 = results["collector"], results["l4"]
+    if cpu["cpu_inference"] != l4["cpu_inference"] or cpu["hashes"] != l4["hashes"]:
         raise ValueError("Stage 2 cross-worker CPU replay mismatch")
 
 
@@ -142,12 +149,14 @@ def cross_worker_replay(out, args, cap, source_files):
         raise ValueError("Cross-worker replay inputs changed before submission")
     image = image_for(microvla_root(), None, files=files, source_files=source_files)
     config = RolloutConfig()
-    results = {}
-    for role, gpu, cores, memory, rate in (("collector", None, config.cpu, config.memory, config.hourly_cost / 3600),
-                                           ("l4", "L4", CPU, MEMORY_MIB, RATE)):
-        path = out / f"{role}.json"
-        if path.exists():
-            results[role] = s.read_sealed(path)
+    workers = (("collector", None, config.cpu, config.memory, config.hourly_cost / 3600),
+               ("l4", "L4", CPU, MEMORY_MIB, RATE))
+    paths = {role: out / f"{role}.json" for role, *_ in workers}
+    results = {role: s.read_sealed(path) for role, path in paths.items() if path.exists()}
+    if len(results) == len(workers):
+        check_replay(results, digests, source)
+    for role, gpu, cores, memory, rate in workers:
+        if role in results:
             continue
         app = modal.App(stage_app_name("microvla-stage2-replay", "-" + role))
         worker = app.function(image=image, gpu=gpu, cpu=cores, memory=memory, timeout=TIMEOUT,
@@ -156,9 +165,12 @@ def cross_worker_replay(out, args, cap, source_files):
             with modal.enable_output(), charge.run(app):
                 assert_no_failure()
                 result = worker.remote(digests, source_files)
-            charge(result["worker_seconds"] * rate)
-        results[role] = p.seal_manifest(**result, app=app.name)
-        p.write_manifest(path, results[role])
-    check_replay(results, digests, source)
+            results[role] = p.seal_manifest(**result, app=app.name)
+            p.write_manifest(paths[role], results[role])
+            if len(results) == len(workers):
+                check_replay(results, digests, source)
+            else:
+                check_replay_worker(role, result, digests, source)
+            charge.succeeded(result["worker_seconds"] * rate)
     p.write_manifest(out / "replay.json", p.seal_manifest(
         source_sha256=source, artifacts=digests, workers={role: row["sha256"] for role, row in results.items()}))

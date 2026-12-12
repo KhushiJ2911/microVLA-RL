@@ -196,7 +196,7 @@ def main(demos_per_task: str, out: str, cache: str | None = None, gpu: str = "L4
             if failures:
                 failed = ", ".join(f"K={k} ({type(exc).__name__})" for k, exc in failures)
                 raise RuntimeError(f"Modal training failed for {failed}") from failures[0][1]
-            receipt(cost)
+            receipt.succeeded(cost)
     if len(counts) > 1:
         print(f"Completed sweep jobs: {seconds:.1f} GPU seconds, estimated compute ${cost:.4f}", flush=True)
 

@@ -71,7 +71,7 @@ def test_stage1_waits_for_active_reservations_then_admits_with_measured_hold(bil
         with pytest.raises(spend.SpendRefused) as refused:
             spend.check(7, 3)
         assert type(refused.value) is spend.SpendRefused
-        receipt(.1)
+        receipt.succeeded(.1)
     assert spend.check(7, 1) == Decimal("6.35")
 
 
@@ -81,7 +81,7 @@ def test_stage2_waits_for_expiring_receipt_with_running_job(billing_ledger, monk
     now = 3 * spend.HOUR
     monkeypatch.setattr(spend.time, "time", lambda: now)
     with spend.reserve(10, 4) as receipt:
-        receipt(1)
+        receipt.succeeded(1)
     with pytest.raises(spend.SpendBusy, match="expire"):
         spend.check(10, 5)
     now += spend.RECEIPT_TTL - 5
@@ -153,7 +153,7 @@ def test_stage1_failure_stops_cap_wait_and_preserves_running_reservation(billing
                 pytest.fail("A waiting submission started after the failure marker appeared")
         running, = json.loads(path.read_text())["pending"].values()
         assert not running["complete"] and Decimal(running["dollars"]) == 4
-        receipt(1)
+        receipt.succeeded(1)
     assert spend.check(10) == billing.actual + 3
 
 
@@ -241,7 +241,7 @@ def test_interrupted_submission_keeps_larger_measurement(billing_ledger):
     assert spend.check(10) == 8
 
 
-def test_cumulative_measurement_only_reduces_a_completed_hold(billing_ledger):
+def test_partial_measurements_without_success_keep_full_hold(billing_ledger):
     path, billing = billing_ledger
     with spend.reserve(10, 4) as receipt:
         for value in ("0.01", "0.50"):
@@ -249,7 +249,101 @@ def test_cumulative_measurement_only_reduces_a_completed_hold(billing_ledger):
             entry, = json.loads(path.read_bytes())["pending"].values()
             assert entry["measured"] == value
             assert spend.check(10) == billing.actual + 4
+    entry, = json.loads(path.read_bytes())["pending"].values()
+    assert entry["complete"] and "measured" not in entry
+    assert spend.check(10) == billing.actual + 4
+
+
+def test_explicit_success_reduces_hold_only_after_clean_exit(billing_ledger):
+    _, billing = billing_ledger
+    with spend.reserve(10, 4) as receipt:
+        receipt("0.01")
+        receipt.succeeded("0.50")
+        assert spend.check(10) == billing.actual + 4
     assert spend.check(10) == billing.actual + Decimal("1.50")
+
+
+def test_later_progress_or_exception_invalidates_success(billing_ledger):
+    _, billing = billing_ledger
+    with spend.reserve(10, 2) as receipt:
+        receipt.succeeded("0.01")
+        receipt("0.02")
+    with pytest.raises(KeyboardInterrupt):
+        with spend.reserve(10, 2) as receipt:
+            receipt.succeeded("0.01")
+            raise KeyboardInterrupt
+    assert spend.check(10) == billing.actual + 4
+
+
+def fake_modal_worker(remote):
+    def app(name):
+        return SimpleNamespace(name=name, app_id=APP_ID, run=nullcontext,
+                               function=lambda **_: lambda worker: SimpleNamespace(remote=remote))
+
+    return SimpleNamespace(App=app, enable_output=nullcontext)
+
+
+def assert_full_uncalibrated_hold(monkeypatch, estimate):
+    path = spend.ledger_path()
+    entry, = json.loads(path.read_bytes())["pending"].values()
+    assert entry["complete"] and entry["app_id"] == APP_ID and "measured" not in entry
+    # A partial measurement would violate the factor against this app's bill.
+    billed = Decimal(5)
+    monkeypatch.setattr(spend, "metered_cost", lambda *, per_app: (billed, {APP_ID: billed}))
+    assert spend.check(10) == billed + Decimal(str(estimate))
+    monkeypatch.setattr(spend.time, "time", lambda: entry["completed_at"] + 3 * spend.HOUR)
+    assert spend.check(10) == billed
+    assert APP_ID not in json.loads(path.read_bytes()).get("expired_measurements", {})
+
+
+def test_modal_stage2_failed_fit_keeps_full_hold(tmp_path, billing_ledger, monkeypatch):
+    from core import protocols as p, stage2_evidence as gates, stage2_protocol as s
+    from infra import modal_stage2 as fit
+
+    config = s.fit_config("ppo", s.PILOT, s.RATES[0], 1)
+    inputs = dict(config=config, source_sha256="a" * 64, behavior_sha256=p.V1_SHA256, actor_sha256=p.V1_SHA256,
+                  recording=dict(behavior_sha256=p.V1_SHA256, sampler="flow-sde", producer="v1"))
+    monkeypatch.setattr(fit, "training_image_for", lambda *_: None)
+    monkeypatch.setattr(fit, "worker_sources", dict)
+    monkeypatch.setattr(fit, "approved_worker_sources", lambda _: {})
+
+    def reject(*args, **kwargs):
+        raise gates.GateError("fit gate rejected")
+
+    monkeypatch.setattr(gates, "admitted_round", reject)
+    for failure, checkpoint in (("worker exception", None), ("fit gate rejected", b"candidate")):
+        metrics = dict(gpu_seconds=1., worker_sources={}, worker_source_sha256=inputs["source_sha256"])
+        if checkpoint is None:
+            metrics.update(error=failure, error_type="RuntimeError")
+        out = tmp_path / failure
+        with monkeypatch.context() as patch:
+            patch.setenv("XDG_STATE_HOME", str(tmp_path / (failure + "-state")))
+            patch.setattr(fit, "modal", fake_modal_worker(lambda *_: (metrics, checkpoint)))
+            result = fit.fit(out, inputs, {}, parent=None, spend_cap=10, source_files={})
+            assert result["status"] == "failed" and result["failure"] == failure
+            assert s.read_sealed(out / "training.json") == result and not (out / "latest.pt").exists()
+            assert_full_uncalibrated_hold(patch, config["round_seconds"] * fit.RATE * spend.MARGIN)
+
+
+def test_modal_tests_interrupted_pytest_keeps_full_hold(tmp_path, billing_ledger, monkeypatch):
+    from infra import modal_tests
+
+    args = SimpleNamespace(stage1_report=None, stage2_report=None, spend_cap=10)
+    monkeypatch.setattr(modal_tests, "image_for_tests", lambda _: (None, {}))
+    monkeypatch.setattr(modal_tests, "source_tree_hash", lambda _: "source")
+    rate = modal_tests.CONFIG.hourly_cost / 3600
+    for returncode, expected in ((2, 2), (-2, 130), (-9, 137), (3, 3), (0, 0), (1, 1)):
+        with monkeypatch.context() as patch:
+            patch.setenv("XDG_STATE_HOME", str(tmp_path / str(returncode)))
+            patch.setattr(modal_tests.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=returncode))
+            patch.setattr(modal_tests, "modal", fake_modal_worker(
+                lambda options: modal_tests.run_pytest(options, root=tmp_path)))
+            assert modal_tests._submit_tests(args, ["-q"]) == expected
+            if expected in (0, 1):
+                entry, = json.loads(spend.ledger_path().read_bytes())["pending"].values()
+                assert entry["complete"] and "measured" in entry
+            else:
+                assert_full_uncalibrated_hold(patch, modal_tests.TIMEOUT * rate * spend.MARGIN)
 
 
 def test_completed_hold_floor_factor_and_ceiling():
@@ -317,10 +411,10 @@ def test_overlapping_jobs_expire_independently_across_hour_boundary(billing_ledg
         with spend.reserve(30, 4) as newer:
             billing.actual += 5
             assert spend.check(30, 2) == 19
-            newer(1)
+            newer.succeeded(1)
         now += 2
         assert spend.check(30) == 16
-        older(6)
+        older.succeeded(6)
     billing.actual += 4
     assert spend.check(30) == 23
     now = 5 * spend.HOUR
@@ -344,11 +438,11 @@ def test_overlap_retains_live_reservations_even_without_a_listed_app(billing_led
         assert spend.check(20) == billing.actual + 10
         state = json.loads(path.read_text())
         assert len(state["pending"]) == 2
-        a(1)
+        a.succeeded(1)
         older.close()
         billing.actual = baseline + 5
         assert spend.check(20) == billing.actual + 8
-        b(5)
+        b.succeeded(5)
     assert spend.check(20) == billing.actual + 8
     billing.actual = baseline + 8
     with pytest.raises(spend.SpendRefused):
@@ -360,7 +454,7 @@ def test_completed_receipts_expire_and_audit_even_if_admission_is_refused(billin
     clock = 3 * spend.HOUR - 1
     monkeypatch.setattr(spend.time, "time", lambda: clock)
     with spend.reserve(10, ".672") as receipt:
-        receipt(".06")
+        receipt.succeeded(".06")
     clock += spend.RECEIPT_TTL
     assert spend.check(10) == Decimal("5.31")
     with spend.reserve(10, ".4", app_name="microvla-rl"):
@@ -595,6 +689,21 @@ def test_collection_admits_only_one_bounded_wave_before_cap_refusal(tmp_path, mo
             modal_app.collect_modal(results, "tiny:mock", jobs, shard_size=1, max_containers=2, spend_cap=cap, quiet=True)
         assert len(results.rows) == 2
     assert wave_sizes == [2]
+
+
+def test_benchmark_requires_every_episode_before_success(tmp_path, monkeypatch, fake_receipt):
+    from core import bench_rollout as bench
+    from core.rollout import make_jobs
+
+    jobs = make_jobs("libero_spatial", [0], "random:2", 0)
+    # The shard count is correct but the worker returned only one of its two jobs.
+    remote = SimpleNamespace(starmap=lambda *a, **kw: [([(jobs[0], None, None)], 1., {})])
+    monkeypatch.setattr(bench, "modal", fake_modal_worker(None))
+    monkeypatch.setattr(bench, "rollout_function", lambda *a, **kw: remote)
+    monkeypatch.setattr(bench, "reserve", lambda *a, **kw: nullcontext(fake_receipt))
+    with pytest.raises(RuntimeError, match="incomplete benchmark wave"):
+        bench.run_arm(bench.RolloutConfig(), "tiny:mock", tmp_path / "checkpoint.pt", jobs, 2, 1)
+    fake_receipt.succeeded.assert_not_called()
 
 
 @pytest.mark.parametrize("benchmark", [False, True])

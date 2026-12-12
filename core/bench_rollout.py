@@ -26,6 +26,7 @@ def run_arm(config, spec, checkpoint, jobs, shard_size, max_containers, spend_ca
         remote = rollout_function(app, MICROVLA_ROOT, checkpoint, config, max_containers=max_containers)
         with reserve(spend_cap, rollout_reservation(config, len(group)), app_name=app.name) as receipt:
             durations = []
+            pending = {job_key(spec, job) for call in group for job in call[1]}
             with modal.enable_output(), receipt.run(app):
                 assert_no_failure()
                 for outputs, seconds, renderer in remote.starmap(group, order_outputs=False):
@@ -36,10 +37,13 @@ def run_arm(config, spec, checkpoint, jobs, shard_size, max_containers, spend_ca
                         key = job_key(spec, row)
                         if key in rows:
                             raise RuntimeError(f"Duplicate rollout result for {key}")
+                        if key not in pending:
+                            raise RuntimeError(f"Unexpected rollout result for {key}")
+                        pending.remove(key)
                         rows[key] = row
-            if len(durations) != len(group):
+            if pending or len(durations) != len(group):
                 raise RuntimeError("Modal returned an incomplete benchmark wave")
-            receipt(sum(durations) * config.hourly_cost / 3600)
+            receipt.succeeded(sum(durations) * config.hourly_cost / 3600)
     if rows.keys() != {job_key(spec, job) for job in jobs}:
         raise RuntimeError("Modal returned an incomplete benchmark workload")
     return rows, time.perf_counter() - start, worker_seconds, sorted(renderers)

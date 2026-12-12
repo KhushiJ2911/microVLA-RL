@@ -71,7 +71,7 @@ def test_modal_power_reserves_before_starting_app(tmp_path, monkeypatch, admitte
         sequence.append("reserve")
         if not admitted:
             raise SpendRefused("cap reached")
-        fake_receipt.side_effect = charges.append
+        fake_receipt.succeeded.side_effect = charges.append
         yield fake_receipt
 
     @contextmanager

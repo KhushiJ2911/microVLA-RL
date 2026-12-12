@@ -223,9 +223,12 @@ def main(argv=None):
             with modal.enable_output(), receipt.run(app):
                 assert_no_failure()
                 measurements, seconds = worker.remote(settings)
-            receipt(seconds * rate)
+            comparison = pilot_comparison(measurements, pilot["gates"])
+            if measurements[-1]["weights"][PILOT_EMA].get("passed") is True:
+                receipt.succeeded(seconds * rate)
+            else:
+                receipt(seconds * rate)
 
-    comparison = pilot_comparison(measurements, pilot["gates"])
     report = dict(config=config, lineage=lineage, pool=str(POOL), gate_recording=str(GATE_DECISIONS),
                   pilot_receipt=str(PILOT_RECEIPT), flip_threshold=recap.FLIP_THRESHOLD,
                   measurements=measurements, pilot_comparison=comparison,

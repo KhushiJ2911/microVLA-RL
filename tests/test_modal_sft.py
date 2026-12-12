@@ -135,3 +135,4 @@ def test_modal_sft_checks_stop_marker_before_each_submission(tmp_path, monkeypat
     assert submissions == ([1] if after_first_fit else [])
     assert (out / "k1/latest.pt").is_file() == after_first_fit
     assert not (out / "k2/latest.pt").exists()
+    fake_receipt.succeeded.assert_not_called()
