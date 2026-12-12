@@ -3,7 +3,7 @@
 import json
 import subprocess
 import sys
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from datetime import date, datetime, timezone
 from decimal import Decimal
 import os
@@ -173,6 +173,43 @@ class ProjectBillingTests(TestCase):
             self.report.return_value = self.report.return_value.replace("0.45", "0.61")
             with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated.*" + EVAL_ID):
                 spend.check(10)
+
+    def test_suppressed_interrupt_keeps_full_hold_and_never_calibrates_partial_wave(self):
+        self.report.return_value = REPORT
+        app = SimpleNamespace(app_id=TRAIN_ID, run=lambda: suppress(KeyboardInterrupt))
+        interrupt = KeyboardInterrupt("partial wave")
+        with self.assertRaises(KeyboardInterrupt) as raised:
+            with spend.reserve(10, 4, app_name="microvla-train") as receipt, receipt.run(app):
+                receipt("0.01")
+                raise interrupt
+        self.assertIs(raised.exception, interrupt)
+        entry, = json.loads(self.ledger.read_bytes())["pending"].values()
+        self.assertFalse(entry["complete"])
+        self.assertNotIn("completed_at", entry)
+        self.assertEqual(entry["app_id"], TRAIN_ID)
+        # TRAIN_ID's bill would violate the factor if the partial cost were used.
+        self.assertEqual(spend.check(10), 6)
+
+        self.now.return_value += spend.RESERVATION_GRACE + 1
+        with patch.object(spend, "pid_exited", return_value=True), patch.object(spend, "active_apps", return_value=[]):
+            self.assertEqual(spend.check(10), 6)
+        entry, = json.loads(self.ledger.read_bytes())["pending"].values()
+        self.assertTrue(entry["complete"])
+        self.assertNotIn("measured", entry)
+        self.now.return_value += 3 * spend.HOUR
+        self.assertEqual(spend.check(10), 2)
+        self.assertNotIn(TRAIN_ID, json.loads(self.ledger.read_bytes()).get("expired_measurements", {}))
+
+    def test_interrupt_caught_inside_reserve_cannot_finalize_partial_wave(self):
+        self.report.return_value = REPORT
+        app = SimpleNamespace(app_id=TRAIN_ID, run=lambda: suppress(KeyboardInterrupt))
+        with spend.reserve(10, 4, app_name="microvla-train") as receipt:
+            with self.assertRaises(KeyboardInterrupt), receipt.run(app):
+                receipt("0.01")
+                raise KeyboardInterrupt
+        entry, = json.loads(self.ledger.read_bytes())["pending"].values()
+        self.assertFalse(entry["complete"])
+        self.assertEqual(spend.check(10), 6)
 
     def test_legacy_completion_without_measurement_keeps_full_hold(self):
         self.state.mkdir()

@@ -503,22 +503,41 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
 class Receipt:
     def __init__(self, key):
         self.key = key
+        self._run_incomplete = False
+
+    def _bind(self, app):
+        try:
+            app_id = app.app_id
+            validate_app_id(app_id)
+        except (AttributeError, ValueError) as exc:
+            raise SpendRefused("Cannot verify the running Modal app ID. Submission refused.") from exc
+        with ledger() as state:
+            entry = state["pending"][self.key]
+            if entry["complete"] or "app_id" in entry:
+                raise SpendRefused("Modal reservation already used")
+            entry["app_id"] = app_id
 
     @contextmanager
     def run(self, app):
         """Bind the running app to this reservation before submitting work."""
+        self._run_incomplete = True
+        completed = False
+        suppressed = None
         with app.run():
             try:
-                app_id = app.app_id
-                validate_app_id(app_id)
-            except (AttributeError, ValueError) as exc:
-                raise SpendRefused("Cannot verify the running Modal app ID. Submission refused.") from exc
-            with ledger() as state:
-                entry = state["pending"][self.key]
-                if entry["complete"] or "app_id" in entry:
-                    raise SpendRefused("Modal reservation already used")
-                entry["app_id"] = app_id
-            yield
+                self._bind(app)
+                yield
+                completed = True
+            except BaseException as exc:
+                suppressed = exc
+                raise
+        # Modal can suppress KeyboardInterrupt. A normal app exit alone
+        # does not establish that the wave finished.
+        if suppressed is not None:
+            raise suppressed
+        if not completed:
+            raise KeyboardInterrupt
+        self._run_incomplete = False
 
     def __call__(self, cost):
         measured = Decimal(str(cost))
@@ -562,7 +581,10 @@ def reserve(cap, estimate, *, app_name=None):
         with ledger() as state:
             del state["pending"][key]  # Never submitted.
         raise SpendRefused(f"Stage {2 if os.environ.get('MICROVLA_STAGE2_FAILURE') else 1} submission blocked by {failure}")
-    # On exception the client may have left work running. Keep the active reservation.
-    yield Receipt(key)
+    receipt = Receipt(key)
+    yield receipt
+    # A caller may catch the interruption before leaving reserve().
+    if receipt._run_incomplete:
+        return
     with ledger() as state:
         state["pending"][key].update(complete=True, completed_at=time.time())
