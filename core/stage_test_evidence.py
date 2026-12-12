@@ -94,7 +94,7 @@ def fixture_invocation():
             "collection", "evaluation", "fit", "recap-dense"),
         "test_fit_restarts_fresh_and_only_returning_journal_is_admitted": (False, True),
         "test_runner_host_fit_reconciliation": ("lost-2", "gate-1", "worker-1", "exhaust-3",
-                                                "journal-1", "pending-1", "mismatch-1"),
+                                                "journal-1", "pending-1", "teardown-1", "mismatch-1"),
         "test_host_wave_retries_only_unreturned_submissions": ("collect", "evaluate"),
         "test_collection_restart_retains_reservation_and_overruns": (False, True),
         "test_evaluation_smoke_admission_and_final_refusals": (False, True),

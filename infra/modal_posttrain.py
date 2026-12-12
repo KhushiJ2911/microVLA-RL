@@ -260,7 +260,7 @@ def load_training_result(out):
     return json.loads((out / "training.json").read_text())
 
 
-def publish_training_result(out, metadata, log, checkpoint, *, excluded=False):
+def publish_training_result(out, metadata, log, checkpoint, *, excluded=False, saved_checkpoint=None):
     with atomic_write(out / "train.log", "w") as output:
         output.write(log)
     with atomic_write(out / "training.json", "w") as output:
@@ -272,6 +272,9 @@ def publish_training_result(out, metadata, log, checkpoint, *, excluded=False):
         raise SystemExit(f"{metadata['gates']['reason']}. See {out / 'training.json'}.")
     if checkpoint is None:
         raise RuntimeError("Training returned no checkpoint")
+    if saved_checkpoint is not None:
+        (out / "latest.pt").hardlink_to(saved_checkpoint)
+        return
     with atomic_write(out / "latest.pt", "wb") as output:
         output.write(checkpoint)
 
@@ -361,6 +364,56 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
     recipe = args.mode
     state = stage_wandb.runner_state() if stage and not smoke else None
     telemetry_path = state / "fit-telemetry.json" if state is not None else None
+    rate = GPU_RATES[gpu] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
+    allocation = GPU_TIMEOUT * (MAX_ENTRIES if stage2_dense is not None else 1)
+    staging = stage2_host.staging(out) if stage2_dense is not None else out
+    if stage2_dense is not None:
+        attempt = stage2_host.number()
+        entry = ["recap-dense", protocols.manifest_sha256(dict(out=str(out), inputs=stage2_dense,
+                                                              host_attempt=attempt)), attempt]
+
+    def dense_gate(metrics, checkpoint, seconds):
+        if metrics.get("worker_source_sha256") != stage2_dense["source_sha256"]:
+            raise ValueError("Stage 2 RECAP-dense worker source differs from preflight")
+        return stage_fit_gate(out, metrics, checkpoint, seconds, args.steps)
+
+    def finish_dense(metadata, checkpoint, log, seconds, metrics, gate, receipt=None):
+        charged = fit_charge_seconds(metrics, seconds, GPU_TIMEOUT)
+        cost = charged * rate
+        if receipt is not None:
+            receipt(cost)
+        compute = dict(gpu=gpu, gpu_seconds=seconds, modal_cost=cost, worker_entries=metrics["worker_entries"],
+                       charged_seconds=charged, rollout_pack_seconds=metadata.pop("rollout_pack_seconds"))
+        telemetry = metrics.pop("_stage_metrics", {})
+        metadata.update(metrics)
+        metadata.update(gates=gate, qualifying=False, charged_seconds=charged)
+        if gate["passed"]:
+            metadata.update(checkpoint_sha256=sha256(checkpoint).hexdigest(),
+                            policy_spec=tiny_policy_spec("recap", out / "latest.pt", 1.))
+        with atomic_write(staging / "compute.json", "w") as output:
+            json.dump(compute, output, indent=2, allow_nan=False)
+            output.write("\n")
+        if telemetry_path is not None:
+            with atomic_write(telemetry_path, "w") as output:
+                json.dump(telemetry, output)
+        names = ["started.json", "compute.json", "train.log", "training.json"]
+        gate_exit = None
+        try:
+            publish_training_result(staging, metadata, log, checkpoint, saved_checkpoint=staging / "returned.pt")
+        except SystemExit as exc:
+            gate_exit = exc
+        else:
+            validate_stage2_dense(staging, locks, args.seed, stage2_dense)
+            names.append("latest.pt")
+        protocols.write_manifest(staging / "result.json", protocols.seal_manifest(
+            host_attempt=attempt, files={name: checkpoint_digest(staging / name) for name in names}))
+        stage2_host.publish(out, names)
+        if gate_exit is not None:
+            raise gate_exit
+        if receipt is not None:
+            receipt.succeeded(cost)
+        return metadata
+
     with (nullcontext() if check else output_lock(out)), stage_step(), ExitStack() as stack:
         # Recheck under the destination lock before creating packs or publishing output.
         if stage2_dense is None and out is not None and stage_exclusions.registered_output(out, trial=trial, locks=locks):
@@ -392,7 +445,22 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
                 publish_stage_fit(args, out, locks, metadata, compute, telemetry)
             print(f"Reused validated Stage 1 fit at {out}", flush=True)
             return metadata
-        staging = stage2_host.staging(out) if stage2_dense is not None else out
+        if stage2_dense is not None and (staging / "returned.json").exists():
+            from core.stage2_protocol import read_sealed
+
+            started = read_sealed(staging / "started.json")
+            saved, checkpoint = stage2_host.read_fit_return(staging, started)
+            metadata = saved["metadata"]
+            if (started["inputs"] != stage2_dense or started["host_attempt"] != attempt
+                    or started["worker_entry"] != entry or started["allocation_seconds"] != allocation
+                    or metadata["stage2_dense"] != stage2_dense or metadata["host_attempt"] != attempt
+                    or metadata["config"] != dict(config, precision=STAGE_POLICY_PRECISION, gpu_seconds_cap=GPU_TIMEOUT)
+                    or (staging != out and (out / "started.json").exists()) or (out / "training.json").exists()):
+                raise ValueError("Stage 2 RECAP-dense pending worker return changed on resume")
+            stage2_host.remember_app(started["app_id"], started["app"], started["reservation"])
+            check_dense_lineage(metadata, stage2_dense)
+            gate = dense_gate(saved["metrics"], checkpoint, saved["seconds"])
+            return finish_dense(metadata, checkpoint, saved["log"], saved["seconds"], saved["metrics"], gate)
         if stage2_dense is not None and ((out / "started.json").exists() or (staging / "started.json").exists()):
             raise ValueError("Unreconciled Stage 2 RECAP-dense worker attempt")
         if state is not None and (failed := out / "training.json").is_file():
@@ -515,45 +583,42 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
             metadata["config"] = dict(config, precision=STAGE_POLICY_PRECISION,
                                       gpu_seconds_cap=GPU_TIMEOUT) if stage else config
         if stage2_dense is not None:
-            attempt = stage2_host.number()
-            entry = ["recap-dense", protocols.manifest_sha256(dict(out=str(out), inputs=stage2_dense,
-                                                                  host_attempt=attempt)), attempt]
             settings.update(host_attempt=attempt)
             metadata.update(host_attempt=attempt)
             settings.update(stage2_dense=True, source_files=source_files, worker_entry=entry, stage2_asset_digests={
                 path.name: checkpoint_digest(path) for path in work.iterdir() if path.is_file()})
-        rate = GPU_RATES[gpu] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
         excludable_mode = args.mode if state is not None and stage2_dense is None else None
-        allocation = GPU_TIMEOUT * (MAX_ENTRIES if stage2_dense is not None else 1)
         with reserve(getattr(args, "spend_cap", DEFAULT_CAP), allocation * rate * MARGIN,
                      app_name=app.name) as receipt:
             tick = time.perf_counter()
             with (nullcontext() if quiet else modal.enable_output()), stage2_host.run(receipt, app), stage_step():
                 if stage2_dense is not None:
-                    protocols.write_manifest(staging / "started.json", protocols.seal_manifest(
+                    started = protocols.seal_manifest(
                         inputs=stage2_dense, worker_entry=entry, allocation_seconds=allocation,
-                        host_attempt=attempt, app_id=app.app_id))
+                        host_attempt=attempt, app_id=app.app_id, app=app.name, reservation=receipt.key)
+                    protocols.write_manifest(staging / "started.json", started)
                 if check:
                     setup_seconds = time.perf_counter() - tick
                     assert_no_failure()
                     result = remote.remote(settings, "grpo-check", gpu, use_rollouts, use_demos, True)
+                elif stage2_dense is not None:
+                    checkpoint, log, offline, seconds, metrics = submit_stage2_fit(
+                        remote, staging / "started.json", settings, out.name, gpu, use_rollouts, use_demos)
+                    stage2_host.save_fit_return(staging, started, metrics, checkpoint,
+                                                metadata=metadata, log=log, seconds=seconds)
+                    gate = dense_gate(metrics, checkpoint, seconds)
                 else:
-                    if stage2_dense is not None:
-                        checkpoint, log, offline, seconds, metrics = submit_stage2_fit(
-                            remote, staging / "started.json", settings, out.name, gpu, use_rollouts, use_demos)
-                    else:
-                        assert_no_failure()
-                        checkpoint, log, offline, seconds, metrics = remote.remote(
-                            settings, out.name, gpu, use_rollouts, use_demos)
-                    if stage2_dense is not None and metrics.get("worker_source_sha256") != stage2_dense["source_sha256"]:
-                        raise ValueError("Stage 2 RECAP-dense worker source differs from preflight")
+                    assert_no_failure()
+                    checkpoint, log, offline, seconds, metrics = remote.remote(
+                        settings, out.name, gpu, use_rollouts, use_demos)
                     if stage:
                         gate = stage_fit_gate(out, metrics, checkpoint, seconds, args.steps,
                                               excludable_mode=excludable_mode)
                         if gate["passed"] is False:
                             checkpoint = None
-                        metrics.update(gates=gate, qualifying=stage2_dense is None and not smoke
-                                       and args.steps > 0 and gate["passed"])
+                        metrics.update(gates=gate, qualifying=not smoke and args.steps > 0 and gate["passed"])
+            if stage2_dense is not None:
+                return finish_dense(metadata, checkpoint, log, seconds, metrics, gate, receipt)
             if check:
                 result.update(rollout_pack_bytes=metadata["rollout_pack_bytes"],
                               rollout_pack_seconds=metadata["rollout_pack_seconds"],
@@ -562,14 +627,9 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
                 receipt.succeeded(result["gpu_seconds"] * rate)
                 return result
 
-            charged = seconds
-            if stage2_dense is not None:
-                charged = metrics["charged_seconds"] = fit_charge_seconds(metrics, seconds, GPU_TIMEOUT)
-            cost = charged * rate
+            cost = seconds * rate
             receipt(cost)  # Keep any overrun even for a failed or excluded fit.
             compute = dict(gpu=gpu, gpu_seconds=seconds, modal_cost=cost)
-            if stage2_dense is not None:
-                compute.update(worker_entries=metrics["worker_entries"], charged_seconds=charged)
             if not stage:
                 metadata.update(compute)
             if args.mode == "grpo":
@@ -591,7 +651,7 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
                 with atomic_write(out / "wandb-offline.zip", "wb") as output:
                     output.write(offline)
             gate_exit = None
-            if telemetry_path is not None and (args.wandb != "disabled" or stage2_dense is not None):
+            if telemetry_path is not None and args.wandb != "disabled":
                 with atomic_write(telemetry_path, "w") as output:
                     json.dump(telemetry, output)
             try:
@@ -599,13 +659,6 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
                 publish_training_result(staging, metadata, log, checkpoint, excluded=excluded)
             except SystemExit as exc:
                 gate_exit = exc
-            if stage2_dense is not None:
-                names = ["started.json", "compute.json", "train.log", "training.json"]
-                if gate_exit is None:
-                    names.append("latest.pt")
-                protocols.write_manifest(staging / "result.json", protocols.seal_manifest(
-                    host_attempt=attempt, files={name: checkpoint_digest(staging / name) for name in names}))
-                stage2_host.publish(out, names)
             if gate_exit is None and not excluded and checkpoint is not None:
                 receipt.succeeded(cost)
     if stage and args.wandb != "disabled":

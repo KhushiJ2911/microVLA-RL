@@ -933,6 +933,31 @@ def test_final_fit_appendix_counts_all_stage2_deliveries():
                                             f"{s.DENSE_LABEL}:0": dict(fit=2)})
 
 
+def test_host_appendix_counts_imported_anchors_once_per_evaluation(tmp_path):
+    from infra import stage2_host
+
+    step = tmp_path / "final"
+    arms = [dict(arm=label) for label in ("v1", "sft:0", "sft:1", "rft:0", "rft:1")]
+    arms.append(dict(arm="trial:0", method="ppo"))
+    request = p.seal_manifest(kind="evaluate", parameters=dict(arms=arms))
+    p.write_manifest(step / "request.json", request)
+    app = dict(app_id="ap-" + "A" * 22, name="microvla-s2-final", reservation="hold")
+    with pytest.raises(spend.HostInterrupted), stage2_host.attempt_scope(step, request):
+        stage2_host.remember_app(**app)
+        stage2_host.client_error(TimeoutError("offline"))
+    interrupted = s.read_sealed(step / "host-1.json")
+    p.write_manifest(step / "host-1-stopped.json", p.seal_manifest(
+        interrupted_sha256=interrupted["sha256"], app_id=app["app_id"], state="stopped"))
+    with stage2_host.attempt_scope(step, request):
+        pass
+    p.write_manifest(step / "complete.json", p.seal_manifest(
+        request_sha256=request["sha256"], files={str(path): s.digest(path) for path in step.glob("host-*.json")}))
+    appendix = import_module("experiments.05_comparison.stage2_analysis").host_appendix(tmp_path)
+    assert appendix["host_interruptions"] == 1
+    assert appendix["host_by_method"] == {
+        method: dict(evaluate=dict(steps=1, attempts=2, interruptions=1)) for method in ("v1", "sft", "rft", "ppo")}
+
+
 def test_final_analysis_holm_family_with_one_voided_start():
     analysis = import_module("experiments.05_comparison.stage2_analysis")
     rows = []
@@ -1627,10 +1652,10 @@ def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, m
 
 @pytest.mark.parametrize("scenario,expected", [
     ("lost", 2), ("gate", 1), ("worker", 1), ("exhaust", 3),
-    ("journal", 1), ("pending", 1), ("mismatch", 1),
+    ("journal", 1), ("pending", 1), ("teardown", 1), ("mismatch", 1),
 ])
 def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage2_claims, scenario, expected):
-    from contextlib import nullcontext
+    from contextlib import contextmanager, nullcontext
     from decimal import Decimal
     from infra import modal_stage2 as fit, stage2_host
     from scripts import stage2_jobs
@@ -1693,8 +1718,16 @@ def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage
         return dict(worker_entries=1, gpu_seconds=1., worker_sources={}, worker_source_sha256="approved",
                     journal_sha256=digest, updates=[]), b"new checkpoint"
 
+    @contextmanager
+    def app_run():
+        yield
+        if scenario == "teardown":
+            assert s.read_sealed(out / "host-1/returned.json")["metrics"]["journal_sha256"]
+            assert (out / "host-1/returned.pt").read_bytes() == b"new checkpoint"
+            raise TimeoutError("disconnect")
+
     def app(name):
-        return SimpleNamespace(name=name, run=nullcontext, app_id="ap-" + str(len(calls) + 1) * 22,
+        return SimpleNamespace(name=name, run=app_run, app_id="ap-" + str(len(calls) + 1) * 22,
                                function=lambda **kwargs: lambda worker: SimpleNamespace(remote=remote))
 
     def info(*args):
@@ -1716,8 +1749,8 @@ def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage
                     stage2_jobs.main(command[3:])
                 except spend.HostInterrupted:
                     return stage2_host.INTERRUPTED_EXIT
-                except (gates.GateError, RuntimeError):
-                    assert scenario in ("worker", "gate", "pending", "mismatch")
+                except (gates.GateError, RuntimeError, TimeoutError):
+                    assert scenario in ("worker", "gate", "pending", "teardown", "mismatch")
                     return 1
                 return 0
         return SimpleNamespace(wait=wait)
@@ -1739,9 +1772,10 @@ def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage
     with runner.failure_scope("smoke"):
         with nullcontext() if scenario in ("lost", "journal") else pytest.raises(RuntimeError):
             run_step()
-        if scenario == "pending":
+        if scenario in ("pending", "teardown"):
             folder = out / "host-1"
-            assert len(reads) == fit.JOURNAL_READS and not checked and not admissions
+            before_resume = fit.JOURNAL_READS if scenario == "pending" else 0
+            assert len(reads) == before_resume and not checked and not admissions
             assert not list(step.glob("host-*.json"))
             for directory in (folder, out):
                 assert not (directory / "training.json").exists() and not (directory / "latest.pt").exists()
@@ -1752,7 +1786,7 @@ def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage
             runner.FAILURE.unlink()
             with pytest.raises(RuntimeError):
                 run_step()
-            assert len(reads) == fit.JOURNAL_READS and not admissions and not list(step.glob("host-*.json"))
+            assert len(reads) == before_resume and not admissions and not list(step.glob("host-*.json"))
             (folder / "returned.pt").write_bytes(b"new checkpoint")
             runner.FAILURE.unlink()  # Normal operator resume after the client outage.
             run_step()
@@ -1766,8 +1800,8 @@ def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage
         assert not hold["complete"] and float(hold["dollars"]) == fit.MAX_ENTRIES * s.ROUND_SECONDS * fit.RATE * fit.MARGIN
         assert s.read_sealed(step / f"host-{attempt}-stopped.json")["interrupted_sha256"] == receipt["sha256"]
         assert s.read_sealed(out / f"host-{attempt}/started.json")["worker_entry"] == list(calls[attempt - 1])
-    if scenario in ("journal", "pending", "mismatch"):
-        count = fit.JOURNAL_READS + 1 if scenario == "pending" else 2
+    if scenario in ("journal", "pending", "teardown", "mismatch"):
+        count = before_resume + 1 if scenario in ("pending", "teardown") else 2
         assert reads == [f"/{fit.journal_path(calls[0], 1)}"] * count and not checked
         receipt = s.read_sealed(out / "training.json")
         if scenario == "mismatch":
@@ -3297,6 +3331,89 @@ def test_failed_dense_payload_survives_exit_and_recovery(tmp_path, monkeypatch):
     assert uploaded == [payload]
     (step / "fit-telemetry.json").write_text("{}")
     assert stage2_jobs.dense_publication(step, metadata)[0] == payload["events"][-1:]
+
+
+def test_dense_teardown_resumes_sealed_return_without_retraining(tmp_path, monkeypatch, fake_receipt):
+    from contextlib import contextmanager, nullcontext
+    from hashlib import sha256
+    from unittest.mock import Mock
+    from core.stage_test_evidence import source_tree_hash
+    from infra import modal_app, modal_posttrain as fit, modal_sft, stage2_host
+    from methods.recap import GATE_DECISIONS, GATE_SEED
+    from scripts import stage2_jobs
+
+    step, out = tmp_path / "step", tmp_path / s.DENSE / "seed-0"
+    folder = out / "host-1"
+    monkeypatch.setattr(stage2_layout, "RUN", tmp_path)
+    monkeypatch.setenv("MICROVLA_STAGE2_STEP", "microvla-s2-dense")
+    monkeypatch.setenv("MICROVLA_STAGE2_STATE", str(step))
+    monkeypatch.setenv("MICROVLA_STAGE2_FAILURE", str(tmp_path / "failure.json"))
+    locks = dict(practice={"sha256": "a" * 64}, pools=dict(pools={"0": {"sha256": "b" * 64}}))
+    expected = dict(source_sha256=source_tree_hash(manifest={}), progress_sha256=fit.version_sha256(),
+                    pool_sha256="c" * 64, gate_recording_sha256="d" * 64,
+                    gate_decisions_sha256=sha256(b"gate").hexdigest(), demo_pack_sha256=sha256(b"demos").hexdigest())
+    args = {key: str(tmp_path / key) for key in ("base", "demos", "pool", "locks", "gate")}
+    request = p.seal_manifest(kind=s.DENSE, out=str(out), parameters=dict(args, seed=0, expected=expected))
+    gate = dict(passed=True, zero_update_bit_identical=True, label_flip_passed=False,
+                mean_abs_action_delta_vs_v1=.01, mean_abs_good_bad_action_delta=0.,
+                mean_abs_good_null_action_delta=.01, decisions=GATE_DECISIONS, noise_seed=GATE_SEED)
+    metrics = dict(worker_source_sha256=expected["source_sha256"], worker_entries=2, completed_steps=400,
+                   gates=gate, _stage_metrics=dict(events=[dict(step=1)]))
+    remote = Mock(return_value=(b"checkpoint", "worker log", None, 3., metrics))
+    fake_receipt.key = "original"
+    reserve = Mock(return_value=nullcontext(fake_receipt))
+
+    @contextmanager
+    def disconnect():
+        yield
+        saved = s.read_sealed(folder / "returned.json")
+        assert saved["started_sha256"] == s.read_sealed(folder / "started.json")["sha256"]
+        assert saved["metrics"] == metrics and (folder / "returned.pt").read_bytes() == b"checkpoint"
+        raise TimeoutError("disconnect")
+
+    app = SimpleNamespace(name="microvla-s2-dense", app_id="ap-" + "A" * 22, run=disconnect,
+                          function=lambda **_: lambda _: SimpleNamespace(remote=remote))
+    image = Mock()
+    image.add_local_file.return_value = image.apt_install.return_value = image.add_local_python_source.return_value = image
+    monkeypatch.setattr(modal_app, "import_modal", lambda: SimpleNamespace(App=lambda _: app, enable_output=nullcontext))
+    monkeypatch.setattr(modal_sft, "training_image", lambda *a, **kw: image)
+    monkeypatch.setattr(fit, "reserve", reserve)
+    monkeypatch.setattr(p, "read_stage_locks", lambda _: locks)
+    monkeypatch.setattr(fit, "read_tiny", lambda _: ({}, p.V1_SHA256))
+    monkeypatch.setattr(modal_app, "slim_weights", lambda _: {})
+    monkeypatch.setattr(fit, "stage_demo_ids", lambda *_: ([1], "content"))
+    monkeypatch.setattr(fit, "read_stage_pool", lambda *a, **kw: ([], expected["pool_sha256"], {}))
+    monkeypatch.setattr(fit, "stage_recording", lambda *_: ([], dict(sha256=expected["gate_recording_sha256"])))
+    monkeypatch.setattr(fit, "pack_gate_decisions", lambda _, path: path.write_bytes(b"gate"))
+    monkeypatch.setattr(fit, "build_rollout_pack", lambda *a, **kw: dict(kept_decisions=1))
+    monkeypatch.setattr(fit, "pack_subset", lambda *a, **kw: a[3].write_bytes(b"demos"))
+    publish = Mock()
+    monkeypatch.setattr(stage2_jobs, "publish", publish)
+
+    def run():
+        with stage2_host.attempt_scope(step, request):
+            stage2_jobs.execute(s.DENSE, out, request["parameters"], 1, 1, source_files={})
+
+    with pytest.raises(TimeoutError, match="disconnect"):
+        run()
+    assert not (out / "training.json").exists() and not list(step.glob("host-*.json"))
+    spend.stage_failure_path().unlink()
+    (folder / "returned.pt").write_bytes(b"changed")
+    with pytest.raises(gates.GateError, match="pending worker return changed"):
+        run()
+    assert not (out / "latest.pt").exists()
+    spend.stage_failure_path().unlink()
+    (folder / "returned.pt").write_bytes(b"checkpoint")
+    run()
+    remote.assert_called_once()
+    reserve.assert_called_once()
+    fake_receipt.succeeded.assert_not_called()
+    assert s.read_sealed(step / "host-1.json")["apps"] == [
+        dict(name=app.name, app_id=app.app_id, reservation="original")]
+    assert (out / "latest.pt").read_bytes() == b"checkpoint" and (out / "train.log").read_text() == "worker log"
+    assert fit.validate_stage2_dense(out, locks, 0, expected)[2:] == (gate, 2)
+    assert json.loads((out / "compute.json").read_bytes())["charged_seconds"] == fit.GPU_TIMEOUT + 3.
+    assert publish.call_args.args[1][0] == dict(step=1)
 
 
 def test_dense_uses_pinned_recipe_and_records_nonqualifying_gates(tmp_path, monkeypatch):

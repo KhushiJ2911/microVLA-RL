@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import wraps
+from hashlib import sha256
 import json
 from pathlib import Path
 import socket
@@ -42,6 +43,34 @@ def publish(out, names):
     if folder != out:
         for name in names:
             (out / name).hardlink_to(folder / name)
+
+
+def save_fit_return(folder, started, metrics, checkpoint, **fields):
+    """Commit the return before leaving the app. The seal comes last."""
+    from core import protocols as p
+    from core.common import atomic_write
+
+    digest = None
+    if checkpoint is not None:
+        digest = sha256(checkpoint).hexdigest()
+        with atomic_write(folder / "returned.pt", "wb", overwrite=False) as output:
+            output.write(checkpoint)
+    record = p.seal_manifest(started_sha256=started["sha256"], metrics=metrics, checkpoint_sha256=digest, **fields)
+    with atomic_write(folder / "returned.json", "wb", overwrite=False) as output:
+        output.write(p.manifest_bytes(record))
+
+
+def read_fit_return(folder, started):
+    from core import stage2_protocol as s
+    from core.stage2_evidence import GateError
+
+    saved = s.read_sealed(folder / "returned.json")
+    path = folder / "returned.pt"
+    checkpoint = path.read_bytes() if path.exists() else None
+    digest = sha256(checkpoint).hexdigest() if checkpoint is not None else None
+    if saved["started_sha256"] != started["sha256"] or saved["checkpoint_sha256"] != digest:
+        raise GateError("Stage 2 pending worker return changed on resume")
+    return saved, checkpoint
 
 
 class WorkerError(RuntimeError):
