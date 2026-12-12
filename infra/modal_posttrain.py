@@ -19,7 +19,7 @@ from zipfile import ZipFile
 import torch
 
 from core import protocols
-from core.common import DEMO_CACHE, MICROVLA_ROOT, atomic_write
+from core.common import DEMO_CACHE, MICROVLA_ROOT, atomic_write, stage2_worker_entries
 from core import stage_wandb
 from core.policies import checkpoint_digest, read_tiny, tiny_policy_spec
 from core.replay import RolloutReplay, demo_ids
@@ -194,7 +194,9 @@ def _train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check, *, metric
                for name, expected in settings["stage2_asset_digests"].items()):
             raise ValueError("Stage 2 RECAP-dense worker input digest mismatch")
     log = StringIO()
-    with TemporaryDirectory(prefix="modal-posttrain-") as folder:
+    prefix = (f"stage2-dense-entry-{stage2_worker_entries(metrics)}-"
+              if settings.get("stage2_dense") else "modal-posttrain-")
+    with TemporaryDirectory(prefix=prefix) as folder:
         work = Path(folder)
         rollouts, demos = work / "rollouts", work / "demos"
         if has_rollouts:
@@ -307,7 +309,8 @@ def stage_fit_gate(out, metrics, checkpoint, seconds, steps, *, excludable_mode=
 
 def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, source_files=None):
     from core import stage_evidence, stage_exclusions
-    from infra.modal_app import import_modal, slim_weights, stage2_dense_worker, submit_stage2_fit
+    from infra.modal_app import (MAX_ENTRIES, fit_charge_seconds, import_modal, slim_weights,
+                                 stage2_dense_worker, submit_stage2_fit)
 
     from infra.modal_sft import CPU, CPU_RATE, GPU_RATES, MEMORY_MIB, MEMORY_RATE, training_image, wandb_secrets
 
@@ -484,8 +487,9 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
             image = image.add_local_file(demo_pack, str(REMOTE_DATA / "demos.npz"), copy=False)
         app = modal.App(stage_app_name("microvla-posttrain"))
         worker = stage2_dense_worker if stage2_dense is not None else train_on_gpu
+        delivery = dict(retries=0, single_use_containers=True, max_containers=1) if stage2_dense is not None else {}
         remote = app.function(image=image, gpu=gpu, cpu=CPU, memory=MEMORY_MIB, timeout=GPU_TIMEOUT,
-                              secrets=[] if stage else wandb_secrets(args.wandb), serialized=True)(worker)
+                              secrets=[] if stage else wandb_secrets(args.wandb), serialized=True, **delivery)(worker)
         settings = dict(mode="grpo", seed=args.seed, wandb="disabled") if check else {
             key: getattr(args, key) for key in (
             "mode", "steps", "lr", "batch_size", "ema", "freeze", "demo_frac", "seed", "save_every", "wandb", "group")}
@@ -511,13 +515,14 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
                 path.name: checkpoint_digest(path) for path in work.iterdir() if path.is_file()})
         rate = GPU_RATES[gpu] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
         excludable_mode = args.mode if state is not None and stage2_dense is None else None
-        with reserve(getattr(args, "spend_cap", DEFAULT_CAP), GPU_TIMEOUT * rate * MARGIN,
+        allocation = GPU_TIMEOUT * (MAX_ENTRIES if stage2_dense is not None else 1)
+        with reserve(getattr(args, "spend_cap", DEFAULT_CAP), allocation * rate * MARGIN,
                      app_name=app.name) as receipt:
             tick = time.perf_counter()
             with (nullcontext() if quiet else modal.enable_output()), receipt.run(app), stage_step():
                 if stage2_dense is not None:
                     protocols.write_manifest(out / "started.json", protocols.seal_manifest(
-                        inputs=stage2_dense, worker_entry=entry, allocation_seconds=GPU_TIMEOUT))
+                        inputs=stage2_dense, worker_entry=entry, allocation_seconds=allocation))
                 if check:
                     setup_seconds = time.perf_counter() - tick
                     assert_no_failure()
@@ -547,9 +552,14 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
                 receipt.succeeded(result["gpu_seconds"] * rate)
                 return result
 
-            cost = seconds * rate
+            charged = seconds
+            if stage2_dense is not None:
+                charged = metrics["charged_seconds"] = fit_charge_seconds(metrics, seconds, GPU_TIMEOUT)
+            cost = charged * rate
             receipt(cost)  # Keep any overrun even for a failed or excluded fit.
             compute = dict(gpu=gpu, gpu_seconds=seconds, modal_cost=cost)
+            if stage2_dense is not None:
+                compute.update(worker_entries=metrics["worker_entries"], charged_seconds=charged)
             if not stage:
                 metadata.update(compute)
             if args.mode == "grpo":
@@ -606,6 +616,7 @@ def validate_stage2_dense(out, locks, seed, expected):
     digest = checkpoint_digest(checkpoint)
     training, training_sha = stage_evidence.read_training(checkpoint, digest)
     metadata = load_training_result(out)
+    entries = stage2_worker_entries(metadata)
     gates = training["gates"]
     if (metadata.get("stage2_dense") != expected
             or metadata.get("worker_source_sha256") != expected["source_sha256"]
@@ -617,7 +628,7 @@ def validate_stage2_dense(out, locks, seed, expected):
             or training["selection_sha256"] is not None):
         raise ValueError("Stage 2 RECAP-dense fit does not match its descriptive recipe")
     check_dense_lineage(training, expected)
-    return digest, training_sha, gates
+    return digest, training_sha, gates, entries
 
 
 def run_modal_dsrl(args, *, quiet=False):

@@ -79,7 +79,7 @@ def dense_publication(state, metadata):
 
 
 def upload_saved(root):
-    from infra.modal_stage2 import recover_zero_timing, saved_events
+    from infra.modal_stage2 import interrupted_journal, recover_zero_timing
 
     fits = root / "fits"
     incomplete = []
@@ -109,9 +109,12 @@ def upload_saved(root):
                 if config.get("round") == 0:
                     evidence = recover_zero_timing(out, start)
                     metrics = dict(error_type="interrupted", zero_seconds=evidence["zero_seconds"],
+                                   journal_entry=evidence["journal_entry"],
                                    reserved_worker_seconds=evidence["reserved_worker_seconds"])
                 else:
-                    metrics = dict(error_type="interrupted", updates=saved_events(start))
+                    record = interrupted_journal(start)
+                    metrics = dict(error_type="interrupted", journal_entry=record["worker_entries"],
+                                   updates=record["updates"])
             except GateError as exc:
                 incomplete.append(f"{out} — {exc}")
                 continue
@@ -247,6 +250,7 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
         values.update(flatten(report["ppo_rate"], "ppo-dense_vs_ppo/"))
         values.update(flatten(report["deployment"], "deployment/"))
         values.update(flatten(report["online_gpu_seconds"], "gpu_seconds/"))
+        values.update(flatten(report["fit_appendix"], "fit_appendix/"))
         for contrast in report["comparisons"]:
             key = f"{contrast['method_label']}_vs_{contrast['comparator_label']}/"
             values.update(flatten(contrast, key))

@@ -45,6 +45,16 @@ def analyze(rows, expected, *, replicates=shared.BOOTSTRAP_REPLICATES):
                                                    for arm, metrics in shared.descriptive_statistics(valid).items()})
 
 
+def fit_appendix(admission):
+    entries = {s.display_arm(label): counts for label, counts in admission["pilot_worker_entries"].items()}
+    for arm in admission["arms"]:
+        if arm.get("method") in (*s.METHODS, s.DENSE):
+            entries[s.display_arm(arm["arm"])] = arm["worker_entries"]
+    counts = [count for rounds in entries.values() for count in rounds.values()]
+    return dict(worker_entries=entries, fits=len(counts), redelivered_fits=sum(n > 1 for n in counts),
+                redeliveries=sum(n - 1 for n in counts))
+
+
 def report(final, lock, admission):
     summary = s.read_sealed(final / "summary.json")
     run = json.loads((final / "run-id.json").read_bytes())
@@ -91,6 +101,7 @@ def report(final, lock, admission):
                            ppo_rate=admission["ppo_rate"],
                            admission_sha256=admission["sha256"], voided_by_task=summary["voided_by_task"],
                            deployment=summary["deployment"],
+                           fit_appendix=fit_appendix(admission),
                            online_gpu_seconds={label: arm["gpu_seconds"] for label, arm in arms.items()
                                                if "gpu_seconds" in arm},
                            video_audit=stage_audit.audit_report(

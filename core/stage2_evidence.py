@@ -4,6 +4,7 @@ from math import fsum, isfinite
 from pathlib import Path
 
 from core import protocols as p, stage2_protocol as s, stage_evidence
+from core.common import stage2_worker_entries
 
 
 class GateError(ValueError):
@@ -164,6 +165,10 @@ def admitted_round(receipt, expected, *, parent=None):
     if receipt.get("inputs") != expected or receipt.get("status") != "admitted":
         raise GateError("Stage 2 fit receipt is uncommitted, failed or has changed inputs")
     config, metrics = expected["config"], receipt["metrics"]
+    try:
+        stage2_worker_entries(metrics)
+    except ValueError as exc:
+        raise GateError(str(exc)) from exc
     if (not stage_evidence.is_digest(expected.get("source_sha256"))
             or metrics.get("worker_source_sha256") != expected["source_sha256"]):
         raise GateError("Stage 2 fit source differs from the approved worker source")

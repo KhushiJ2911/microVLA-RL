@@ -76,7 +76,7 @@ def test_grpo_binary_groups_and_full_draw_across_passes():
 
 
 def budget(**updates):
-    return dict(dict(attempted_steps=200, accepted_steps=200, gpu_seconds=1799., gpu="L4",
+    return dict(dict(attempted_steps=200, accepted_steps=200, gpu_seconds=1799., gpu="L4", worker_entries=1,
                      rollout_draws=9600, demo_draws=3200, stop_reason="complete"), **updates)
 
 
@@ -173,6 +173,9 @@ def test_dense_admission_checks_scoring_siblings_and_charged_shaping():
                                   checkpoint_sha256=sha), expected)
 
     admit()
+    for count in (None, True, 0, 4):
+        with pytest.raises(gates.GateError, match="worker entry count"):
+            admit(worker_entries=count)
     with pytest.raises(gates.GateError, match="approved worker source"):
         admit(worker_source_sha256="b" * 64)
     for change in (dict(reward_mode="sparse", brier=.5), dict(progress_sha256=sha), dict(mse=3.),
@@ -202,7 +205,7 @@ def test_kl_rollback_discards_candidate_and_fit_never_publishes(tmp_path, monkey
     diagnostics, stop = optimizer_candidate(optimizer, list(model.parameters()), .02, lambda: {"kl": .021})
     assert diagnostics["kl"] == .021 and stop == "kl_overshoot"
     assert weights_hash(model) == before and torch.equal(model.weight, ema)
-    metrics = budget(accepted_steps=5, attempted_steps=6, stop_reason=stop)
+    metrics = budget(accepted_steps=5, attempted_steps=6, stop_reason=stop, worker_entries=2)
     metrics["error"] = "KL rejection and short fit"
 
     class Remote:
@@ -236,6 +239,10 @@ def test_kl_rollback_discards_candidate_and_fit_never_publishes(tmp_path, monkey
     out = tmp_path / "fit"
     receipt = fit_module.fit(out, inputs, {}, parent=None, spend_cap=1, source_files={})
     assert receipt["status"] == "failed" and receipt["checkpoint_sha256"] is None
+    assert receipt["metrics"]["worker_entries"] == 2
+    assert receipt["metrics"]["charged_seconds"] == s.ROUND_SECONDS + metrics["gpu_seconds"]
+    assert fit_module.fit(out, inputs, {}, parent=None, spend_cap=1, source_files={}) == receipt
+    fake_receipt.assert_called_once_with(receipt["metrics"]["charged_seconds"] * fit_module.RATE)
     assert s.read_sealed(out / "training.json") == receipt
     assert not (out / "latest.pt").exists()
     fake_receipt.succeeded.assert_not_called()
@@ -481,7 +488,7 @@ def stage2_claims(monkeypatch):
     return calls
 
 
-@pytest.mark.parametrize("kind", ["collection", "evaluation"])
+@pytest.mark.parametrize("kind", ["collection", "evaluation", "fit", "recap-dense"])
 def test_stage2_bounded_restarts_are_scoped_to_submission_and_run(stage2_claims, kind):
     from infra.modal_app import claim_stage2_entry
 
@@ -535,13 +542,12 @@ def test_stage2_interruption_during_source_verification_consumes_entry(monkeypat
         "fit": lambda: modal_stage2.fit_worker({}, 120, {}, key),
         "recap-dense": lambda: modal_app.stage2_dense_worker(dense, "dense", "L4", False, False),
     }[kind]
-    restartable = kind in ("collection", "evaluation")
-    for _ in range(modal_app.MAX_ENTRIES if restartable else 1):
+    for _ in range(modal_app.MAX_ENTRIES):
         with pytest.raises(Preempted):
             invoke()
         assert events[:2] == ["pin", "claim"] and events[-1] == "verify"
         events.clear()
-    with pytest.raises(RuntimeError, match="exceeds 3 entries" if restartable else "Unsafe Stage 2 fit re-entry"):
+    with pytest.raises(RuntimeError, match="exceeds 3 entries"):
         invoke()
     assert events == ["pin", "claim"]
 
@@ -908,6 +914,18 @@ def test_final_pairing_checks_noise_and_hashes_across_all_46_arms():
     assert stage_void_reasons(rows) == ["settled_obs_sha256", "noise_sha256"]
 
 
+def test_final_fit_appendix_counts_all_stage2_deliveries():
+    analysis = import_module("experiments.05_comparison.stage2_analysis")
+    pilot = {"ppo:zero": dict(round0=1), "ppo-100-1e-06": dict(round1=2, round2=1)}
+    arms = [dict(arm="v1"), dict(arm="sft:0"), dict(arm="rft:0"),
+            dict(arm="ppo:0", method="ppo", worker_entries=dict(round1=1, round2=3)),
+            dict(arm="recap-dense:0", method=s.DENSE, worker_entries=dict(fit=2))]
+    appendix = analysis.fit_appendix(dict(arms=arms, pilot_worker_entries=pilot))
+    assert appendix == dict(fits=6, redelivered_fits=3, redeliveries=4,
+                            worker_entries={**pilot, "ppo:0": dict(round1=1, round2=3),
+                                            f"{s.DENSE_LABEL}:0": dict(fit=2)})
+
+
 def test_final_analysis_holm_family_with_one_voided_start():
     analysis = import_module("experiments.05_comparison.stage2_analysis")
     rows = []
@@ -1242,62 +1260,169 @@ def test_runner_generated_practice_request_reaches_dispatcher(tmp_path, monkeypa
     assert published == [["v1-euler", "v1-flow-sde"]]
 
 
-def test_fit_worker_reentry_stops_before_second_training(tmp_path, monkeypatch, stage2_claims):
-    from infra import modal_stage2
+@pytest.fixture
+def fit_volume(tmp_path, monkeypatch):
+    from infra import modal_stage2 as fit
+
+    root = tmp_path / "journal"
+    root.mkdir()
+    files = {}
+
+    def commit():
+        files.update({"/" + str(path.relative_to(root)): path.read_bytes() for path in root.glob("*/*.json")})
+
+    monkeypatch.setattr(fit, "JOURNAL_ROOT", root)
+    monkeypatch.setattr(fit, "JOURNALS", SimpleNamespace(
+        commit=commit, read_file=lambda name: [files[name]],
+        listdir=lambda folder: [SimpleNamespace(path=name) for name in files if name.startswith(folder + "/")]))
+    return files
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_fit_restarts_fresh_and_only_returning_journal_is_admitted(
+        tmp_path, monkeypatch, stage2_claims, fit_volume, fake_receipt, stale):
+    from contextlib import nullcontext
+    from infra import modal_stage2 as fit
     from methods import stage2_online
 
-    calls = []
+    class Preempted(BaseException):
+        pass
 
-    def train(inputs, assets, output, started, limit, metrics, *, record_event, record_phase):
-        assert record_phase is None
-        calls.append(1)
-        record_event({"step": 1, "loss": 1.})
-        output.write_bytes(b"checkpoint")
+    clock = SimpleNamespace(now=0.)
+    paths, submissions, reservations = [], [], []
+    config = s.fit_config("grpo", s.PILOT, s.RATES[0], 1)
+    inputs = dict(source_sha256="approved", config=config, behavior_sha256=p.V1_SHA256, actor_sha256=p.V1_SHA256,
+                  recording=dict(behavior_sha256=p.V1_SHA256, producer="v1", sampler="flow-sde", shard_order=["b", "a"]))
+    original = p.manifest_bytes(inputs)
+    out = tmp_path / "round-1"
 
-    commits = []
-    monkeypatch.setattr(modal_stage2, "JOURNAL_ROOT", tmp_path)
-    monkeypatch.setattr(modal_stage2, "JOURNALS", SimpleNamespace(
-        commit=lambda: commits.append(s.read_sealed(tmp_path / "fixture.json"))))
-    monkeypatch.setattr(modal_stage2, "worker_sources", lambda: {})
-    monkeypatch.setattr(modal_stage2, "approved_worker_sources", lambda _: {})
-    monkeypatch.setattr(modal_stage2, "verify_worker_source", lambda _: "approved")
-    monkeypatch.setattr(modal_stage2, "pin_stage2_cpu_env", lambda: None)
-    monkeypatch.setattr(modal_stage2, "stage2_cpu_runtime", lambda: {})
+    def train(request, assets, output, started, limit, metrics, *, record_event, record_phase):
+        entry = len(paths) + 1
+        assert record_phase is None and p.manifest_bytes(request) == original
+        assert started == clock.now - 1 and limit == s.ROUND_SECONDS  # Initial journal commit.
+        assert not output.exists() and output not in paths and f"entry-{entry}-" in output.parent.name
+        assert metrics["worker_entries"] == entry and metrics["journal_commits"] == 1
+        assert "updates" not in metrics
+        paths.append(output)
+        clock.now += 1700 if entry < 3 else 10
+        event = dict(step=1, accepted=True, loss=float(entry))
+        record_event(event)
+        metrics["updates"] = [event]
+        output.write_bytes(f"checkpoint-{entry}".encode())
+        if entry == 1:
+            raise Preempted
+
+    commit = fit.JOURNALS.commit
+
+    def interrupt_after_commit():
+        clock.now += 1
+        commit()
+        if len(fit_volume) == 2 and any(json.loads(data)["complete"] for data in fit_volume.values()):
+            raise Preempted  # Even a completed journal cannot substitute for a return.
+
+    def remote(*args):
+        submissions.append(args)
+        for _ in range(2):
+            with pytest.raises(Preempted):
+                fit.fit_worker(*args)
+        result = fit.fit_worker(*args)
+        if stale:
+            prefix = f"/{args[-1][1]}/"
+            fit_volume[prefix + "entry-3.json"] = fit_volume[prefix + "entry-2.json"]
+        return result
+
+    def function(**options):
+        assert options["retries"] == 0 and options["single_use_containers"] and options["max_containers"] == 1
+        assert options["timeout"] == s.ROUND_SECONDS
+        return lambda _: SimpleNamespace(remote=remote)
+
+    def reserve(cap, estimate, **kwargs):
+        reservations.append(estimate)
+        return nullcontext(fake_receipt)
+
+    app = SimpleNamespace(name="fixture", run=nullcontext, function=function)
+    monkeypatch.setattr(fit, "modal", SimpleNamespace(App=lambda _: app, enable_output=nullcontext))
+    monkeypatch.setattr(fit, "reserve", reserve)
+    monkeypatch.setattr(fit, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+    monkeypatch.setattr(fit.JOURNALS, "commit", interrupt_after_commit)
+    monkeypatch.setattr(fit, "worker_sources", dict)
+    monkeypatch.setattr(fit, "approved_worker_sources", lambda _: {})
+    monkeypatch.setattr(fit, "training_image_for", lambda *_: None)
+    monkeypatch.setattr(fit, "verify_worker_source", lambda _: "approved")
+    monkeypatch.setattr(fit, "pin_stage2_cpu_env", lambda: None)
+    monkeypatch.setattr(fit, "stage2_cpu_runtime", dict)
     monkeypatch.setattr(stage2_online, "train_round", train)
-    key = ("fit", "fixture")
-    metrics, data = modal_stage2.fit_worker(dict(source_sha256="approved", config={"round": 1}), 120, {}, key)
-    assert data == b"checkpoint" and metrics["worker_source_sha256"] == "approved"
-    assert metrics["worker_entries"] == 1
-    assert metrics["journal_commits"] == 3 and 0 < metrics["journal_seconds"] <= metrics["gpu_seconds"]
-    with pytest.raises(RuntimeError, match="reservation stays charged"):
-        modal_stage2.fit_worker({}, 120, {}, key)
-    assert calls == [1] and [record["complete"] for record in commits] == [False, False, True]
-    assert commits[1]["updates"] == [dict(step=1, loss=1.)]
+    monkeypatch.setattr(gates, "admitted_round", lambda *args, **kwargs: None)
+    receipt = fit.fit(out, inputs, {}, parent=None, spend_cap=10, source_files={})
+    assert receipt == s.read_sealed(out / "training.json") and len(submissions) == 1
+    metrics = receipt["metrics"]
+    assert metrics["worker_entries"] == 3 and metrics["journal_commits"] == 3
+    assert metrics["journal_seconds"] == 3
+    assert metrics["gpu_seconds"] == metrics["cumulative_gpu_seconds"] == 13
+    assert metrics["charged_seconds"] == 2 * s.ROUND_SECONDS + 13
+    started = s.read_sealed(out / "started.json")
+    assert started["allocation_seconds"] == 3 * s.ROUND_SECONDS
+    assert reservations == [3 * s.ROUND_SECONDS * fit.RATE * fit.MARGIN]
+    if stale:
+        assert receipt["status"] == "failed" and "Incomplete Stage 2 update journal" in receipt["failure"]
+        assert not (out / "latest.pt").exists()
+        fake_receipt.succeeded.assert_not_called()
+        return
+    assert receipt["status"] == "admitted" and (out / "latest.pt").read_bytes() == b"checkpoint-3"
+    fake_receipt.succeeded.assert_called_once_with(metrics["charged_seconds"] * fit.RATE)
+    names = [f"/{started['worker_entry'][1]}/entry-{n}.json" for n in (1, 2, 3)]
+    records = [json.loads(fit_volume[name]) for name in names]
+    assert [record["complete"] for record in records] == [False, True, True]
+    assert [record["updates"][0]["loss"] for record in records] == [1., 2., 3.]
+    assert metrics["journal_sha256"] == records[2]["sha256"]
+    with pytest.raises(gates.GateError, match="disagrees"):
+        fit.verify_returned_journal(started, dict(metrics, updates=records[1]["updates"]))
+    del fit_volume[names[2]]
+    with pytest.raises(gates.GateError, match="Incomplete"):
+        fit.verify_returned_journal(started, metrics)
+    with pytest.raises(RuntimeError, match="exceeds 3 entries"):
+        fit.fit_worker(*submissions[0])
 
 
-def test_dense_fit_reentry_refused_before_training(monkeypatch, stage2_claims):
+def test_dense_fit_restarts_without_partial_checkpoint(monkeypatch, stage2_claims):
     from core import stage_test_evidence
     from infra import modal_app, modal_posttrain
     from scripts import posttrain
 
+    class Preempted(BaseException):
+        pass
+
+    paths = []
+
     def fail_gate(args):
+        assert args.seed == 0 and not args.resume and not args.out.exists()
+        assert f"entry-{len(paths) + 1}-" in args.out.parent.name
+        paths.append(args.out)
+        if len(paths) == 1:
+            args.out.mkdir()
+            (args.out / "latest.pt").write_bytes(b"partial")
+            raise Preempted
         raise posttrain.GateFailure(args.out, "fixture", {}, 0)
 
     monkeypatch.setattr(modal_app, "pin_stage2_cpu_env", lambda: None)
     monkeypatch.setattr(stage_test_evidence, "verify_worker_source", lambda _: "source")
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "L4")
     monkeypatch.setattr(posttrain, "train", fail_gate)
-    settings = dict(mode="recap-dense", stage2_dense=True, source_files={}, stage2_asset_digests={},
+    settings = dict(mode="recap-dense", seed=0, stage2_dense=True, source_files={}, stage2_asset_digests={},
                     worker_entry=["recap-dense", "fixture"])
     with pytest.raises(ValueError, match="requires a claimed worker entry"):
         modal_posttrain.train_on_gpu(settings, "dense", "L4", False, False)
-    result = modal_app.stage2_dense_worker(settings, "dense", "L4", False, False)
-    assert result[-1]["worker_entries"] == 1 and result[-1]["worker_source_sha256"] == "source"
-    with pytest.raises(RuntimeError, match="Unsafe Stage 2 fit re-entry"):
+    with pytest.raises(Preempted):
         modal_app.stage2_dense_worker(settings, "dense", "L4", False, False)
+    result = modal_app.stage2_dense_worker(settings, "dense", "L4", False, False)
+    assert result[0] is None and len(set(paths)) == 2
+    assert result[-1]["worker_entries"] == 2 and result[-1]["worker_source_sha256"] == "source"
+    assert modal_app.fit_charge_seconds(result[-1], result[3], 3600) == 3600 + result[3]
+    with pytest.raises(ValueError, match="fit duration"):
+        modal_app.fit_charge_seconds(result[-1], -1, 3600)
 
 
-def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monkeypatch, fake_receipt):
+def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monkeypatch, fake_receipt, fit_volume):
     from contextlib import nullcontext
     from infra import modal_stage2 as fit
     from methods import stage2_online
@@ -1305,13 +1430,7 @@ def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monk
     class WorkerKilled(BaseException):
         pass
 
-    volume, submissions = {}, []
-    root = tmp_path / "journal"
-    root.mkdir()
-    monkeypatch.setattr(fit, "JOURNAL_ROOT", root)
-    monkeypatch.setattr(fit, "JOURNALS", SimpleNamespace(
-        commit=lambda: volume.update({"/" + file.name: file.read_bytes() for file in root.glob("*.json")}),
-        read_file=lambda name: [volume[name]]))
+    submissions = []
     monkeypatch.setattr(fit, "claim_stage2_entry", lambda _: 1)
     monkeypatch.setattr(fit, "verify_worker_source", lambda _: "source")
     monkeypatch.setattr(fit, "worker_sources", dict)
@@ -1347,7 +1466,8 @@ def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monk
     with pytest.raises(TimeoutError):
         fit.fit(out, inputs, {}, parent=None, spend_cap=10, source_files={})
     evidence = s.read_sealed(out / "zero-interruption.json")
-    assert evidence["last_phase"] == "singleton_replay" and evidence["reserved_worker_seconds"] == 120
+    assert evidence["last_phase"] == "singleton_replay" and evidence["journal_entry"] == 1
+    assert evidence["reserved_worker_seconds"] == 3 * 120
     assert set(evidence["zero_seconds"]) == {"setup", "shard_verification"}
     assert all(seconds > 0 for seconds in evidence["zero_seconds"].values())
     assert evidence["started_sha256"] == s.read_sealed(out / "started.json")["sha256"]
@@ -1355,21 +1475,16 @@ def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monk
     with pytest.raises(gates.GateError, match="full allowance stays charged"):
         fit.fit(out, inputs, {}, parent=None, spend_cap=10, source_files={})
     assert len(submissions) == 1
-    volume[next(iter(volume))] = b"{}"
+    fit_volume[next(iter(fit_volume))] = b"{}"
     with pytest.raises(gates.GateError, match="Incomplete Stage 2 update journal"):
         fit.recover_zero_timing(out, s.read_sealed(out / "started.json"))
 
 
-def test_durable_fit_journal_recovers_without_dict_and_reports_gaps(tmp_path, monkeypatch, capsys):
+def test_durable_fit_journal_recovers_without_dict_and_reports_gaps(tmp_path, monkeypatch, capsys, fit_volume):
     from infra import modal_app, modal_stage2
     from scripts import stage2_jobs
 
-    volume = {}
     monkeypatch.setattr(modal_app, "stage2_attempts", lambda **kw: pytest.fail("expired Dict read"))
-    monkeypatch.setattr(modal_stage2, "JOURNAL_ROOT", tmp_path)
-    monkeypatch.setattr(modal_stage2, "JOURNALS", SimpleNamespace(
-        commit=lambda: volume.update({"/fixture.json": (tmp_path / "fixture.json").read_bytes()}),
-        read_file=lambda path: [volume[path]]))
     key = ["fit", "fixture"]
     config = dict(max_attempts=3)
     start = p.seal_manifest(worker_entry=key, inputs=dict(config=config))
@@ -1378,12 +1493,13 @@ def test_durable_fit_journal_recovers_without_dict_and_reports_gaps(tmp_path, mo
     with pytest.raises(gates.GateError, match="Incomplete Stage 2 update journal"):
         stage2_jobs.upload_saved(tmp_path)
     events = [dict(step=1, loss=.5), dict(step=2, loss=.2)]
-    modal_stage2.commit_events(key, events)
-    assert modal_stage2.saved_events(start) == events
+    modal_stage2.commit_events(key, 1, [dict(step=1, loss=.01)], complete=True)
+    modal_stage2.commit_events(key, 2, events)
+    assert modal_stage2.interrupted_journal(start)["updates"] == events
     assert "Recovered 2 acknowledged updates" in capsys.readouterr().err
-    modal_stage2.commit_events(key, [events[1]])
+    modal_stage2.commit_events(key, 2, [events[1]])
     with pytest.raises(gates.GateError, match="Incomplete Stage 2 update journal"):
-        modal_stage2.saved_events(start)
+        modal_stage2.interrupted_journal(start)
 
 
 def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, monkeypatch, fake_receipt):
@@ -2257,12 +2373,14 @@ def test_wandb_endpoints_freeze_table_and_interrupted_replay(tmp_path, monkeypat
     config = s.fit_config("grpo", 100, s.RATES[0], 1)
     p.write_manifest(out / "started.json", p.seal_manifest(inputs=dict(config=config)))
     (out / "wandb.done").write_text("offline\n")
-    monkeypatch.setattr(modal_stage2, "saved_events", lambda _: [dict(step=1, kl=.002, accepted=True)])
+    monkeypatch.setattr(modal_stage2, "interrupted_journal", lambda _: dict(
+        worker_entries=2, updates=[dict(step=1, kl=.002, accepted=True)]))
     uploads = []
     monkeypatch.setattr(stage_wandb, "upload", lambda payload, directory, mode: uploads.append(payload))
     stage2_jobs.upload_saved(tmp_path)
     stage2_jobs.upload_saved(tmp_path)
     assert len(uploads) == 1 and uploads[0]["events"][1]["kl"] == .002
+    assert uploads[0]["events"][0]["journal_entry"] == 2
     assert uploads[0]["identity"] == stage2_jobs.telemetry_payload(out, [], config)["identity"]
     assert (out / "wandb-recovery.done").read_text().strip() == uploads[0]["sha256"]
     assert not stage_wandb.publication_complete(out / "wandb.done", online=True)
@@ -2502,6 +2620,18 @@ def test_dense_uses_pinned_recipe_and_records_nonqualifying_gates(tmp_path, monk
                     demo_cache_admission="content", base_sha256=p.V1_SHA256, pool_sampler="flow-sde",
                     practice_lock_sha256="a" * 64, pool_lock_sha256="b" * 64)
     assert stage_evidence.validate_training(training, locks, seed=0, steps=400, stage2_dense=True) == s.DENSE
+    expected["source_sha256"] = "d" * 64
+    checkpoint = out / "latest.pt"
+    checkpoint.write_bytes(b"returned dense fit")
+    (out / "train.log").write_text("fixture")
+    metadata = dict(training, stage2_dense=expected, worker_source_sha256=expected["source_sha256"],
+                    config=dict(config, precision="bf16", gpu_seconds_cap=3600), recipe=s.DENSE,
+                    checkpoint_sha256=s.digest(checkpoint), worker_entries=2)
+    p.write_manifest(out / "training.json", metadata)
+    assert modal_posttrain.validate_stage2_dense(out, locks, 0, expected)[-1] == 2
+    (out / "training.json").write_bytes(p.manifest_bytes(dict(metadata, worker_entries=True)))
+    with pytest.raises(ValueError, match="worker entry count"):
+        modal_posttrain.validate_stage2_dense(out, locks, 0, expected)
     with pytest.raises(ValueError, match="qualifying"):
         stage_evidence.validate_training(training, locks, seed=0, steps=400)
     label = "recap-dense:0"

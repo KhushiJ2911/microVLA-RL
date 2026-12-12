@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
 import itertools
+from math import isfinite
 import os
 from pathlib import Path
 import shutil
@@ -15,7 +16,8 @@ import sys
 import tempfile
 import time
 
-from core.common import MICROVLA_REFERENCE_SOURCES, RENDER_ENV, dependency_versions, microvla_root
+from core.common import (MICROVLA_REFERENCE_SOURCES, RENDER_ENV, STAGE2_MAX_ENTRIES as MAX_ENTRIES,
+                         dependency_versions, microvla_root, stage2_worker_entries)
 from infra.spend import DEFAULT_CAP, DEFAULT_MAX_CONTAINERS
 
 
@@ -116,7 +118,6 @@ class RolloutConfig:
 HOURLY_COST = RolloutConfig().hourly_cost
 ROLLOUT_TIMEOUT = 2400
 STAGE_EVALUATION_TIMEOUT = 4800
-MAX_ENTRIES = 3  # Total entries of one Stage 2 rollout or evaluation input, including the first.
 AUDIT_RECORDING_SECONDS_PER_EPISODE = 10
 STARTUP_ALLOWANCE = 15
 BASELINE_EPISODE_COST = .00072
@@ -362,9 +363,8 @@ def claim_stage2_entry(key):
         return 1
     if attempts.get(first) != call_id:
         raise RuntimeError("Duplicate Stage 2 submission. The original reservation stays charged.")
-    # Fits would reset the GPU clock and online fits also share a durable update journal.
-    if key[0] not in ("collection", "evaluation", "render-probe"):
-        raise RuntimeError("Unsafe Stage 2 fit re-entry. The original reservation stays charged.")
+    if key[0] not in ("collection", "evaluation", "render-probe", "fit", "recap-dense"):
+        raise RuntimeError("Unsafe Stage 2 worker re-entry. The original reservation stays charged.")
     for count in range(2, MAX_ENTRIES + 1):
         if attempts.put((key, "entry", count), call_id, skip_if_exists=True):
             return count
@@ -373,12 +373,18 @@ def claim_stage2_entry(key):
 
 def stage2_shard_entries(outputs):
     """Every episode in a returned shard must report the same delivery count."""
-    entries = outputs[0][0].get("worker_entries")
+    entries = stage2_worker_entries(outputs[0][0])
     for row, _, _ in outputs:
-        count = row.get("worker_entries")
-        if type(count) is not int or not 1 <= count <= MAX_ENTRIES or count != entries:
+        if stage2_worker_entries(row) != entries:
             raise ValueError("Invalid Stage 2 worker entry count")
     return entries
+
+
+def fit_charge_seconds(metrics, seconds, timeout):
+    """Only the return is timed. Charge each lost delivery its entire allowance."""
+    if type(seconds) not in (int, float) or not isfinite(seconds) or seconds <= 0:
+        raise ValueError("Invalid Stage 2 fit duration")
+    return seconds + (stage2_worker_entries(metrics) - 1) * timeout
 
 
 def submit_stage2_fit(worker, started, *args):

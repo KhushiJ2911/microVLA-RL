@@ -478,6 +478,8 @@ Use `all` in an interactive terminal, or run each phase in order with the same i
 9. `analysis` writes `runs/stage2/analysis/analysis.json` and publishes the six-contrast Holm family including
    PPO-dense − PPO, descriptive comparisons for the offline anchors, `recap-dense (failed pre-registered gates)`,
    Euler learners and online methods versus SFT, and A2 metrics to W&B.
+   The `fit_appendix` records `worker_entries` for every Stage 2 zero-step export, pilot round, analysis
+   round and flagged dense fit. It counts redelivered fits and total redeliveries separately.
 
 GRPO, PPO and PPO-dense share one fresh 800-episode v1 Flow-SDE recording per seed across all rates.
 This recording and PPO-dense's own round-two collection record pre-action geometry.
@@ -508,13 +510,27 @@ Both rounds commit returned four-episode groups from
 durable receipts that bind the four shard hashes. A wave refused by the final stop check is archived under
 `group-attempts/unsent/` and can be submitted on resume. Fits refused before the SDK call archive
 `started.json` under the fit's `unsent/` directory. Submitted groups with no return evidence block admission.
-Internal worker retries also require
-an unused atomic worker claim. An unreconciled fit or collection retains its spend reservation.
+An unreconciled fit or collection retains its spend reservation.
+
+Stage 2 L4 fits allow up to three deliveries of the same Modal call, including the first. The host submits
+once with application retries disabled. Only platform redelivery can claim another entry. A returned gate
+failure ends the fit. Each delivery starts a fresh worker clock and temporary workspace with the same
+starting checkpoint, seeds, hyperparameters and data order. GPU operations can still produce different
+results. Only the single returned delivery can supply a checkpoint. Its online journal must match the
+entry number, digest, updates and phase boundaries in that return, even if an earlier journal looks complete.
+
+The spend guard reserves three full timeouts plus the usual margin before submission. The fit receipt's
+`charged_seconds` includes one full timeout per lost delivery plus the returning worker's measured time.
+This is a conservative estimate pending project billing. Only the returning time counts against the round's
+compute cap. The online receipt stores `worker_entries` in `metrics`. The flagged
+`recap-dense (failed pre-registered gates)` receipt stores it at the top level.
 
 W&B payloads are saved independently of upload status. With W&B credentials available to the local SDK, run
 `bash scripts/stage2_run.sh telemetry` to upload offline or journaled payloads and any available update events
-from interrupted online fits under their existing run IDs. Workers commit each update to a per-fit journal on
-the `microvla-stage2-fit-journals` Modal Volume. Recovery warns when only a prefix is available and reports
+from interrupted online fits under their existing run IDs. Workers commit each update to
+`<fit-id>/entry-<number>.json` on the `microvla-stage2-fit-journals` Modal Volume. Without a training receipt,
+only diagnostic telemetry can use the highest numbered committed journal. Its `journal_entry` identifies
+the last delivery with durable evidence. Recovery warns when only a prefix is available and reports
 missing or invalid journals as errors. This command can run while a Stage 2 failure record
 is present. It submits no training or evaluation jobs.
 

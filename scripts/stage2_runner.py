@@ -440,11 +440,13 @@ class Runner:
         arm = dict(arm=(f"{method}:zero" if zero else folder.name if seed == s.PILOT else f"{method}:{seed}"),
                    method=method, spec=tiny_policy_spec("stage2-euler" if method in s.EULER_METHODS else "tiny",
                                                        folder / f"round-{count}/latest.pt"),
-                   sha256=receipt["checkpoint_sha256"], training_sha256=receipt["sha256"])
+                   sha256=receipt["checkpoint_sha256"], training_sha256=receipt["sha256"],
+                   worker_entries={f"round{count}": receipt["metrics"]["worker_entries"]})
         if method in s.EULER_METHODS:
             arm["bundle_components"] = receipt["metrics"]["deployment_components"]
         if not zero:
             first = s.read_sealed(folder / "round-1/training.json")
+            arm["worker_entries"]["round1"] = first["metrics"]["worker_entries"]
             arm["gpu_seconds"] = dict(round1=first["metrics"]["gpu_seconds"], round2=receipt["metrics"]["gpu_seconds"],
                                       total=receipt["metrics"]["cumulative_gpu_seconds"])
         return arm
@@ -614,15 +616,18 @@ class Runner:
         repeated = gates.repeated_baseline(baseline, (smoke, pilot))
         self.verify_trial_pairing(s.PILOT, [(method, lr) for method in s.METHODS for lr in s.METHOD_RATES[method]])
         trials = []
+        pilot_entries = {}
         for method in s.METHODS:
             first_rate = s.METHOD_RATES[method][0]
             zero_arm = self.online_arm(method, s.PILOT, first_rate, zero=True)
+            pilot_entries[zero_arm["arm"]] = zero_arm["worker_entries"]
             if zero_arm not in zero["checkpoints"] or gates.zero_parity(zero, "v1", zero_arm["arm"]) != zero["gates"].get(
                     zero_arm["arm"]):
                 raise ValueError("Stage 2 zero rollout parity does not match the verified zero-step export")
             for lr in s.METHOD_RATES[method]:
                 summary = smoke if lr == first_rate else pilot
                 arm = self.online_arm(method, s.PILOT, lr)
+                pilot_entries[arm["arm"]] = arm["worker_entries"]
                 if arm not in summary["checkpoints"]:
                     raise ValueError("Stage 2 pilot summary references a different fit")
                 trials.append(dict(method=method, lr=lr, **gates.collapse(summary, arm["arm"]),
@@ -630,6 +635,7 @@ class Runner:
                                    checkpoint_sha256=arm["sha256"], gpu_seconds=arm["gpu_seconds"]))
         rates = gates.select_learning_rates(trials)
         return p.seal_manifest(stage=2, pilot_seed=s.PILOT, learning_rates=rates, trials=trials,
+                               pilot_worker_entries=pilot_entries,
                                independent_winners=gates.independent_winners(trials), ppo_rate_source="ppo",
                                lock_file_sha256=s.lock_digests(self.locks()), source_sha256=self.source,
                                zero_parity=zero["gates"], zero_parity_sha256=zero["sha256"],
@@ -670,10 +676,10 @@ class Runner:
         from infra.modal_posttrain import validate_stage2_dense
 
         out = RUN / "recap-dense" / f"seed-{seed}"
-        digest, training, action_gate = validate_stage2_dense(out, self.s1_locks(), seed, self.recap_inputs(seed))
+        digest, training, action_gate, entries = validate_stage2_dense(out, self.s1_locks(), seed, self.recap_inputs(seed))
         arm = dict(arm=f"{s.DENSE}:{seed}", method=s.DENSE, display_label=s.DENSE_LABEL,
                    spec=tiny_policy_spec("recap", out / "latest.pt", 1.), sha256=digest, training_sha256=training,
-                   action_gate=action_gate)
+                   action_gate=action_gate, worker_entries=dict(fit=entries))
         if with_practice:
             summary = self.summary(f"recap-dense-practice-{seed}")
             lock = self.s1_locks()["practice"]
@@ -757,6 +763,7 @@ class Runner:
         practices = {seed: self.summary(f"practice-{seed}") for seed in s.SEEDS}
         gates.final_admission(arms, practices)
         admission = p.seal_manifest(stage=2, arms=arms, selection_sha256=selection["sha256"],
+                                    pilot_worker_entries=selection["pilot_worker_entries"],
                                     stage1_inventory_sha256=snapshot, dense_smoke_sha256=smoke["sha256"],
                                     ppo_rate=gates.ppo_rate_evidence(selection),
                                     source_sha256=self.source, practice={str(seed): summary["sha256"]
