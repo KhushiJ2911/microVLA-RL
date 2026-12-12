@@ -226,7 +226,7 @@ def test_ft_masks_tail_and_owns_only_the_action_expert(tiny_euler):
     config = s.fit_config("expo-ft", 0, 1e-6, 1)
     groups = components(policy, config["components"])
     ids = [id(param) for group in groups.values() for param in group]
-    assert len(set(ids)) == len(ids) and config["components"]["action_expert"] == 1e-4 / 3
+    assert len(set(ids)) == len(ids) and config["components"]["action_expert"] == 1e-6 / 3
     assert not any(param.requires_grad for param in policy.target.parameters())
     assert not any(param.requires_grad for name, param in policy.base.model.named_parameters()
                    if name.startswith(("vision.", "camera_embedding", "tokens.")) or ".prefix." in name)
