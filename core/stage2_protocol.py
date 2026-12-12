@@ -26,7 +26,7 @@ PILOT = 100
 SEEDS = p.ANALYSIS_SEEDS
 RATES = (1e-6, 3e-7, 3e-6)
 METHOD_RATES = {**dict.fromkeys(FLOW_METHODS, RATES), "dsrl": (1e-5, 3e-6, 3e-5),
-                **dict.fromkeys(("expo", "expo-ft"), (1e-4, 3e-5, 3e-4))}
+                **dict.fromkeys(("expo", "expo-ft"), RATES)}  # 2026-12-12 smoke: 1e-4 hit KL .0106 after 2 updates
 FINAL_PER_TASK = 80
 STEPS, ROLLOUT_BATCH, DEMO_BATCH, ROUND_SECONDS = 200, 48, 16, 1800
 ZERO_SECONDS = 600  # zero-step only verifies replay parity (no updates); demo loading alone took >80 s on L4 (2026-12-12 smoke)

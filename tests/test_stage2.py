@@ -2996,7 +2996,7 @@ def test_exact_component_counts_and_no_dsrl_resampling():
 def test_fractional_component_journal_through_round_admission():
     import math
 
-    config = s.fit_config("expo", 0, 1e-4, 1)
+    config = s.fit_config("expo", 0, 1e-6, 1)
     digest = "a" * 64
     components = dict.fromkeys(("base", "actor", "twin_q", "target_q"), digest)
     recording = dict(behavior_sha256=p.V1_SHA256, recording_sha256=digest, sampler="euler", producer="v1",

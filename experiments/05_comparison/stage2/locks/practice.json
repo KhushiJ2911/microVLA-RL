@@ -2,7 +2,7 @@
   "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
   "exclusions_sha256": "ae544ef4c1b765734da1b996015257d236d82a3966df23388b03f03a8e250724",
   "generator_seed": 2026121201,
-  "generator_sha256": "bedbbc24ad16d0efb4f1cc05754a7de31998f28a4d50192caabcf9f5febc3fcf",
+  "generator_sha256": "41024b5127f71cde4f31ff25605d5ddbd6d53b6f4951c3c1437c0cfa34b37f27",
   "jobs": [
     {
       "init": [
@@ -2206,6 +2206,6 @@
     }
   ],
   "protocol": "stage2-practice-v1",
-  "sha256": "d8d37b4c2751c9db21e527b1a58f5d61751dd5f07517685123056beefc4bf7d4",
+  "sha256": "5db62f8dbccf6daedba3b2b607a188c14f8b78cc659fccdf6fd3515577a94630",
   "stage": 2
 }

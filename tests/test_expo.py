@@ -223,7 +223,7 @@ def test_ft_zero_gradient_cannot_fake_expert_movement():
 def test_ft_masks_tail_and_owns_only_the_action_expert(tiny_euler):
     path, obs = tiny_euler
     policy = EulerPolicy(TinyVLA.load(path), "expo-ft", 24)
-    config = s.fit_config("expo-ft", 0, 1e-4, 1)
+    config = s.fit_config("expo-ft", 0, 1e-6, 1)
     groups = components(policy, config["components"])
     ids = [id(param) for group in groups.values() for param in group]
     assert len(set(ids)) == len(ids) and config["components"]["action_expert"] == 1e-4 / 3
@@ -268,7 +268,7 @@ def test_dsrl_demo_differentiates_frozen_euler_and_enforces_one_pass(tiny_euler)
 def test_expo_atomic_rollback_includes_critic_and_expert(tiny_euler):
     path, _ = tiny_euler
     policy = EulerPolicy(TinyVLA.load(path), "expo-ft", 24)
-    groups = components(policy, s.fit_config("expo-ft", 0, 1e-4, 1)["components"])
+    groups = components(policy, s.fit_config("expo-ft", 0, 1e-6, 1)["components"])
     optimizer = torch.optim.Adam([dict(params=group, lr=1e-4) for group in groups.values()])
     before = policy.component_hashes()
     losses = {name: sum(param.sum() for param in params) for name, params in groups.items()}
