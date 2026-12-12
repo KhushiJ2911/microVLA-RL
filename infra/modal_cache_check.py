@@ -229,13 +229,12 @@ def main(argv=None):
     with reserve(args.spend_cap, TIMEOUT * rate * MARGIN, app_name=APP_NAME) as receipt:
         with modal.enable_output(), receipt.run(app):
             report, seconds = worker.remote()
-        receipt(seconds * rate)
-
-    with atomic_write(out, "w") as file:
-        json.dump(report, file, indent=2, allow_nan=False)
-        file.write("\n")
-    hashes = report["fingerprint"]
-    differing = [name for name, value in report["fields"].items() if not value["equal"]]
+        with atomic_write(out, "w") as file:
+            json.dump(report, file, indent=2, allow_nan=False)
+            file.write("\n")
+        hashes = report["fingerprint"]
+        differing = [name for name, value in report["fields"].items() if not value["equal"]]
+        receipt.succeeded(seconds * rate)
     print(f"v1 step {report['step']} fingerprint {report['cache_fingerprint']}")
     print(f"Manifest fingerprint {hashes['manifest_fingerprint']} "
           f"(recomputed {hashes['recomputed_manifest_fingerprint']})")

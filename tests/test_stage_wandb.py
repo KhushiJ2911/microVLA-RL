@@ -170,7 +170,7 @@ def stage_fit_cli(tmp_path, synthetic_replay, monkeypatch, fake_receipt):
     remote_data.mkdir()
     monkeypatch.setattr(modal_posttrain, "REMOTE_DATA", remote_data)
     charges, submissions = [], []
-    fake_receipt.side_effect = charges.append
+    fake_receipt.succeeded.side_effect = charges.append
     monkeypatch.setattr(modal_posttrain, "reserve", lambda *_, **__: nullcontext(fake_receipt))
 
     class Image:
@@ -313,7 +313,8 @@ def test_stage_fit_reuse_requires_cache_admission(tmp_path, final_stage, monkeyp
 
 
 @pytest.mark.parametrize("mode", ["disabled", "online"])
-def test_stage_fit_over_gpu_cap_records_compute_and_rejects_checkpoint(tmp_path, stage_fit_cli, tracker, monkeypatch, mode):
+def test_stage_fit_over_gpu_cap_records_compute_and_rejects_checkpoint(
+        tmp_path, stage_fit_cli, tracker, monkeypatch, mode, fake_receipt):
     cli, charges, _, _ = stage_fit_cli
     out = tmp_path / "over-cap"
     ticks = count(0, modal_posttrain.GPU_TIMEOUT)
@@ -325,12 +326,13 @@ def test_stage_fit_over_gpu_cap_records_compute_and_rejects_checkpoint(tmp_path,
     compute = json.loads((out / "compute.json").read_bytes())
     receipt = json.loads((out / "training.json").read_bytes())
     assert compute["gpu_seconds"] > modal_posttrain.GPU_TIMEOUT
-    assert charges == [compute["modal_cost"]]
+    fake_receipt.assert_called_once_with(compute["modal_cost"])
+    assert not charges
     assert not receipt["qualifying"] and not (out / "latest.pt").exists()
 
 
 def test_failed_fit_records_stop_before_local_telemetry(tmp_path, stage_fit_cli, tracker, monkeypatch):
-    cli, _, app, _ = stage_fit_cli
+    cli, charges, app, _ = stage_fit_cli
     out = tmp_path / "failed-fit"
     runner = tmp_path / ".stage1-runner"
     state = runner / "steps" / "pilot-recap-time-potential"
@@ -373,6 +375,7 @@ def test_failed_fit_records_stop_before_local_telemetry(tmp_path, stage_fit_cli,
     monkeypatch.setattr(modal_wandb, "upload_online", reject_online)
     with pytest.raises(SystemExit, match="zero-update actions"):
         modal_posttrain.main([*cli, "--out", str(out), "--wandb", "online"])
+    assert not charges
     assert not (out / "latest.pt").exists()
     assert json.loads((out / "training.json").read_bytes())["gates"]["passed"] is False
     (options, history), = tracker.runs

@@ -504,6 +504,7 @@ class Receipt:
     def __init__(self, key):
         self.key = key
         self._run_incomplete = False
+        self._succeeded = False
 
     def _bind(self, app):
         try:
@@ -520,6 +521,7 @@ class Receipt:
     @contextmanager
     def run(self, app):
         """Bind the running app to this reservation before submitting work."""
+        self._succeeded = False
         self._run_incomplete = True
         completed = False
         suppressed = None
@@ -540,11 +542,11 @@ class Receipt:
         self._run_incomplete = False
 
     def __call__(self, cost):
+        """Report cumulative progress. This can increase the hold, never reduce it."""
+        self._succeeded = False
         measured = Decimal(str(cost))
         if not measured.is_finite() or measured < 0:
             raise ValueError("Expected a finite nonnegative measured cost")
-        # Wave updates are cumulative. Persist overruns immediately, but only
-        # a clean context exit makes a measurement eligible for a smaller hold.
         with ledger() as state:
             entry = state["pending"][self.key]
             if entry["complete"] or measured < dollars(entry.get("measured", "0")):
@@ -555,13 +557,21 @@ class Receipt:
                 entry["dollars"] = str(measured)
                 audit_receipt(state, self.key, "increased", time.time(), reserved, measured)
 
+    def succeeded(self, cost):
+        """Confirm the final measurement after verifying the entire submission."""
+        if self._run_incomplete:
+            raise SpendRefused("Cannot confirm an unfinished Modal run")
+        self(cost)
+        self._succeeded = True
+
 
 @contextmanager
 def reserve(cap, estimate, *, app_name=None):
     """Reserve before submission and retain the charge while billing catches up.
 
-    Start the app with receipt.run(app) and report cumulative cost with receipt(cost).
-    A successful exit without a measurement retains the full estimate until expiry.
+    Start the app with receipt.run(app). Report partial costs with receipt(cost).
+    After the run and all outcome checks, call receipt.succeeded(total_cost).
+    Otherwise retain the full hold and exclude the measurement from calibration.
     """
     key = uuid4().hex
     while True:
@@ -587,4 +597,9 @@ def reserve(cap, estimate, *, app_name=None):
     if receipt._run_incomplete:
         return
     with ledger() as state:
-        state["pending"][key].update(complete=True, completed_at=time.time())
+        entry = state["pending"][key]
+        if not receipt._succeeded:
+            # Drop partial evidence atomically with completion. Overruns are
+            # already included in dollars and survive until the hold expires.
+            entry.pop("measured", None)
+        entry.update(complete=True, completed_at=time.time())

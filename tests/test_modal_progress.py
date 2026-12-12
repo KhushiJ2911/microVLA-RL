@@ -106,7 +106,7 @@ def test_demo_progress_json_records_verified_dataset(monkeypatch, tmp_path, spat
     assert config["timeout"] == timeout
     estimate = timeout / 3600 * modal_progress.CONFIG.hourly_cost * modal_progress.MARGIN
     reserve.assert_called_once_with(1, pytest.approx(estimate), app_name=app.name)
-    fake_receipt.assert_called_once()
+    fake_receipt.succeeded.assert_called_once()
 
 
 @pytest.mark.parametrize(("contents", "error"), [(b"task_x", "SHA-256"), (b"short", "Size")])

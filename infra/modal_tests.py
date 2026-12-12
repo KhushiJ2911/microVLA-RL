@@ -179,7 +179,12 @@ def _submit_tests(args, pytest_args):
                 failure = "All required Stage 1 preflight tests must pass on the current source tree."
                 record_failure(failure, status=exit_code or 1)
         cost = seconds * rate
-        receipt(cost)
+        # A completed suite can report failing tests (1). Interrupts (2),
+        # signals (128 + signum) and runner errors do not confirm completion.
+        if type(exit_code) is int and exit_code in (0, 1):
+            receipt.succeeded(cost)
+        else:
+            receipt(cost)
     skip_count = sum(skips.values()) if skips is not None else "unavailable"
     print(f"Modal tests: exit code {exit_code}, {skip_count} skipped, {seconds:.1f} worker seconds, "
           f"estimated compute ${cost:.4f}", flush=True)

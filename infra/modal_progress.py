@@ -164,12 +164,12 @@ def _write_report(args, parser):
         with modal.enable_output(), receipt.run(app), stage_step():
             assert_no_failure()
             report, seconds = worker.remote(args.per_task, use_local_demos)
-        receipt(seconds * rate)
-    validate_progress_report(report, args.out, progress_sha256=progress.version_sha256(),
-                             per_task=args.per_task, manifest=MANIFEST)
-    with atomic_write(args.out, "w") as file:
-        json.dump(report, file, indent=2, allow_nan=False)
-        file.write("\n")
+        validate_progress_report(report, args.out, progress_sha256=progress.version_sha256(),
+                                 per_task=args.per_task, manifest=MANIFEST)
+        with atomic_write(args.out, "w") as file:
+            json.dump(report, file, indent=2, allow_nan=False)
+            file.write("\n")
+        receipt.succeeded(seconds * rate)
 
 
 if __name__ == "__main__":

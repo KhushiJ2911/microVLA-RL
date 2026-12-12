@@ -539,45 +539,49 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
                             checkpoint = None
                         metrics.update(gates=gate, qualifying=stage2_dense is None and not smoke
                                        and args.steps > 0 and gate["passed"])
-            receipt((result["gpu_seconds"] if check else seconds) * rate)
-        if check:
-            result.update(rollout_pack_bytes=metadata["rollout_pack_bytes"],
-                          rollout_pack_seconds=metadata["rollout_pack_seconds"],
-                          modal_app_setup_seconds=setup_seconds)
-            print(json.dumps(result, indent=2), flush=True)
-            return result
+            if check:
+                result.update(rollout_pack_bytes=metadata["rollout_pack_bytes"],
+                              rollout_pack_seconds=metadata["rollout_pack_seconds"],
+                              modal_app_setup_seconds=setup_seconds)
+                print(json.dumps(result, indent=2), flush=True)
+                receipt.succeeded(result["gpu_seconds"] * rate)
+                return result
 
-        cost = seconds * rate
-        compute = dict(gpu=gpu, gpu_seconds=seconds, modal_cost=cost)
-        if not stage:
-            metadata.update(compute)
-        if args.mode == "grpo":
-            metadata["config"] = {key: settings[key] for key in ("lr", *GRPO_SETTINGS)}
-        telemetry = metrics.pop("_stage_metrics", {})
-        metadata.update(metrics)
-        if stage:
-            if "rollout_pack_seconds" in metadata:
-                compute["rollout_pack_seconds"] = metadata.pop("rollout_pack_seconds")
-            with atomic_write(out / "compute.json", "w") as output:
-                json.dump(compute, output, indent=2, allow_nan=False)
-                output.write("\n")
-        if offline_mode and checkpoint is not None:
-            metadata["checkpoint_sha256"] = sha256(checkpoint).hexdigest()
-            actual_kind = "recap" if args.mode in protocols.RECAP_VARIANTS else "tiny"
-            metadata["policy_spec"] = tiny_policy_spec(actual_kind, out / "latest.pt",
-                                                      1. if actual_kind == "recap" else None)
-        if offline is not None:
-            with atomic_write(out / "wandb-offline.zip", "wb") as output:
-                output.write(offline)
-        gate_exit = None
-        if telemetry_path is not None and (args.wandb != "disabled" or stage2_dense is not None):
-            with atomic_write(telemetry_path, "w") as output:
-                json.dump(telemetry, output)
-        try:
-            excluded = stage_evidence.is_flip_failure(excludable_mode, args.steps, metadata.get("gates", {}))
-            publish_training_result(out, metadata, log, checkpoint, excluded=excluded)
-        except SystemExit as exc:
-            gate_exit = exc
+            cost = seconds * rate
+            receipt(cost)  # Keep any overrun even for a failed or excluded fit.
+            compute = dict(gpu=gpu, gpu_seconds=seconds, modal_cost=cost)
+            if not stage:
+                metadata.update(compute)
+            if args.mode == "grpo":
+                metadata["config"] = {key: settings[key] for key in ("lr", *GRPO_SETTINGS)}
+            telemetry = metrics.pop("_stage_metrics", {})
+            metadata.update(metrics)
+            if stage:
+                if "rollout_pack_seconds" in metadata:
+                    compute["rollout_pack_seconds"] = metadata.pop("rollout_pack_seconds")
+                with atomic_write(out / "compute.json", "w") as output:
+                    json.dump(compute, output, indent=2, allow_nan=False)
+                    output.write("\n")
+            if offline_mode and checkpoint is not None:
+                metadata["checkpoint_sha256"] = sha256(checkpoint).hexdigest()
+                actual_kind = "recap" if args.mode in protocols.RECAP_VARIANTS else "tiny"
+                metadata["policy_spec"] = tiny_policy_spec(actual_kind, out / "latest.pt",
+                                                          1. if actual_kind == "recap" else None)
+            if offline is not None:
+                with atomic_write(out / "wandb-offline.zip", "wb") as output:
+                    output.write(offline)
+            gate_exit = None
+            if telemetry_path is not None and (args.wandb != "disabled" or stage2_dense is not None):
+                with atomic_write(telemetry_path, "w") as output:
+                    json.dump(telemetry, output)
+            try:
+                excluded = stage_evidence.is_flip_failure(excludable_mode, args.steps, metadata.get("gates", {}))
+                publish_training_result(out, metadata, log, checkpoint, excluded=excluded)
+            except SystemExit as exc:
+                gate_exit = exc
+            else:
+                if not excluded and checkpoint is not None:
+                    receipt.succeeded(cost)
     if stage and args.wandb != "disabled":
         publish_stage_fit(args, out, locks, metadata, compute, telemetry)
     if gate_exit is not None:
@@ -675,16 +679,16 @@ def run_modal_dsrl(args, *, quiet=False):
             with (nullcontext() if quiet else modal.enable_output()), receipt.run(app):
                 assert_no_failure()
                 checkpoint, metrics, history, seconds = remote.remote(str(REMOTE_DATA), behavior_digest, settings)
-            receipt(seconds * rate)
-        metadata.update(base_sha256=base_digest, behavior_sha256=behavior_digest, cpu_seconds=seconds,
-                        modal_cost=seconds * (cpu * CPU_RATE + memory / 1024 * MEMORY_RATE),
-                        dsrl_metrics={f"dsrl/{key}": value for key, value in metrics.items()})
-        log = "".join(json.dumps(row, allow_nan=False) + "\n" for row in history)
-        for name, mode, content in (("train.log", "w", log),
-                                    ("training.json", "w", json.dumps(metadata, indent=2) + "\n"),
-                                    ("latest.pt", "wb", checkpoint)):
-            with atomic_write(out / name, mode) as output:
-                output.write(content)
+            metadata.update(base_sha256=base_digest, behavior_sha256=behavior_digest, cpu_seconds=seconds,
+                            modal_cost=seconds * (cpu * CPU_RATE + memory / 1024 * MEMORY_RATE),
+                            dsrl_metrics={f"dsrl/{key}": value for key, value in metrics.items()})
+            log = "".join(json.dumps(row, allow_nan=False) + "\n" for row in history)
+            for name, mode, content in (("train.log", "w", log),
+                                        ("training.json", "w", json.dumps(metadata, indent=2) + "\n"),
+                                        ("latest.pt", "wb", checkpoint)):
+                with atomic_write(out / name, mode) as output:
+                    output.write(content)
+            receipt.succeeded(seconds * rate)
     return metadata
 
 

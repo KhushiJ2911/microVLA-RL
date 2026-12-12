@@ -216,11 +216,10 @@ def main(argv=None):
     with reserve(args.spend_cap, TIMEOUT * rate * MARGIN, app_name=app.name) as receipt:
         with modal.enable_output(), receipt.run(app):
             report, seconds = worker.remote()
-        receipt(seconds * rate)
-
-    with atomic_write(out, "w") as file:
-        json.dump(report, file, indent=2, allow_nan=False)
-        file.write("\n")
+        with atomic_write(out, "w") as file:
+            json.dump(report, file, indent=2, allow_nan=False)
+            file.write("\n")
+        receipt.succeeded(seconds * rate)
     for demo in report["demos"]:
         print(json.dumps(dict(task=demo["task"], demo=demo["demo"], **demo["summary"])))
 

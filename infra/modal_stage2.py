@@ -235,22 +235,26 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                         except Exception as exc:
                             print(f"Could not recover zero-step timing: {exc}", file=sys.stderr)
                     raise
-            charge(metrics["gpu_seconds"] * RATE)
-
-        metrics["cumulative_gpu_seconds"] = metrics["gpu_seconds"] + (parent["metrics"]["gpu_seconds"] if parent else 0.)
-        fields = dict(inputs=inputs, metrics=metrics, status="admitted",
-                      checkpoint_sha256=sha256(checkpoint).hexdigest() if checkpoint is not None else None)
-        result = p.seal_manifest(**fields)
-        try:
-            if checkpoint is None:
-                raise gates.GateError(metrics.get("error", "Stage 2 worker returned no checkpoint"))
-            if metrics.get("worker_sources") != sources or metrics.get("worker_source_sha256") != inputs["source_sha256"]:
-                raise gates.GateError("Stage 2 worker result has different source identity")
-            gates.admitted_round(result, inputs, parent=parent)
-        except gates.GateError as exc:
-            fields.update(status="failed", checkpoint_sha256=None, failure=str(exc))
+            cost = metrics["gpu_seconds"] * RATE
+            charge(cost)  # Preserve overruns even when admission fails.
+            metrics["cumulative_gpu_seconds"] = metrics["gpu_seconds"] + (
+                parent["metrics"]["gpu_seconds"] if parent else 0.)
+            fields = dict(inputs=inputs, metrics=metrics, status="admitted",
+                          checkpoint_sha256=sha256(checkpoint).hexdigest() if checkpoint is not None else None)
             result = p.seal_manifest(**fields)
-        else:
-            atomic_bytes(checkpoint_path, checkpoint)
-        p.write_manifest(training_path, result)
-        return result
+            try:
+                if checkpoint is None or "error" in metrics or "error_type" in metrics:
+                    raise gates.GateError(metrics.get("error", "Stage 2 worker returned no checkpoint"))
+                if (metrics.get("worker_sources") != sources
+                        or metrics.get("worker_source_sha256") != inputs["source_sha256"]):
+                    raise gates.GateError("Stage 2 worker result has different source identity")
+                gates.admitted_round(result, inputs, parent=parent)
+            except gates.GateError as exc:
+                fields.update(status="failed", checkpoint_sha256=None, failure=str(exc))
+                result = p.seal_manifest(**fields)
+            else:
+                atomic_bytes(checkpoint_path, checkpoint)
+            p.write_manifest(training_path, result)
+            if result["status"] == "admitted":
+                charge.succeeded(cost)
+            return result

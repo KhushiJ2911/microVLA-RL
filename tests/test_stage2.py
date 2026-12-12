@@ -238,6 +238,7 @@ def test_kl_rollback_discards_candidate_and_fit_never_publishes(tmp_path, monkey
     assert receipt["status"] == "failed" and receipt["checkpoint_sha256"] is None
     assert s.read_sealed(out / "training.json") == receipt
     assert not (out / "latest.pt").exists()
+    fake_receipt.succeeded.assert_not_called()
 
 
 def test_zero_step_a8_requires_integer_counts_and_accepts_discordance():
@@ -702,7 +703,7 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch, su
     monkeypatch.setattr(modal_app.modal, "enable_output", nullcontext)
     monkeypatch.setattr(modal_app.modal, "App", lambda name: SimpleNamespace(name=name, run=nullcontext))
     charges = []
-    fake_receipt.side_effect = charges.append
+    fake_receipt.succeeded.side_effect = charges.append
     monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext(fake_receipt))
     options = dict(source_sha256=source, source_files=manifest, practices=practices, spend_cap=10, max_containers=1)
     with pytest.raises(ValueError, match="requires a passing evaluation smoke"):
@@ -1311,7 +1312,7 @@ def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monk
     monkeypatch.setattr(fit, "training_image_for", lambda *_: None)
     monkeypatch.setattr(fit, "pin_stage2_cpu_env", lambda: None)
     monkeypatch.setattr(fit, "stage2_cpu_runtime", dict)
-    fake_receipt.side_effect = lambda _: pytest.fail("released")
+    fake_receipt.succeeded.side_effect = lambda _: pytest.fail("released")
     monkeypatch.setattr(fit, "reserve", lambda *a, **kw: nullcontext(fake_receipt))
 
     def interrupted(*args, record_phase, **kwargs):
@@ -1418,6 +1419,7 @@ def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, m
         fit.fit(tmp_path, inputs, {}, parent=None, spend_cap=1, source_files={})
     assert len(reservations) == remote.call_count == 1
     fake_receipt.assert_not_called()
+    fake_receipt.succeeded.assert_not_called()
 
 
 def test_dense_final_guard_only_archives_provably_unsent_fit(tmp_path, stage_failure_path):

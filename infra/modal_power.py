@@ -42,12 +42,12 @@ def _write_report(out, spend_cap):
             assert_no_failure()
             result, seconds = compute.remote()
         cost = seconds * RATE_PER_SECOND
-        receipt(cost)
-    result = dict(result, modal_compute=dict(worker_seconds=seconds, estimated_usd=cost))
-    validate_power_report(result, out)
-    with atomic_write(Path(out), "w") as file:
-        json.dump(result, file, indent=2, allow_nan=False)
-        file.write("\n")
+        result = dict(result, modal_compute=dict(worker_seconds=seconds, estimated_usd=cost))
+        validate_power_report(result, out)
+        with atomic_write(Path(out), "w") as file:
+            json.dump(result, file, indent=2, allow_nan=False)
+            file.write("\n")
+        receipt.succeeded(cost)
 
 
 def main(argv=None):

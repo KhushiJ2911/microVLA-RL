@@ -63,6 +63,22 @@ class ProjectBillingTests(TestCase):
         with spend.reserve(10, 4, app_name=name) as receipt:
             with receipt.run(app):
                 receipt(measured)
+            receipt.succeeded(measured)
+
+    def test_normal_app_exit_without_success_never_calibrates_partial_work(self):
+        self.report.return_value = REPORT
+        app = SimpleNamespace(app_id=TRAIN_ID, run=nullcontext)
+        with spend.reserve(10, 4, app_name="microvla-train") as receipt:
+            with receipt.run(app):
+                receipt("0.01")
+        # TRAIN_ID's bill would trip calibration if this partial cost survived.
+        self.assertEqual(spend.check(10), 6)
+        entry, = json.loads(self.ledger.read_bytes())["pending"].values()
+        self.assertTrue(entry["complete"])
+        self.assertNotIn("measured", entry)
+        self.now.return_value += 3 * spend.HOUR
+        self.assertEqual(spend.check(10), 2)
+        self.assertNotIn(TRAIN_ID, json.loads(self.ledger.read_bytes()).get("expired_measurements", {}))
 
     def test_only_project_apps_across_hours(self):
         self.report.return_value = REPORT
@@ -207,6 +223,8 @@ class ProjectBillingTests(TestCase):
             with self.assertRaises(KeyboardInterrupt), receipt.run(app):
                 receipt("0.01")
                 raise KeyboardInterrupt
+            with self.assertRaises(spend.SpendRefused):
+                receipt.succeeded("0.01")
         entry, = json.loads(self.ledger.read_bytes())["pending"].values()
         self.assertFalse(entry["complete"])
         self.assertEqual(spend.check(10), 6)
@@ -268,7 +286,7 @@ class ProjectBillingTests(TestCase):
                      interval_start="2026-12-08T08:00:00Z")]
         self.report.return_value = json.dumps(rows)
         with spend.reserve(210, 4, app_name="microvla-current") as receipt:
-            receipt(3)
+            receipt.succeeded(3)
         rows.append(dict(rows[0], cost=5, interval_start="2026-12-08T09:00:00Z"))
         self.report.return_value = json.dumps(rows)
         self.assertEqual(spend.check(210), 209)
@@ -316,7 +334,7 @@ with patch.object(spend.time, "time", return_value=float(sys.argv[1])), \\
     def test_partial_hour_excluded_and_two_full_hours_required(self):
         self.report.return_value = REPORT.replace("T01:", "T10:")
         with spend.reserve(10, 2) as receipt:
-            receipt(3)
+            receipt.succeeded(3)
         self.assertEqual(spend.check(10), Decimal("4.25"))
         self.now.return_value = datetime(2026, 12, 8, 12, 59, 59, tzinfo=timezone.utc).timestamp()
         self.assertEqual(spend.check(10), 5)
@@ -435,7 +453,7 @@ with patch.object(spend.time, "time", return_value=float(sys.argv[1])), \\
         os.environ["MICROVLA_SPEND_LEDGER"] = str(custom)
         self.report.return_value = REPORT
         with spend.reserve(10, 2) as receipt:
-            receipt(1)
+            receipt.succeeded(1)
         self.assertEqual(spend.check(10), 4)
         self.assertEqual(spend.ledger_path(), self.ledger)
         state = json.loads(self.ledger.read_bytes())

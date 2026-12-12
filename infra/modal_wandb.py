@@ -58,6 +58,9 @@ def upload_online(payload, spend_cap):
             submission = dict(payload, events=events)
             assert_no_failure()
             error, seconds = send.remote(submission, clips)
-        receipt(seconds * rate)
+        if error is None:
+            receipt.succeeded(seconds * rate)
+        else:
+            receipt(seconds * rate)
     if error is not None:
         raise RuntimeError(f"W&B SDK failed on Modal with {error}")

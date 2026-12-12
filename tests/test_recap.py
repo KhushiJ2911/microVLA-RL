@@ -372,7 +372,7 @@ def test_offline_cli_submits_matched_l4_arms_and_measured_receipts(tmp_path, mon
     demo = tmp_path / "demo.npz"
     demo.write_bytes(b"mock demo")
     monkeypatch.setattr(modal_posttrain, "cached_demo_pack", lambda *a, **kw: (demo, [1, 2]))
-    fake_receipt.side_effect = receipts.append
+    fake_receipt.succeeded.side_effect = receipts.append
     monkeypatch.setattr(modal_posttrain, "reserve", lambda *_, **__: nullcontext(fake_receipt))
 
     class Image:

@@ -248,12 +248,12 @@ def main(argv=None):
                                   volumes={str(TRANSFER): volume})(build_on_cpu)
             with modal.enable_output(), receipt.run(app):
                 fingerprint, digests, seconds = worker.remote(reference, reference_pixels, volume)
-            receipt(seconds * rate)
             match = "matches" if fingerprint == V1_FINGERPRINT else "differs from"
             print(f"Manifest fingerprint {fingerprint} {match} v1 ({V1_FINGERPRINT}). "
                   f"Estimated worker compute ${seconds * rate:.3f} "
                   f"for {seconds:.0f} seconds.", flush=True)
             download_cache(volume, digests, out)
+        receipt.succeeded(seconds * rate)
     print(f"Published {out} after verifying SHA-256 for all {len(digests)} files.")
 
 
