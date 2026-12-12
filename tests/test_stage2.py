@@ -1106,7 +1106,7 @@ def test_zero_timings_require_measured_full_exports(tmp_path, monkeypatch):
     phases.pop("singleton_replay")
     with pytest.raises(ValueError, match="zero-step timing"):
         obj.zero_timings()
-    assert s.ZERO_SECONDS == 120 and s.ROUND_SECONDS == 1800 and s.SETTINGS["full_seconds"] == 3600
+    assert s.ZERO_SECONDS == 600 and s.ROUND_SECONDS == 1800 and s.SETTINGS["full_seconds"] == 3600
 
 
 def test_runner_failure_seals_seed_config_and_source(tmp_path, monkeypatch, stage_failure_path):

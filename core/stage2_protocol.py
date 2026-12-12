@@ -29,7 +29,7 @@ METHOD_RATES = {**dict.fromkeys(FLOW_METHODS, RATES), "dsrl": (1e-5, 3e-6, 3e-5)
                 **dict.fromkeys(("expo", "expo-ft"), (1e-4, 3e-5, 3e-4))}
 FINAL_PER_TASK = 80
 STEPS, ROLLOUT_BATCH, DEMO_BATCH, ROUND_SECONDS = 200, 48, 16, 1800
-ZERO_SECONDS = 120
+ZERO_SECONDS = 600  # zero-step only verifies replay parity (no updates); demo loading alone took >80 s on L4 (2026-12-12 smoke)
 EPISODES = 800
 GENERATOR = dict(practice=2026121201, round2=2026121202, final=2026121203)
 SETTINGS = dict(steps=STEPS, max_attempts=STEPS, gpu="L4", round_seconds=ROUND_SECONDS,

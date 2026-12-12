@@ -621,3 +621,7 @@ Pin NumPy before import and retain every raw component hash. Apply the main-came
 across distinct, documented flag sets and seal its counts. Preserve the S3s Stage 1 audit, co-location,
 noise, outcome gates and budgets. Static inspection only. Independent review, tests and fresh smoke
 evidence remain pending.
+
+## 2026-12-12 ~08:15 IST — zero-step time limit 120 → 600 s (Claude)
+Smoke grpo-100-1e-06-round-0 (L4) passed replay parity (ratio err 6.1e-5, KL 2.7e-10 over 512 decisions) but hit the 120 s Modal timeout while still in the "demos" loading phase (phases: setup 0 s, shard_verification 20.8 s, flow_replay 28.7 s, demos 40.5 s → killed at 120 s). The zero-step does no learning; its limit does not touch any method's update or episode budget and is identical for all methods. Raised to 600 s (worst case ≈ $0.12 per zero-step at L4 list price).
+Earlier this morning (all reviewed by independent Astra 6.3, logged in notes/briefs): S3s Stage-2 round-1 recording; S3t lock reseal on identical jobs; S3u bounded preemption re-entry; S3v spend holds = max(3×measured, measured+$0.25) with per-app-ID fail-closed calibration (S3z: compare with allowed hold); S3w/S3y render probes ($1.8 total) → NumPy AVX-512 dispatch pinned off (state now identical on all CPU tiers), main camera differs only on Sapphire Rapids hosts → host-aware strict pairing (same host: full equality; cross-host: pose/state/wrist equal, main-image differences counted) — PENDING USER CONFIRMATION; S3x preempted GPU fits restart from scratch, outcome-blind.
