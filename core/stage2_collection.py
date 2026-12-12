@@ -1,6 +1,7 @@
 """Stage 2 submission journals for training groups, fits and single-touch evaluations."""
 from hashlib import sha256
 import json
+import re
 from uuid import uuid4
 
 from core import protocols as p, stage2_protocol as s
@@ -15,6 +16,24 @@ def archive_unsent_fit(started):
     started.rename(archive / started.name)
     for directory in (archive, archive.parent, started.parent):
         sync_directory(directory)
+
+
+def archive_interrupted(out, kind, attempt, missing):
+    """Retire only the unreturned part of a proven stopped wave, never sealed returns."""
+    directory = out / {"collect": "group-attempts", "evaluate": "start-attempts"}[kind]
+    archive = directory / f"interrupted-{attempt}"
+    archive.mkdir(exist_ok=True)
+    for name in missing:
+        if not re.fullmatch(r"[a-f0-9]{64}\.json", name) or (directory / "returned" / name).exists():
+            raise ValueError("Invalid or returned Stage 2 interrupted submission")
+        source, target = directory / name, archive / name
+        if target.is_file() and not source.exists():
+            continue
+        if target.exists() or not source.is_file():
+            raise ValueError("Ambiguous interrupted Stage 2 submission")
+        source.rename(target)
+    sync_directory(archive)
+    sync_directory(directory)
 
 
 class ExactGroups:

@@ -1248,9 +1248,11 @@ def test_runner_generated_practice_request_reaches_dispatcher(tmp_path, monkeypa
         return summary, None
 
     async def subprocess(*command, **options):
-        job = s.read_sealed(Path(command[command.index("--request") + 1]))
+        request = Path(command[command.index("--request") + 1])
+        job = s.read_sealed(request)
         assert job["parameters"]["practices"] is None
-        stage2_jobs.execute(job["kind"], Path(job["out"]), job["parameters"], 1., 1)
+        with stage2_jobs.stage2_host.attempt_scope(request.parent, job):
+            stage2_jobs.execute(job["kind"], Path(job["out"]), job["parameters"], 1., 1)
         return SimpleNamespace(wait=success)
 
     async def success():
@@ -1553,6 +1555,172 @@ def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, m
     fake_receipt.succeeded.assert_not_called()
 
 
+@pytest.mark.parametrize("scenario,expected", [("lost", 2), ("gate", 1), ("worker", 1), ("exhaust", 3)])
+def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage2_claims, scenario, expected):
+    from contextlib import nullcontext
+    from decimal import Decimal
+    from infra import modal_stage2 as fit, stage2_host
+    from scripts import stage2_jobs
+
+    out, state = tmp_path / "round-1", tmp_path / "state"
+    step = state / "steps/trial"
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    monkeypatch.setattr(runner, "RUN", tmp_path)
+    monkeypatch.setattr(runner, "STATE", state)
+    monkeypatch.setattr(runner, "FAILURE", tmp_path / "failure.json")
+    monkeypatch.setattr(stage2_layout, "RUN", tmp_path)
+    monkeypatch.setattr(stage2_jobs, "STATE", state)
+    monkeypatch.setattr(stage2_jobs, "approved_source", lambda *_: {})
+    monkeypatch.setattr(stage2_jobs, "publish", lambda *args, **kwargs: None)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("CAP", "100")
+    monkeypatch.setattr(spend, "metered_cost", lambda *, per_app: (Decimal(0), {}))
+    monkeypatch.setattr(fit, "worker_sources", dict)
+    monkeypatch.setattr(fit, "approved_worker_sources", lambda _: {})
+    monkeypatch.setattr(fit, "training_image_for", lambda *_: None)
+    monkeypatch.setattr(fit, "interrupted_journal", lambda *_: pytest.fail("read lost metrics"))
+    monkeypatch.setattr(gates, "admitted_round", lambda *args, **kwargs: None)
+    inputs = dict(config=s.fit_config("ppo", s.PILOT, s.RATES[0], 1), source_sha256="approved",
+                  behavior_sha256=p.V1_SHA256, actor_sha256=p.V1_SHA256,
+                  recording=dict(behavior_sha256=p.V1_SHA256, sampler="flow-sde", producer="v1", shard_order=[2, 1]))
+    calls, checked, reads = [], [], []
+
+    def read(name):
+        reads.append(name)
+        return [fit_volume[name]]
+
+    def remote(request, limit, sources, key):
+        attempt = len(calls) + 1
+        assert request == inputs and key[-1] == attempt and limit == s.ROUND_SECONDS
+        assert len(checked) == attempt - 1 and not (out / "latest.pt").exists()
+        assert not reads and not runner.FAILURE.exists()
+        stage2_claims.id = f"fc-{attempt}"
+        assert fit.claim_stage2_entry(key) == 1
+        calls.append(key)
+        if scenario == "worker":
+            def worker():
+                raise TimeoutError("worker timeout")
+            stage2_host.protect_worker(worker)()
+        if scenario == "gate":
+            return dict(worker_entries=1, gpu_seconds=1., error="connection lost", error_type="GateError"), None
+        digest = fit.commit_events(key, 1, [], complete=True)
+        if attempt == 1 or scenario == "exhaust":
+            raise fit.modal.exception.ConnectionError("temporary DNS outage")
+        return dict(worker_entries=1, gpu_seconds=1., worker_sources={}, worker_source_sha256="approved",
+                    journal_sha256=digest, updates=[]), b"new checkpoint"
+
+    def app(name):
+        return SimpleNamespace(name=name, run=nullcontext, app_id="ap-" + str(len(calls) + 1) * 22,
+                               function=lambda **kwargs: lambda worker: SimpleNamespace(remote=remote))
+
+    def info(*args):
+        attempt = len(calls)
+        record = s.read_sealed(step / f"host-{attempt}.json")
+        assert record["status"] == "interrupted" and record["error"] == "temporary DNS outage" and record["time"]
+        assert args == ("app", "info", record["app_id"], "--json")
+        assert record["app_id"] == "ap-" + str(attempt) * 22
+        checked.append(attempt)
+        return json.dumps(dict(app_id=record["app_id"], description=record["apps"][-1]["name"],
+                               lifecycle=dict(state="stopped")))
+
+    async def subprocess(*command, env, **kwargs):
+        async def wait():
+            with monkeypatch.context() as child:
+                for name in ("STEP", "STATE", "PHASE", "FAILURE"):
+                    child.setenv(f"MICROVLA_STAGE2_{name}", env[f"MICROVLA_STAGE2_{name}"])
+                try:
+                    stage2_jobs.main(command[3:])
+                except spend.HostInterrupted:
+                    return stage2_host.INTERRUPTED_EXIT
+                except (gates.GateError, RuntimeError):
+                    assert scenario in ("worker", "gate")
+                    return 1
+                return 0
+        return SimpleNamespace(wait=wait)
+
+    monkeypatch.setattr(fit.JOURNALS, "read_file", read)
+    monkeypatch.setattr(fit.modal, "App", app)
+    monkeypatch.setattr(fit.modal, "enable_output", nullcontext)
+    monkeypatch.setattr(spend, "modal_output", info)
+    monkeypatch.setattr(spend, "active_apps", list)
+    monkeypatch.setattr(runner.asyncio, "create_subprocess_exec", subprocess)
+    obj = runner.Runner.__new__(runner.Runner)
+    obj.source, obj.token, obj.phase, obj.py = "approved", "test", "smoke", "unused"
+    obj.args, obj.artifacts = SimpleNamespace(max_containers=1), set()
+    with runner.failure_scope("smoke"):
+        with nullcontext() if scenario == "lost" else pytest.raises(RuntimeError):
+            asyncio.run(obj.step("trial", "fit", out, dict(inputs=inputs, parent=None, assets={}),
+                                 ["training.json", "started.json", "latest.pt"], source_receipt="training.json"))
+    assert len(calls) == len(set(calls)) == expected
+    holds = json.loads(spend.ledger_path().read_bytes())["pending"]
+    assert len(holds) == expected
+    for attempt in checked:
+        receipt = s.read_sealed(step / f"host-{attempt}.json")
+        hold = holds[receipt["apps"][-1]["reservation"]]
+        assert not hold["complete"] and float(hold["dollars"]) == fit.MAX_ENTRIES * s.ROUND_SECONDS * fit.RATE * fit.MARGIN
+        assert s.read_sealed(step / f"host-{attempt}-stopped.json")["interrupted_sha256"] == receipt["sha256"]
+        assert s.read_sealed(out / f"host-{attempt}/started.json")["worker_entry"] == list(calls[attempt - 1])
+    if scenario == "lost":
+        assert checked == [1] and not runner.FAILURE.exists()
+        assert reads == [f"/{fit.journal_path(calls[1], 1)}"] and len(fit_volume) == 2
+        assert (out / "latest.pt").read_bytes() == b"new checkpoint"
+        assert s.read_sealed(out / "training.json")["host_attempt"] == 2
+        appendix = import_module("experiments.05_comparison.stage2_analysis").host_appendix(state / "steps")
+        assert appendix["host_by_method"]["ppo"]["fit"] == dict(steps=1, attempts=2, interruptions=1)
+    else:
+        assert runner.FAILURE.exists() and not (out / "latest.pt").exists() and not reads
+        assert checked == ([1, 2, 3] if scenario == "exhaust" else [])
+        if scenario == "gate":
+            assert s.read_sealed(out / "training.json")["status"] == "failed"
+
+
+def test_host_wait_requires_positive_stop_and_rechecks_after_stop(monkeypatch):
+    from infra import stage2_host
+
+    clock = SimpleNamespace(now=0)
+    app = dict(app_id="ap-" + "X" * 22, name="microvla-s2-fixture")
+    commands = []
+
+    def command(*args):
+        commands.append(args)
+        if len(commands) == 1:
+            raise OSError("offline")
+        if args[1] == "stop":
+            return ""
+        state = "stopped" if len(commands) >= 6 else "ephemeral"
+        return json.dumps(dict(app_id=app["app_id"], description=app["name"], lifecycle=dict(state=state)))
+
+    monkeypatch.setattr(stage2_host, "time", SimpleNamespace(monotonic=lambda: clock.now,
+                        sleep=lambda seconds: setattr(clock, "now", clock.now + seconds)))
+    monkeypatch.setattr(stage2_host, "WAIT_SECONDS", 15)
+    monkeypatch.setattr(spend, "modal_output", command)
+    monkeypatch.setattr(spend, "active_apps", list)
+    assert stage2_host.wait_stopped(app)["stop_requested"]
+    assert commands[-2:] == [("app", "stop", app["app_id"], "--yes"), ("app", "info", app["app_id"], "--json")]
+    monkeypatch.setattr(spend, "active_apps", lambda: [(app["name"], app["app_id"])])
+    with pytest.raises(RuntimeError, match="Cannot verify stopped"):
+        stage2_host.wait_stopped(app)
+    with pytest.raises(ValueError, match="identity mismatch"):
+        stage2_host.wait_stopped(dict(app, app_id="ap-" + "Y" * 22))
+    assert commands[-1][1] == "info"
+
+
+def test_host_error_boundary():
+    import socket
+    from infra import modal_app, stage2_host
+    from grpclib import GRPCError, Status
+
+    errors = modal_app.modal.exception
+    for error in (errors.ClientClosed(), errors.ConnectionError(), TimeoutError(), socket.gaierror(socket.EAI_AGAIN, ""),
+                  GRPCError(Status.UNAVAILABLE), GRPCError(Status.DEADLINE_EXCEEDED)):
+        assert stage2_host.transient(error)
+    remote = TimeoutError()
+    remote.__line_cache__ = {}
+    for error in (errors.FunctionTimeoutError(), remote, GRPCError(Status.INTERNAL), OSError("offline"),
+                  gates.GateError("UNAVAILABLE"), RuntimeError("Temporary failure in name resolution")):
+        assert not stage2_host.transient(error)
+
+
 def test_dense_final_guard_only_archives_provably_unsent_fit(tmp_path, stage_failure_path):
     from unittest.mock import Mock
     from infra.modal_app import submit_stage2_fit
@@ -1682,6 +1850,88 @@ def test_partial_journal_is_unsent_but_remote_error_stays_unresolved(tmp_path, m
             wave()
         with pytest.raises(ValueError, match="Unaccounted"):
             exact.recover(results)
+
+
+@pytest.mark.parametrize("kind", ["collect", "evaluate"])
+def test_host_wave_retries_only_unreturned_submissions(tmp_path, monkeypatch, stage2_claims, kind):
+    from contextlib import nullcontext
+    from decimal import Decimal
+    from core import rollout, stage_test_evidence
+    from core.stage2_collection import ExactGroups, ExactStarts
+    from infra import modal_app, stage2_host
+
+    step, out = tmp_path / "step", tmp_path / "out"
+    request = p.seal_manifest(kind=kind, out=str(out))
+    checkpoint = tmp_path / "model"
+    checkpoint.write_bytes(b"fixture")
+    spec, digest = f"tiny:{checkpoint}", s.digest(checkpoint)
+    manifest = {"fixture.py": "a" * 64}
+    source = stage_test_evidence.source_tree_hash(manifest=manifest)
+    jobs = [dict(suite=p.SUITE, task_id=0, init=["random", group], group_id=group, replica_id=replica,
+                 noise_seed=replica, video=False, _arm="v1") for group in (11, 12) for replica in range(4)]
+    bundles = [[(spec, job)] for job in jobs[::4]]
+    evaluation = kind == "evaluate"
+    submitted = []
+
+    def stream(calls, *, order_outputs):
+        attempt = stage2_host.number()
+        claims = [call[-1] if evaluation else call[-2] for call in calls]
+        submitted.append(claims)
+        stage2_claims.id = f"fc-{attempt}"
+        for key in claims:
+            assert key[-1] == attempt and modal_app.claim_stage2_entry(key) == 1
+        policy, batch = calls[0][:2]
+        if evaluation:
+            policy, job = batch[0][0]
+            batch = [job]
+        outputs = [(dict(job, policy_spec=policy, checkpoint_sha256=digest, success=False, arm="v1",
+                         worker_entries=1, worker_source_sha256=source, host_cpu={"model": "fixture"},
+                         shard_id=str(attempt)), None if evaluation else b"episode", None) for job in batch]
+        yield outputs, 1., {}
+        if attempt == 1:
+            raise TimeoutError("client stream")
+
+    def app(name):
+        return SimpleNamespace(name=name, run=nullcontext, app_id="ap-" + str(stage2_host.number()) * 22)
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("MICROVLA_STAGE2_STEP", "microvla-s2-wave")
+    monkeypatch.setattr(spend, "metered_cost", lambda *, per_app: (Decimal(0), {}))
+    monkeypatch.setattr(modal_app.modal, "App", app)
+    monkeypatch.setattr(modal_app.modal, "enable_output", nullcontext)
+    monkeypatch.setattr(modal_app, "microvla_root", lambda: tmp_path)
+    monkeypatch.setattr(modal_app, "rollout_function", lambda *args, **kwargs: SimpleNamespace(starmap=stream))
+    monkeypatch.setattr(stage2_host, "wait_stopped", lambda app: dict(app_id=app["app_id"], state="stopped"))
+    exact = ExactStarts(out, "run", bundles) if evaluation else ExactGroups(out)
+
+    def collect():
+        options = dict(source_files=manifest, spend_cap=10, max_containers=2, original=True, exact=exact)
+        with spend.stage_step(), stage2_host.attempt_scope(step, request), rollout.Results(out, unique=evaluation) as results:
+            if evaluation:
+                exact.recover(results)
+                modal_app.collect_evaluation_modal(results, bundles, 1, stage=True, expected_digests={spec: digest},
+                                                   **options)
+            else:
+                modal_app.collect_modal(results, spec, jobs, record=True, shard_size=4, expected_sha256=digest, **options)
+            exact.recover(results, complete=True)
+            assert len(results.rows) == (2 if evaluation else 8)
+            assert len(results.path.read_bytes().splitlines()) == len(results.rows)
+
+    with pytest.raises(spend.HostInterrupted):
+        collect()
+    assert not spend.stage_failure_record() and len(list(exact.directory.glob("*.json"))) == 2
+    with pytest.raises(FileNotFoundError):
+        stage2_host.next_attempt(step, request)
+    assert len(list(exact.directory.glob("*.json"))) == 2
+    assert stage2_host.next_attempt(step, request, reconcile=True) == 2
+    with pytest.raises(ValueError, match="Missing or conflicting"):
+        stage2_host.require_completed(step, request)
+    assert len(list(exact.directory.glob("*.json"))) == 1
+    collect()
+    assert [len(wave) for wave in submitted] == [2, 1]
+    assert submitted[0][1][:-1] == submitted[1][0][:-1]
+    holds = json.loads(spend.ledger_path().read_bytes())["pending"]
+    assert sorted(entry["complete"] for entry in holds.values()) == [False, True]
 
 
 def test_exact_group_recovers_partial_commit_and_rejects_uncounted_attempt(tmp_path):

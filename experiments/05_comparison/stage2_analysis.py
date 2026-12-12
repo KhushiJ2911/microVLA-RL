@@ -45,17 +45,50 @@ def analyze(rows, expected, *, replicates=shared.BOOTSTRAP_REPLICATES):
                                                    for arm, metrics in shared.descriptive_statistics(valid).items()})
 
 
-def fit_appendix(admission):
+def host_appendix(steps):
+    from infra import stage2_host
+
+    attempts, by_method = {}, {}
+    for done in sorted(steps.glob("*/complete.json")):
+        step = done.parent
+        request = s.read_sealed(step / "request.json")
+        kind, args = request["kind"], request["parameters"]
+        if kind not in stage2_host.KINDS:
+            continue
+        commit = s.read_sealed(done)
+        count = stage2_host.require_completed(step, request)
+        if (commit["request_sha256"] != request["sha256"]
+                or any(commit["files"].get(str(path)) != s.digest(path) for path in step.glob("host-*.json"))):
+            raise ValueError(f"Invalid host attempt evidence for {step.name}")
+        attempts[step.name] = count
+        if kind == "evaluate":
+            methods = {arm.get("method", "v1") for arm in args["arms"]}
+        elif kind == "collect":
+            methods = {args.get("producer", "v1")}
+        else:
+            methods = {s.DENSE if kind == s.DENSE else args["inputs"]["config"]["method"]}
+            kind = "fit"
+        for method in sorted(methods):
+            totals = by_method.setdefault(s.display_arm(method), {}).setdefault(kind, dict(steps=0, attempts=0,
+                                                                                       interruptions=0))
+            totals["steps"] += 1
+            totals["attempts"] += count
+            totals["interruptions"] += count - 1
+    return dict(host_attempts=attempts, host_by_method=by_method,
+                host_interruptions=sum(count - 1 for count in attempts.values()))
+
+
+def fit_appendix(admission, *, steps=None):
     entries = {s.display_arm(label): counts for label, counts in admission["pilot_worker_entries"].items()}
     for arm in admission["arms"]:
         if arm.get("method") in (*s.METHODS, s.DENSE):
             entries[s.display_arm(arm["arm"])] = arm["worker_entries"]
     counts = [count for rounds in entries.values() for count in rounds.values()]
     return dict(worker_entries=entries, fits=len(counts), redelivered_fits=sum(n > 1 for n in counts),
-                redeliveries=sum(n - 1 for n in counts))
+                redeliveries=sum(n - 1 for n in counts), **(host_appendix(steps) if steps is not None else {}))
 
 
-def report(final, lock, admission):
+def report(final, lock, admission, *, steps=None):
     summary = s.read_sealed(final / "summary.json")
     run = json.loads((final / "run-id.json").read_bytes())
     expected_run = {key: value for key, value in run.items() if key != "run_id"}
@@ -101,7 +134,7 @@ def report(final, lock, admission):
                            ppo_rate=admission["ppo_rate"],
                            admission_sha256=admission["sha256"], voided_by_task=summary["voided_by_task"],
                            deployment=summary["deployment"],
-                           fit_appendix=fit_appendix(admission),
+                           fit_appendix=fit_appendix(admission, steps=steps),
                            online_gpu_seconds={label: arm["gpu_seconds"] for label, arm in arms.items()
                                                if "gpu_seconds" in arm},
                            video_audit=stage_audit.audit_report(

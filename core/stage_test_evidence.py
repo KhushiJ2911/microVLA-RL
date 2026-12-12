@@ -93,6 +93,8 @@ def fixture_invocation():
         "test_stage2_interruption_during_source_verification_consumes_entry": (
             "collection", "evaluation", "fit", "recap-dense"),
         "test_fit_restarts_fresh_and_only_returning_journal_is_admitted": (False, True),
+        "test_runner_host_fit_reconciliation": ("lost-2", "gate-1", "worker-1", "exhaust-3"),
+        "test_host_wave_retries_only_unreturned_submissions": ("collect", "evaluate"),
         "test_collection_restart_retains_reservation_and_overruns": (False, True),
         "test_evaluation_smoke_admission_and_final_refusals": (False, True),
         "test_real_zero_step_production_reload_and_task_keys": s.EULER_METHODS,

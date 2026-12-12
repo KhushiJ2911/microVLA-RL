@@ -18,6 +18,7 @@ from core.policies import tiny_policy_spec
 from core.stage2_evaluate import EVALUATION_SMOKE, require_evaluation_smoke, verify_final_returns
 from core.stage2_layout import REGISTRY, ROOT, RUN, STATE, input_path
 from core.stage_test_evidence import fixture_invocation, source_tree_hash, source_tree_manifest
+from infra import stage2_host
 from infra.spend import assert_no_failure, record_failure
 
 
@@ -157,7 +158,11 @@ class Runner:
         request_path, done = state / "request.json", state / "complete.json"
         files = [out / name for name in outputs]
         p.write_manifest(request_path, request)
+        managed = kind in stage2_host.KINDS
         if done.exists():
+            if managed:
+                stage2_host.require_completed(state, request)
+            files.extend(sorted(state.glob("host-*.json")))
             verify_commit(done, request, files)
             self.artifacts.update([request_path, done, *files])
             print(f"Skipped {name} (verified)", flush=True)
@@ -184,14 +189,30 @@ class Runner:
             cmd += ["--request", str(request_path), "--max-containers", str(self.args.max_containers)]
         out.mkdir(parents=True, exist_ok=True)
         log.parent.mkdir(parents=True, exist_ok=True)
-        print(f"Starting {name}. See {log.relative_to(ROOT)}.", flush=True)
-        with log.open("ab") as output:
-            process = await asyncio.create_subprocess_exec(*cmd, env=env, stdout=output, stderr=output,
-                                                           stdin=asyncio.subprocess.DEVNULL, start_new_session=True)
-            status = await process.wait()
+        attempt = await asyncio.to_thread(stage2_host.next_attempt, state, request, reconcile=True) if managed else 1
+        while True:
+            assert_no_failure()
+            print(f"Starting {name} (host attempt {attempt}). See {log.relative_to(ROOT)}.", flush=True)
+            with log.open("ab") as output:
+                process = await asyncio.create_subprocess_exec(*cmd, env=env, stdout=output, stderr=output,
+                                                               stdin=asyncio.subprocess.DEVNULL, start_new_session=True)
+                status = await process.wait()
+            if not managed or status != stage2_host.INTERRUPTED_EXIT:
+                break
+            try:
+                following = await asyncio.to_thread(stage2_host.next_attempt, state, request, reconcile=True)
+                if following != attempt + 1:
+                    raise RuntimeError(f"Missing Stage 2 interruption evidence for {name}")
+                attempt = following
+            except Exception as exc:
+                record_failure(exc, step=name, status=status)
+                raise
         if status:
             record_failure(f"{name} exited with status {status}. See {log}.", step=name, status=status)
             raise RuntimeError(f"{name} failed. See {log}.")
+        if managed and stage2_host.require_completed(state, request) != attempt:
+            raise ValueError(f"Stage 2 host attempt changed for {name}")
+        files.extend(sorted(state.glob("host-*.json")))
         save_commit(done, request, files)
         self.artifacts.update([request_path, done, *files])
 

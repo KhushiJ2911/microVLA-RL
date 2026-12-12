@@ -39,6 +39,10 @@ class SpendBusy(SpendRefused):
     pass
 
 
+class HostInterrupted(RuntimeError):
+    """A Stage 2 client lost its remote call; the runner must reconcile its app."""
+
+
 def stage_app_name(default, suffix=""):
     name = os.environ.get("MICROVLA_STAGE2_STEP") or os.environ.get("MICROVLA_STAGE1_STEP")
     return f"{name}{suffix}" if name else default
@@ -111,6 +115,8 @@ def stage_step(step=None, *, enabled=True):
     token = _stage_step.set(name)
     try:
         yield
+    except HostInterrupted:
+        raise
     except SystemExit as exc:
         if exc.code:
             record_failure(exc, status=exc.code if isinstance(exc.code, int) else 1)
