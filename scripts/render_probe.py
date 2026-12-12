@@ -20,7 +20,7 @@ from infra.modal_render_probe import VARIANTS, probe_worker
 from infra.spend import assert_no_failure, reserve
 
 
-K, N, TIMEOUT = 8, 24, 480
+K, N, TIMEOUT = 8, int(os.environ.get("PROBE_N", "24")), 480
 
 
 def locked_starts():
