@@ -389,8 +389,15 @@ def test_locks_phase_reseals_only_source_changes(tmp_path, monkeypatch):
     assert jobs(before) == jobs(after)
     assert before["final"]["audit_starts"] == after["final"]["audit_starts"]
     for record in (*after.values(), *after["round2"]["pools"].values()):
-        assert record["generator_sha256"] == s.digest(source)
+        assert record["generator_sha256"] == p.manifest_sha256(dict(source_sha256=s.digest(source),
+                                                                    render_env=s.RENDER_ENV))
         assert record["sha256"] == p.manifest_sha256(record)
+    monkeypatch.setitem(s.RENDER_ENV, "LP_NATIVE_VECTOR_WIDTH", "fixture")
+    with pytest.raises(ValueError, match="generator"):
+        s.read_locks(directory, exclusions)
+    resealed = s.write_locks(directory, exclusions)
+    assert jobs(resealed) == jobs(before)
+    assert all(resealed[name]["sha256"] != after[name]["sha256"] for name in after)
 
 
 def test_lock_reseal_refuses_changed_jobs_metadata_or_sidecar_before_writing(tmp_path, monkeypatch):
@@ -1813,7 +1820,7 @@ def test_stage2_worker_modules_defer_torch_and_numpy():
     # This pytest module already imported both libraries. Check worker startup in a fresh interpreter.
     probe = """
 import sys
-from infra import modal_app, modal_stage2, modal_stage2_replay
+from infra import modal_app, modal_render_probe, modal_stage2, modal_stage2_replay
 loaded = {"torch", "numpy"}.intersection(sys.modules)
 if loaded:
     raise RuntimeError(f"Imported before Stage 2 CPU pin: {sorted(loaded)}")
@@ -1822,15 +1829,22 @@ if loaded:
 
 
 def test_pin_stage2_cpu_env_restores_overrides_and_missing_keys(monkeypatch):
-    from infra.modal_app import STAGE2_CPU_ENV, pin_stage2_cpu_env
+    from infra.modal_app import RENDER_ENV, STAGE2_CPU_ENV, pin_stage2_cpu_env, render_metadata
 
-    for key in STAGE2_CPU_ENV:
+    monkeypatch.setitem(RENDER_ENV, "LP_NATIVE_VECTOR_WIDTH", "128")
+    for key in STAGE2_CPU_ENV | RENDER_ENV:
         monkeypatch.setenv(key, "overridden")
+    monkeypatch.setenv("GALLIUM_OVERRIDE_CPU_CAPS", "avx")
     monkeypatch.delenv("MKL_NUM_THREADS")
-    monkeypatch.delitem(sys.modules, "torch")
+    for name in ("torch", "mujoco", "OpenGL.EGL", "robosuite"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
     pin_stage2_cpu_env()
     assert {key: os.environ[key] for key in STAGE2_CPU_ENV} == STAGE2_CPU_ENV
+    assert render_metadata() == dict(render_env=RENDER_ENV, effective_render_env=RENDER_ENV)
     assert "torch" not in sys.modules
+    monkeypatch.setitem(sys.modules, "OpenGL.EGL", object())
+    with pytest.raises(RuntimeError, match="EGL import"):
+        pin_stage2_cpu_env()
 
 
 def test_pin_stage2_cpu_env_refuses_loaded_torch_before_mutation(monkeypatch):
@@ -1841,6 +1855,36 @@ def test_pin_stage2_cpu_env_refuses_loaded_torch_before_mutation(monkeypatch):
     with pytest.raises(RuntimeError, match="torch is already imported"):
         pin_stage2_cpu_env()
     assert os.environ["OMP_NUM_THREADS"] == "8"
+
+
+def test_render_probe_pairs_same_host_and_refuses_incomplete_results(monkeypatch):
+    from hashlib import sha256
+    from scripts import render_probe as probe
+
+    monkeypatch.setattr(probe, "N", 2)
+    starts = [dict(task_id=i, reset_seed=100 + i) for i in range(probe.K)]
+
+    def worker(index, flags, baseline, other):
+        host = dict(flags=flags.split(), flags_sha256=sha256(flags.encode()).hexdigest())
+        variants = []
+        for env, value in zip(probe.VARIANTS, (baseline, other, baseline, other), strict=True):
+            rows = [dict(job, settled_obs_sha256=value * 64, settled_pose_sha256="0" * 64) for job in starts]
+            variants.append(dict(env=env or {}, host_cpu=host, rows=rows, renderer="llvmpipe", gl_version="Mesa"))
+        return dict(index=index, source_sha256="approved", seconds=10, variants=variants)
+
+    results = [worker(1, "avx avx2", "a", "b"), worker(0, "avx", "b", "a")]
+    report = probe.summarize(results, starts, "approved")
+    baseline, narrow, wide, caps = report["variants"]
+    # Swapping observations preserves the set of hashes but changes both paired returns.
+    assert narrow["starts"][0]["distinct_hashes"] == baseline["starts"][0]["distinct_hashes"]
+    assert narrow["starts"][0]["changed_vs_baseline"] == 2
+    assert narrow["changed_vs_baseline"] and not wide["changed_vs_baseline"] and not caps["changed_vs_128"]
+    assert baseline["starts"][0]["hashes_by_flags"][sha256(b"avx").hexdigest()] == {"b" * 64: 1}
+    with pytest.raises(ValueError, match="one return"):
+        probe.summarize(results[:1], starts, "approved")
+    results[1]["variants"][2]["rows"].pop()
+    with pytest.raises(ValueError, match="incomplete"):
+        probe.summarize(results, starts, "approved")
 
 
 def test_stage2_cpu_runtime_reports_all_mismatches(monkeypatch):
@@ -1912,6 +1956,11 @@ def test_dense_and_rollout_workers_reject_late_source_and_lock_edits(tmp_path, m
     lock.write_text('[[package]]\nname="torch"\nversion="1"\n')
     manifest = evidence.source_tree_manifest(root)
     assert evidence.verify_worker_source(manifest) == evidence.source_tree_hash(manifest=manifest)
+    with monkeypatch.context() as patch:
+        patch.setitem(modal_app.RENDER_ENV, "LP_NATIVE_VECTOR_WIDTH", "fixture")
+        assert evidence.source_tree_hash(root) != evidence.source_tree_hash(manifest=manifest)
+        with pytest.raises(ValueError, match="renderer pin"):
+            evidence.verify_worker_source(manifest)
     assert common.dependency_versions(reference, manifest) == {"torch": "1"}
     for path in (root / "scripts/posttrain.py", root / "infra/modal_app.py", lock):
         original = path.read_bytes()

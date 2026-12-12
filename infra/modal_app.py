@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 
-from core.common import MICROVLA_REFERENCE_SOURCES, dependency_versions, microvla_root
+from core.common import MICROVLA_REFERENCE_SOURCES, RENDER_ENV, dependency_versions, microvla_root
 from infra.spend import DEFAULT_CAP, DEFAULT_MAX_CONTAINERS
 
 
@@ -41,6 +41,7 @@ MOUNTED_CHECKPOINT = "/checkpoints/tiny.pt"
 MOUNTED_NOISE = "/checkpoints/noise.pt"
 ASSET_REVISION = "0b3ea86be5fe169d0fd036ae63d1070ec09e90f6"
 MESA_VENDOR = "/usr/share/glvnd/egl_vendor.d/50_mesa.json"
+LLVMPIPE_KEYS = ("GALLIUM_OVERRIDE_CPU_CAPS", "LP_NATIVE_VECTOR_WIDTH")
 STAGE2_CPU_ENV = {
     "ATEN_CPU_CAPABILITY": "avx2", "MKL_CBWR": "AVX2", "MKL_NUM_THREADS": "2",
     "ONEDNN_MAX_CPU_ISA": "AVX2", "DNNL_MAX_CPU_ISA": "AVX2", "OMP_NUM_THREADS": "2",
@@ -50,10 +51,26 @@ STAGE2_CPU_ENV = {
 
 
 def pin_stage2_cpu_env():
-    """Restore the image settings at worker entry, before native thread pools initialize."""
+    """Restore the image settings before native thread pools or EGL initialize."""
     if "torch" in sys.modules:
         raise RuntimeError("Cannot pin Stage 2 CPU environment: torch is already imported")
-    os.environ.update(STAGE2_CPU_ENV)
+    if RENDER_ENV and any(name in sys.modules for name in ("mujoco", "OpenGL.EGL", "robosuite")):
+        raise RuntimeError("Cannot pin Stage 2 renderer after simulator or EGL import")
+    if RENDER_ENV:
+        for key in LLVMPIPE_KEYS:
+            os.environ.pop(key, None)
+    os.environ.update(STAGE2_CPU_ENV | RENDER_ENV)
+
+
+def render_settings():
+    return {key: os.environ[key] for key in (*LLVMPIPE_KEYS, *RENDER_ENV) if key in os.environ}
+
+
+def render_metadata():
+    effective = render_settings()
+    if RENDER_ENV and RENDER_ENV != effective:
+        raise RuntimeError("Stage 2 renderer environment differs from the pinned image")
+    return dict(render_env=dict(RENDER_ENV), effective_render_env=effective)
 
 
 def stage2_cpu_runtime():
@@ -172,11 +189,13 @@ config.mkdir(parents=True, exist_ok=True)
     if config.gpu:
         renderer_env = {"NVIDIA_DRIVER_CAPABILITIES": "compute,utility,graphics"}
     else:
-        renderer_env = {
-            "LIBGL_ALWAYS_SOFTWARE": "1", "__EGL_VENDOR_LIBRARY_FILENAMES": MESA_VENDOR,
-            # Keep llvmpipe on its 256-bit shader path even on AVX-512 hosts.
-            "GALLIUM_OVERRIDE_CPU_CAPS": "avx", "LP_NATIVE_VECTOR_WIDTH": "256",
-        }
+        renderer_env = {"LIBGL_ALWAYS_SOFTWARE": "1", "__EGL_VENDOR_LIBRARY_FILENAMES": MESA_VENDOR}
+        # Preserve the smoke image for the baseline. A selected Stage 2 variant replaces
+        # both old overrides, so a width-only pin does not silently inherit "avx".
+        if source_files is None or not RENDER_ENV:
+            renderer_env.update(GALLIUM_OVERRIDE_CPU_CAPS="avx", LP_NATIVE_VECTOR_WIDTH="256")
+    if source_files is not None:
+        renderer_env.update(RENDER_ENV)
     image = (image
              .pip_install(*pins("lerobot hf-libero robosuite mujoco numpy pillow huggingface-hub gymnasium "
                                 "numba scipy pyopengl opencv-python opencv-python-headless transformers av"))
@@ -309,6 +328,7 @@ def rollout_shard(policy_spec, jobs, record, success_only=False, config=RolloutC
         device, settings, renderer = _rollout_runtime(config, folder)
         if source_files is not None:
             metadata["cpu_inference"] = stage2_cpu_runtime()
+            metadata.update(render_metadata())
         if config.gpu or config.num_envs > 1:
             runner = VectorRunner(policy_spec, device, config.num_envs, render_on_demand=config.render_on_demand,
                                   render_env=settings, base_sha256=behavior_sha256, mounted_sha256=mounted_sha256)
@@ -388,6 +408,7 @@ def evaluation_shard(arms, bundles, config, source_files=None, entry_key=None):
         device, settings, renderer = _rollout_runtime(config, folder)
         if source_files is not None:
             runtime = stage2_cpu_runtime()
+            render = render_metadata()
         sequential = bool(bundles[0][0][1].get("_deployment_metrics"))
         with evaluation_runner(arms, device, config.num_envs, config.render_on_demand, settings,
                                sequential=sequential) as run:
@@ -411,6 +432,7 @@ def evaluation_shard(arms, bundles, config, source_files=None, entry_key=None):
         for row, _, _ in outputs:
             row["worker_source_sha256"] = verified
             row["cpu_inference"] = runtime
+            row.update(render)
             row.update(worker_peak_rss_kib=peak, worker_elapsed_s=elapsed)
     return outputs, elapsed, renderer
 

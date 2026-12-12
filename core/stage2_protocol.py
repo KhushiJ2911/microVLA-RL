@@ -6,6 +6,7 @@ import random
 import re
 
 from core import protocols as p
+from core.common import RENDER_ENV
 from core.stage2_layout import input_path
 from core.rollout import atomic_bytes
 
@@ -102,8 +103,11 @@ def prior_exclusions(stage1, phase_one, fresh_600, fresh_75):
 def generate_locks(exclusions):
     used = set(exclusions["excluded_resets"])
     noise_used = set()
+    # Bind the renderer to the existing generator seal. Source-only resealing still
+    # reconstructs and compares every job, audit start and other lock field.
+    generator = p.manifest_sha256(dict(source_sha256=digest(__file__), render_env=RENDER_ENV))
     common = dict(stage=2, exclusions_sha256=exclusions["sha256"], base_sha256=p.V1_SHA256,
-                  generator_sha256=digest(__file__))
+                  generator_sha256=generator)
 
     def generate(rng, per_task, seed=None):
         jobs = []
@@ -225,7 +229,7 @@ def round1_lock(lock, sampler):
     if len(selected) != EPISODES // 4 or len(jobs) != EPISODES or {j["group_id"] for j in jobs} != selected:
         raise ValueError("Stage 2 collection requires the original selected Stage 1 groups")
     return p.seal_manifest(stage=2, protocol=p.STAGE2_ROUND1[sampler], seed=lock["seed"],
-                           source_lock_sha256=lock["sha256"], jobs=jobs)
+                           source_lock_sha256=lock["sha256"], render_env=dict(RENDER_ENV), jobs=jobs)
 
 
 def fit_name(method, seed, lr):

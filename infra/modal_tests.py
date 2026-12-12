@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 from core.common import atomic_write, microvla_root
 from core.stage_test_evidence import FIXTURE_ARGS, REQUIRED_TESTS, passed_preflight, source_tree_hash
-from infra.modal_app import RolloutConfig, image_for, modal
+from infra.modal_app import RENDER_ENV, STAGE2_CPU_ENV, RolloutConfig, image_for, modal
 from infra.spend import MARGIN, assert_no_failure, record_failure, reserve, stage_app_name, stage_step
 
 
@@ -61,6 +61,7 @@ def run_pytest(pytest_args, root=REMOTE_ROOT):
     source_before = source_tree_hash(root)
     env = dict(os.environ, PYTHONPATH=str(root), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
     if tuple(pytest_args) == FIXTURE_ARGS:
+        env.update(STAGE2_CPU_ENV | RENDER_ENV)
         env.pop("PYTEST_ADDOPTS", None)
     executed = []
     required = {test: [] for test in REQUIRED_TESTS}

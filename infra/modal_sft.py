@@ -16,7 +16,7 @@ import time
 from types import SimpleNamespace
 
 from core.common import DEMO_CACHE, atomic_write, dependency_versions, microvla_root
-from infra.modal_app import modal
+from infra.modal_app import RENDER_ENV, STAGE2_CPU_ENV, modal
 from infra.spend import DEFAULT_CAP, MARGIN, SpendRefused, assert_no_failure, reserve
 
 
@@ -31,13 +31,14 @@ TEACHER = "google/siglip-base-patch16-224"
 
 def training_image(root, extra_packages=(), *, source_files=None):
     versions = dependency_versions(root, source_files)
+    env = STAGE2_CPU_ENV | RENDER_ENV if source_files is not None else {}
     packages = ("torch", "numpy", "pillow", "transformers", "huggingface-hub", "safetensors", "wandb",
                 *extra_packages)
     return (modal.Image.debian_slim(python_version="3.12")
             .apt_install("build-essential", "libgomp1")
             .pip_install(*(f"{name}=={versions[name]}" for name in packages),
                          index_url="https://pypi.org/simple")
-            .env({"MICROVLA_ROOT": REMOTE_ROOT, "HF_HUB_CACHE": "/opt/hf-hub", "WANDB_CONSOLE": "off"}))
+            .env({"MICROVLA_ROOT": REMOTE_ROOT, "HF_HUB_CACHE": "/opt/hf-hub", "WANDB_CONSOLE": "off", **env}))
 
 
 def image_for(root):

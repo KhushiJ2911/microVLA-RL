@@ -4,7 +4,7 @@ from hashlib import file_digest, sha256
 import json
 from pathlib import Path
 
-from core.common import MICROVLA_REFERENCE_SOURCES, microvla_root
+from core.common import MICROVLA_REFERENCE_SOURCES, RENDER_ENV, microvla_root
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +18,10 @@ REQUIRED_TESTS = (
 )
 
 
+def render_env_digest():
+    return sha256(json.dumps(RENDER_ENV, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
 def source_tree_manifest(root=ROOT):
     root = Path(root)
     sources = [root / "pyproject.toml", *root.glob("*.py"), *root.glob("scripts/*.sh")]
@@ -26,7 +30,7 @@ def source_tree_manifest(root=ROOT):
     reference = microvla_root()
     entries = [(path.relative_to(root).as_posix(), path) for path in sources]
     entries.extend((f"microvla/{name}", reference / name) for name in MICROVLA_REFERENCE_SOURCES)
-    manifest = {}
+    manifest = {"@stage2/render_env": render_env_digest()}
     for name, path in sorted(entries):
         with path.open("rb") as file:
             manifest[name] = file_digest(file, "sha256").hexdigest()
@@ -59,6 +63,8 @@ def stage2_worker_image(image):
 
 def verify_worker_source(manifest):
     """Authenticate the mounted worker packages and upstream inputs before any model work."""
+    if manifest.get("@stage2/render_env") != render_env_digest():
+        raise ValueError("Stage 2 renderer pin differs from the source manifest")
     reference = microvla_root()
     mounted = {f"microvla/{name}": reference / name for name in MICROVLA_REFERENCE_SOURCES}
     for package in WORKER_PACKAGES:

@@ -47,6 +47,12 @@ def test_tiny_matches_eval(path, is_v1):
     np.testing.assert_array_equal(generated_actions, actions)
 
     ckpt, _ = read_tiny(path)
+    if is_v1:
+        from core.rollout import _observation_hash
+        from infra.modal_render_probe import observation_processor
+
+        observe = observation_processor({key: ckpt[key] for key in ("config", "norm", "tokenizer")})
+        assert _observation_hash(observe(raw, task)) == _observation_hash(obs)
     original = TinyPolicy(ckpt, device="cpu")
     pre, post = make_env_pre_post_processors(LiberoEnvConfig(), original.config)
     canonical = pre({**prepare_canonical_observation(raw), "task": [task]})
