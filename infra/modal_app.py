@@ -717,7 +717,7 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
 
 def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConfig(),
                              spend_cap=DEFAULT_CAP, max_containers=DEFAULT_MAX_CONTAINERS, stage=False,
-                             original=False, expected_digests=None, source_files=None, exact=None):
+                             original=False, expected_digests=None, source_files=None, exact=None, probe_timeout=None):
     from core.rollout import job_key, pending_evaluation
     from core.stage_test_evidence import source_tree_hash
     from infra import stage2_host
@@ -728,6 +728,11 @@ def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConf
         raise ValueError("Shard size and maximum containers must be positive")
     # Keep a whole start together. Up to 50 episodes share the worker, including the video allowance.
     timeout = STAGE_EVALUATION_TIMEOUT if stage else ROLLOUT_TIMEOUT
+    if probe_timeout is not None:
+        if (not stage or exact is not None or not source_files or type(probe_timeout) is not int
+                or not 0 < probe_timeout <= timeout):
+            raise ValueError("Invalid Stage 2 probe timeout")
+        timeout = probe_timeout
     if stage:
         shard_size = 1
     if source_sha256 is not None and any(row.get("worker_source_sha256") != source_sha256
@@ -754,6 +759,10 @@ def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConf
                   for chunk in itertools.batched(pending, shard_size)]
         if exact is not None:
             shards = [((*call, stage2_host.scope_key(exact.entry(keys))), keys) for call, keys in shards]
+        elif probe_timeout is not None:
+            # Only one delivery is budgeted per start. claim_stage2_entry refuses
+            # platform restarts for this diagnostic key.
+            shards = [((*call, ("probe-practice", folder, i)), keys) for i, (call, keys) in enumerate(shards)]
         audit_video_keys = {job_key(spec, job) for bundle in pending for spec, job in bundle
                             if stage and job.get("video")}
         _collect_waves(results, shards, build, {spec: (spec, digest) for spec, digest in digests.items()},

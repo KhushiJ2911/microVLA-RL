@@ -46,7 +46,7 @@ def actor_batches(size, rng):
         yield part
 
 
-def actor_candidate(policy, replay, demo, indices, demo_rng, optimizer, params, audit):
+def actor_candidate(policy, replay, demo, indices, demo_rng, optimizer, params, audit, *, kl_ceiling=.02):
     from train import autocast
 
     batch, record, advantage, _ = replay.batch(policy, indices)
@@ -69,7 +69,7 @@ def actor_candidate(policy, replay, demo, indices, demo_rng, optimizer, params, 
     if not finite(norm, *(p.grad for p in params)):
         return {}, "nonfinite_gradient"
 
-    diagnostics, reason = optimizer_candidate(optimizer, params, .02, lambda: audit.candidate(.10, ratio_quantiles=True))
+    diagnostics, reason = optimizer_candidate(optimizer, params, kl_ceiling, lambda: audit.candidate(.10, ratio_quantiles=True))
     return dict(diagnostics, loss=loss.item(), actor_loss=actor.item(), demo_loss=fm.item(),
                 grad_norm=norm.item()), reason
 
@@ -83,7 +83,11 @@ def update_actor_ema(ema, params, decay):
     update_ema(shadows, actor, decay)
 
 
-def run_updates(policy, ema, replay, demo, audit, config, params, deadline, metrics, optimizer, *, record_event=None):
+def run_updates(policy, ema, replay, demo, audit, config, params, deadline, metrics, optimizer, *,
+                record_event=None, probe=None):
+    target, ceiling = (.01, .02) if probe is None else (config["kl_target"], config["kl_ceiling"])
+    if probe is not None:
+        probe.initialize(params)
     seed, round_number = config["seed"], config["round"]
     draws_rng = np.random.default_rng([seed, round_number, 1])
     demo_rng = np.random.default_rng([seed, round_number, 2])
@@ -101,12 +105,15 @@ def run_updates(policy, ema, replay, demo, audit, config, params, deadline, metr
         metrics["attempted_steps"] += 1
         metrics["rollout_draws"] += len(indices)
         metrics["demo_draws"] += s.DEMO_BATCH
-        diagnostics, reason = actor_candidate(policy, replay, demo, indices, demo_rng, optimizer, params, audit)
+        diagnostics, reason = actor_candidate(policy, replay, demo, indices, demo_rng, optimizer, params, audit,
+                                              kl_ceiling=ceiling)
         accepted = reason is None
         if accepted:
             update_actor_ema(ema, params, config["ema"])
+            if probe is not None:
+                probe.accepted(params)
             metrics["accepted_steps"] += 1
-            if diagnostics["kl"] >= .01:
+            if diagnostics["kl"] >= target:
                 reason = "kl_target_reached"
         event = dict(step=step, accepted=accepted, accepted_steps=metrics["accepted_steps"],
                      stop_reason=reason, elapsed_gpu_seconds=time.perf_counter() - (deadline - s.ROUND_SECONDS),
@@ -157,7 +164,7 @@ def flow_movement(gate, parent, raw, deployed):
                 ema_mean_abs_action_delta_vs_v1=ema["v1_delta"])
 
 
-def train_round(inputs, assets, output, started, limit, metrics, *, record_event=None, record_phase=None):
+def train_round(inputs, assets, output, started, limit, metrics, *, record_event=None, record_phase=None, probe=None):
     config = inputs["config"]
     setup_threads(2)
     torch.set_float32_matmul_precision("highest")
@@ -245,14 +252,18 @@ def train_round(inputs, assets, output, started, limit, metrics, *, record_event
         raise gates.GateError("Stage 2 flow replay changed v1 config, normalization or tokenizer")
     if round_number:
         run_updates(policy, ema, replay, demo, audit, config, params, started + limit, metrics, optimizer,
-                    record_event=record_event)
-        # A short or rejected fit never reaches checkpoint serialization.
-        gates.exact_budget(dict(metrics, gpu_seconds=time.perf_counter() - started), previous_seconds=0.)
+                    record_event=record_event, probe=probe)
+        # Only the diagnostic may export an early, accepted KL-target stop.
+        if probe is None or metrics["stop_reason"] != "kl_target_reached" or metrics["accepted_steps"] == s.STEPS:
+            gates.exact_budget(dict(metrics, gpu_seconds=time.perf_counter() - started), previous_seconds=0.)
         raw = deploy(policy, params, names, "cpu")
         log_ratio, kl, times, _ = audit.likelihoods()
         if not finite(log_ratio, kl):
             raise gates.GateError("Nonfinite raw actor likelihood audit")
         metrics["round_local_raw_kl"] = kl.mean().item()
+        if probe is not None:
+            # The next operation replaces the live actor with the production EMA.
+            probe.export(raw, policy, params, names, audit, metrics, config, output.parent)
         with torch.no_grad():
             for actor, shadow in zip(params, ema, strict=True):
                 actor.copy_(shadow)

@@ -140,7 +140,7 @@ def verify_final_returns(out, lock, arms, summary):
 
 
 def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, source_files, selection=None, practices=None,
-             starts_per_task=20, gate=None):
+             starts_per_task=20, gate=None, probe_timeout=None):
     from infra.modal_app import RolloutConfig, _worker_signature, collect_evaluation_modal
     from methods.sft import output_lock
     from core.stage_test_evidence import source_tree_hash
@@ -150,6 +150,8 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, sourc
 
     final = lock["protocol"] == "stage2-final-v1"
     smoke = gate == EVALUATION_SMOKE
+    if probe_timeout is not None and (lock["protocol"] != "stage2-practice-v1" or gate != "collapse"):
+        raise ValueError("Probe timeouts are for Stage 2 practice only")
     if final or smoke:
         from core.stage2_layout import REGISTRY
 
@@ -215,7 +217,8 @@ def evaluate(out, lock, arms, *, spend_cap, max_containers, source_sha256, sourc
         if not results.completed:
             collect_evaluation_modal(results, bundles, 1, config=config, spend_cap=spend_cap,
                                      max_containers=max_containers, stage=True, original=True, source_files=source_files,
-                                     expected_digests={arm["spec"]: arm["sha256"] for arm in arms}, exact=exact)
+                                     expected_digests={arm["spec"]: arm["sha256"] for arm in arms}, exact=exact,
+                                     **({} if probe_timeout is None else {"probe_timeout": probe_timeout}))
             if exact is not None:
                 returns = exact.recover(results)
         if (results.completed or exact is not None) and next(pending_evaluation(results, bundles, worker), None) is not None:
