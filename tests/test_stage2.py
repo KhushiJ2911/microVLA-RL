@@ -2115,10 +2115,8 @@ def test_torch_probe_reserves_bounded_shared_restarts(stage2_claims):
 def test_torch_probe_child_dispatch_environment(monkeypatch, stage2_claims):
     from infra import modal_torch_cpu_probe as worker
 
-    tunables = {"GLIBC_TUNABLES": "glibc.cpu.hwcaps=-AVX512F,-AVX512CD,-AVX512BW,-AVX512DQ,-AVX512VL,"
-                                 "-AVX512_VNNI,-AVX512_BF16,-AVX512_FP16"}
-    assert worker.VARIANTS == (({}, True), (tunables, True),
-                               (dict(tunables, ATEN_CPU_CAPABILITY="default", MKL_CBWR="AVX2,STRICT"), False))
+    assert worker.VARIANTS == (({}, True), (dict(MKL_CBWR="COMPATIBLE"), True), (dict(MKL_CBWR="COMPATIBLE"), False),
+                               (dict(MKL_CBWR="SSE4_2"), False))
     for name in ("GLIBC_TUNABLES", "MKL_ENABLE_INSTRUCTIONS", "MKL_DEBUG_CPU_TYPE"):
         monkeypatch.setenv(name, "inherited")
     for name, value in worker.STAGE2_CPU_ENV.items():
