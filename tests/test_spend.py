@@ -306,13 +306,15 @@ def test_modal_stage2_failed_fit_keeps_full_hold(tmp_path, billing_ledger, monke
     monkeypatch.setattr(fit, "training_image_for", lambda *_: None)
     monkeypatch.setattr(fit, "worker_sources", dict)
     monkeypatch.setattr(fit, "approved_worker_sources", lambda _: {})
+    monkeypatch.setattr(fit, "verify_returned_journal", lambda started, metrics: None)
 
     def reject(*args, **kwargs):
         raise gates.GateError("fit gate rejected")
 
     monkeypatch.setattr(gates, "admitted_round", reject)
     for failure, checkpoint in (("worker exception", None), ("fit gate rejected", b"candidate")):
-        metrics = dict(gpu_seconds=1., worker_sources={}, worker_source_sha256=inputs["source_sha256"])
+        metrics = dict(gpu_seconds=1., worker_entries=1, worker_sources={},
+                       worker_source_sha256=inputs["source_sha256"])
         if checkpoint is None:
             metrics.update(error=failure, error_type="RuntimeError")
         out = tmp_path / failure
@@ -322,7 +324,7 @@ def test_modal_stage2_failed_fit_keeps_full_hold(tmp_path, billing_ledger, monke
             result = fit.fit(out, inputs, {}, parent=None, spend_cap=10, source_files={})
             assert result["status"] == "failed" and result["failure"] == failure
             assert s.read_sealed(out / "training.json") == result and not (out / "latest.pt").exists()
-            assert_full_uncalibrated_hold(patch, config["round_seconds"] * fit.RATE * spend.MARGIN)
+            assert_full_uncalibrated_hold(patch, fit.MAX_ENTRIES * config["round_seconds"] * fit.RATE * spend.MARGIN)
 
 
 def test_modal_tests_interrupted_pytest_keeps_full_hold(tmp_path, billing_ledger, monkeypatch):

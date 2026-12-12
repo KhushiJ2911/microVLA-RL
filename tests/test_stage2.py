@@ -1982,19 +1982,24 @@ def test_render_probe_pairs_same_host_and_refuses_incomplete_results(monkeypatch
 
     def worker(index, flags, baseline, other):
         host = dict(flags=flags.split(), flags_sha256=sha256(flags.encode()).hexdigest())
+        runtime = dict(version="2.0", dispatch=["AVX", "AVX2", "AVX512F"], enabled_features=flags.upper().split())
         variants = []
-        for env, value in zip(probe.VARIANTS, (baseline, other, baseline, other), strict=True):
-            rows = [dict(job, settled_obs_sha256=value * 64, settled_pose_sha256="0" * 64) for job in starts]
-            variants.append(dict(env=env or {}, host_cpu=host, rows=rows, renderer="llvmpipe", gl_version="Mesa"))
+        for i, value in enumerate((baseline, other, baseline)):
+            rows = [dict(job, settled_obs_sha256=value * 64, settled_pose_sha256="0" * 64,
+                         raw_components_sha256={"camera": baseline * 64}) for job in starts]
+            variants.append(dict(env={}, dispatch_env=probe.variant_env(i, {}, runtime["dispatch"]),
+                                 numpy=runtime, host_cpu=host, rows=rows, renderer="llvmpipe", gl_version="Mesa"))
         return dict(index=index, source_sha256="approved", seconds=10, variants=variants)
 
     results = [worker(1, "avx avx2", "a", "b"), worker(0, "avx", "b", "a")]
     report = probe.summarize(results, starts, "approved")
-    baseline, narrow, wide, caps = report["variants"]
+    baseline, numpy_only, combined = report["variants"]
     # Swapping observations preserves the set of hashes but changes both paired returns.
-    assert narrow["starts"][0]["distinct_hashes"] == baseline["starts"][0]["distinct_hashes"]
-    assert narrow["starts"][0]["changed_vs_baseline"] == 2
-    assert narrow["changed_vs_baseline"] and not wide["changed_vs_baseline"] and not caps["changed_vs_128"]
+    assert numpy_only["starts"][0]["distinct_hashes"] == baseline["starts"][0]["distinct_hashes"]
+    assert numpy_only["starts"][0]["changed_vs_baseline"] == 2
+    assert numpy_only["starts"][0]["raw_components"]["camera"]["changed_vs_baseline"] == 0
+    assert numpy_only["changed_vs_baseline"] and not combined["changed_vs_baseline"]
+    assert combined["changed_vs_numpy"]
     assert baseline["starts"][0]["hashes_by_flags"][sha256(b"avx").hexdigest()] == {"b" * 64: 1}
     with pytest.raises(ValueError, match="one return"):
         probe.summarize(results[:1], starts, "approved")
