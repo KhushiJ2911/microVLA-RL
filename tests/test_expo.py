@@ -638,6 +638,22 @@ def test_euler_shard_terminal_and_replica_identity(tiny_euler, monkeypatch):
                                                          recording_sha256="b" * 64), [0])
     assert receipt["ratio_max_error"] == 0 and receipt["kl_max"] == 0
 
+    # A mismatch on the first decision must not hide another field or the partial final chunk.
+    shard["selected_prefix"][0, 0, 0] += 1
+    shard["features"][0, 0] += 1
+    shard["executed_actions"][1, 0, 0] += 1
+    shard["executed_actions"][1, 2:] = 100  # Only two commands were executed.
+    replay = SimpleNamespace(rows=lambda indices: (
+        ({key: value[i] for key, value in shard.items() if value.ndim}, 0) for i in indices))
+    with pytest.raises(gates.GateError, match="feature, prefix or command"):
+        replay_compatibility(initialized, replay, dict(producer="v1"), [0, 1])
+    diagnostics = replay_compatibility(initialized, replay, dict(producer="v1"), [0, 1], diagnose=True)
+    assert [item["index"] for item in diagnostics] == [0, 1]
+    assert [{key for key, diff in item["fields"].items() if diff["mismatch"]} for item in diagnostics] == [
+        {"selected_prefix", "features"}, {"executed_actions"}]
+    assert diagnostics[1]["fields"]["executed_actions"]["max_abs_diff"] == pytest.approx(1.)
+    assert train.replay_difference(torch.tensor([-0.]), torch.tensor([0.])) == dict(mismatch=True, max_abs_diff=0.)
+
     eps = policy.sample_noise(1, torch.Generator().manual_seed(rollout.chunk_seed(job, 0)))
     assert row["noise_sha256"][0] == sha256(eps.numpy().tobytes()).hexdigest()
 
