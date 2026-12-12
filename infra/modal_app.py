@@ -363,7 +363,7 @@ def claim_stage2_entry(key):
     if attempts.get(first) != call_id:
         raise RuntimeError("Duplicate Stage 2 submission. The original reservation stays charged.")
     # Fits would reset the GPU clock and online fits also share a durable update journal.
-    if key[0] not in ("collection", "evaluation"):
+    if key[0] not in ("collection", "evaluation", "render-probe"):
         raise RuntimeError("Unsafe Stage 2 fit re-entry. The original reservation stays charged.")
     for count in range(2, MAX_ENTRIES + 1):
         if attempts.put((key, "entry", count), call_id, skip_if_exists=True):
