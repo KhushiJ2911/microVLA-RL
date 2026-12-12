@@ -12,7 +12,8 @@ from core.common import atomic_write
 from core.stage2_evidence import GateError
 from core.stage2_layout import RUN, STATE, check_destination, input_path
 from core.stage_test_evidence import approved_source
-from infra.spend import record_failure, stage_step
+from infra import stage2_host
+from infra.spend import HostInterrupted, record_failure, stage_step
 
 
 def flatten(values, prefix=""):
@@ -244,7 +245,7 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
                                     ppo_rate_source=selection["ppo_rate_source"]), cap)
     elif kind == "analysis":
         analysis = import_module("experiments.05_comparison.stage2_analysis")
-        report = analysis.report(Path(args["final"]), args["lock"], args["admission"])
+        report = analysis.report(Path(args["final"]), args["lock"], args["admission"], steps=STATE / "steps")
         p.write_manifest(out / "analysis.json", report)
         values = dict(flatten(report["descriptive"], "final/"))
         values.update(flatten(report["ppo_rate"], "ppo-dense_vs_ppo/"))
@@ -281,7 +282,7 @@ def main(argv=None):
     out = Path(job["out"])
     check_destination(out, stage2=True)
     out.mkdir(parents=True, exist_ok=True)
-    with stage_step():
+    with stage_step(), stage2_host.attempt_scope(step, job):
         source_files = approved_source(STATE, job["source_sha256"])
         if job["kind"] in ("collect", "evaluate", "analysis"):
             from infra.modal_stage2_replay import require_edit_agreement
@@ -292,4 +293,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except HostInterrupted as exc:
+        print(f"Interrupted Stage 2 client: {exc}", flush=True)
+        raise SystemExit(stage2_host.INTERRUPTED_EXIT) from exc

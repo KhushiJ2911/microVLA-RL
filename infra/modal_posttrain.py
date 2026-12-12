@@ -194,7 +194,7 @@ def _train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check, *, metric
                for name, expected in settings["stage2_asset_digests"].items()):
             raise ValueError("Stage 2 RECAP-dense worker input digest mismatch")
     log = StringIO()
-    prefix = (f"stage2-dense-entry-{stage2_worker_entries(metrics)}-"
+    prefix = (f"stage2-dense-host-{settings.get('host_attempt', 1)}-entry-{stage2_worker_entries(metrics)}-"
               if settings.get("stage2_dense") else "modal-posttrain-")
     with TemporaryDirectory(prefix=prefix) as folder:
         work = Path(folder)
@@ -309,6 +309,7 @@ def stage_fit_gate(out, metrics, checkpoint, seconds, steps, *, excludable_mode=
 
 def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, source_files=None):
     from core import stage_evidence, stage_exclusions
+    from infra import stage2_host
     from infra.modal_app import (MAX_ENTRIES, fit_charge_seconds, import_modal, slim_weights,
                                  stage2_dense_worker, submit_stage2_fit)
 
@@ -375,6 +376,8 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
             metadata = load_training_result(out)
             receipt, _ = stage_evidence.read_training(path, checkpoint_digest(path))
             if stage2_dense is not None:
+                if metadata.get("host_attempt", 1) != stage2_host.number():
+                    raise ValueError("Stage 2 RECAP-dense host attempt changed")
                 validate_stage2_dense(out, locks, args.seed, stage2_dense)
                 return metadata
             stage_evidence.validate_training(receipt, locks, seed=args.seed, steps=args.steps)
@@ -389,14 +392,16 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
                 publish_stage_fit(args, out, locks, metadata, compute, telemetry)
             print(f"Reused validated Stage 1 fit at {out}", flush=True)
             return metadata
-        if stage2_dense is not None and (out / "started.json").exists():
+        staging = stage2_host.staging(out) if stage2_dense is not None else out
+        if stage2_dense is not None and ((out / "started.json").exists() or (staging / "started.json").exists()):
             raise ValueError("Unreconciled Stage 2 RECAP-dense worker attempt")
         if state is not None and (failed := out / "training.json").is_file():
             gate = json.loads(failed.read_text()).get("gates", {})
             if gate.get("passed") is False:
                 raise ValueError(f"Stage 1 fit already failed its action gate. See {failed}.")
         modal = import_modal()
-        work = Path(stack.enter_context(TemporaryDirectory(prefix="posttrain-packs-")))
+        prefix = f"posttrain-packs-host-{stage2_host.number()}-" if stage2_dense is not None else "posttrain-packs-"
+        work = Path(stack.enter_context(TemporaryDirectory(prefix=prefix)))
         ckpt, digest = read_tiny(source)
         if stage and digest != protocols.V1_SHA256:
             raise ValueError("--base must be the preregistered v1 checkpoint")
@@ -486,7 +491,7 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
         if demo_pack is not None and demo_pack.parent != work:
             image = image.add_local_file(demo_pack, str(REMOTE_DATA / "demos.npz"), copy=False)
         app = modal.App(stage_app_name("microvla-posttrain"))
-        worker = stage2_dense_worker if stage2_dense is not None else train_on_gpu
+        worker = stage2_host.protect_worker(stage2_dense_worker) if stage2_dense is not None else train_on_gpu
         delivery = dict(retries=0, single_use_containers=True, max_containers=1) if stage2_dense is not None else {}
         remote = app.function(image=image, gpu=gpu, cpu=CPU, memory=MEMORY_MIB, timeout=GPU_TIMEOUT,
                               secrets=[] if stage else wandb_secrets(args.wandb), serialized=True, **delivery)(worker)
@@ -510,7 +515,11 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
             metadata["config"] = dict(config, precision=STAGE_POLICY_PRECISION,
                                       gpu_seconds_cap=GPU_TIMEOUT) if stage else config
         if stage2_dense is not None:
-            entry = ["recap-dense", protocols.manifest_sha256(dict(out=str(out), inputs=stage2_dense))]
+            attempt = stage2_host.number()
+            entry = ["recap-dense", protocols.manifest_sha256(dict(out=str(out), inputs=stage2_dense,
+                                                                  host_attempt=attempt)), attempt]
+            settings.update(host_attempt=attempt)
+            metadata.update(host_attempt=attempt)
             settings.update(stage2_dense=True, source_files=source_files, worker_entry=entry, stage2_asset_digests={
                 path.name: checkpoint_digest(path) for path in work.iterdir() if path.is_file()})
         rate = GPU_RATES[gpu] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
@@ -519,10 +528,11 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
         with reserve(getattr(args, "spend_cap", DEFAULT_CAP), allocation * rate * MARGIN,
                      app_name=app.name) as receipt:
             tick = time.perf_counter()
-            with (nullcontext() if quiet else modal.enable_output()), receipt.run(app), stage_step():
+            with (nullcontext() if quiet else modal.enable_output()), stage2_host.run(receipt, app), stage_step():
                 if stage2_dense is not None:
-                    protocols.write_manifest(out / "started.json", protocols.seal_manifest(
-                        inputs=stage2_dense, worker_entry=entry, allocation_seconds=allocation))
+                    protocols.write_manifest(staging / "started.json", protocols.seal_manifest(
+                        inputs=stage2_dense, worker_entry=entry, allocation_seconds=allocation,
+                        host_attempt=attempt, app_id=app.app_id))
                 if check:
                     setup_seconds = time.perf_counter() - tick
                     assert_no_failure()
@@ -530,7 +540,7 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
                 else:
                     if stage2_dense is not None:
                         checkpoint, log, offline, seconds, metrics = submit_stage2_fit(
-                            remote, out / "started.json", settings, out.name, gpu, use_rollouts, use_demos)
+                            remote, staging / "started.json", settings, out.name, gpu, use_rollouts, use_demos)
                     else:
                         assert_no_failure()
                         checkpoint, log, offline, seconds, metrics = remote.remote(
@@ -569,7 +579,7 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
             if stage:
                 if "rollout_pack_seconds" in metadata:
                     compute["rollout_pack_seconds"] = metadata.pop("rollout_pack_seconds")
-                with atomic_write(out / "compute.json", "w") as output:
+                with atomic_write(staging / "compute.json", "w") as output:
                     json.dump(compute, output, indent=2, allow_nan=False)
                     output.write("\n")
             if offline_mode and checkpoint is not None:
@@ -586,12 +596,18 @@ def run_modal_posttrain(args, *, quiet=False, check=False, stage2_dense=None, so
                     json.dump(telemetry, output)
             try:
                 excluded = stage_evidence.is_flip_failure(excludable_mode, args.steps, metadata.get("gates", {}))
-                publish_training_result(out, metadata, log, checkpoint, excluded=excluded)
+                publish_training_result(staging, metadata, log, checkpoint, excluded=excluded)
             except SystemExit as exc:
                 gate_exit = exc
-            else:
-                if not excluded and checkpoint is not None:
-                    receipt.succeeded(cost)
+            if stage2_dense is not None:
+                names = ["started.json", "compute.json", "train.log", "training.json"]
+                if gate_exit is None:
+                    names.append("latest.pt")
+                protocols.write_manifest(staging / "result.json", protocols.seal_manifest(
+                    host_attempt=attempt, files={name: checkpoint_digest(staging / name) for name in names}))
+                stage2_host.publish(out, names)
+            if gate_exit is None and not excluded and checkpoint is not None:
+                receipt.succeeded(cost)
     if stage and args.wandb != "disabled":
         publish_stage_fit(args, out, locks, metadata, compute, telemetry)
     if gate_exit is not None:

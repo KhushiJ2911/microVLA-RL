@@ -389,15 +389,24 @@ def fit_charge_seconds(metrics, seconds, timeout):
 
 def submit_stage2_fit(worker, started, *args):
     from core.stage2_collection import archive_unsent_fit
+    from infra import stage2_host
     from infra.spend import SpendRefused, assert_no_failure
 
+    refused = False
     try:
-        assert_no_failure()
-    except SpendRefused:
-        archive_unsent_fit(started)
+        try:
+            assert_no_failure()
+        except Exception as exc:
+            refused = True
+            if isinstance(exc, SpendRefused):
+                archive_unsent_fit(started)
+            raise
+        else:
+            return worker.remote(*args)
+    except Exception as exc:
+        if not refused:
+            stage2_host.client_error(exc)
         raise
-    else:
-        return worker.remote(*args)
 
 
 def evaluation_shard(arms, bundles, config, source_files=None, entry_key=None):
@@ -460,11 +469,13 @@ def stage2_dense_worker(settings, name, gpu, has_rollouts, has_demos):
 def rollout_function(remote_app, root, checkpoint, config, noise_checkpoint=None, *,
                      max_containers=DEFAULT_MAX_CONTAINERS, worker=rollout_shard, files=(), timeout=ROLLOUT_TIMEOUT,
                      source_files=None):
+    from infra import stage2_host
+
     return remote_app.function(image=image_for(root, checkpoint, config, noise_checkpoint, files=files,
                                                source_files=source_files),
                                cpu=config.cpu, memory=config.memory,
                                gpu=config.gpu, timeout=timeout, serialized=True,
-                               single_use_containers=True, max_containers=max_containers)(worker)
+                               single_use_containers=True, max_containers=max_containers)(stage2_host.protect_worker(worker))
 
 
 def slim_weights(ckpt):
@@ -526,6 +537,7 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                    timeout=ROLLOUT_TIMEOUT, *, audit_video_keys=frozenset(), failure_video_keys=frozenset(),
                    exact=None, source_sha256=None):
     from core.rollout import job_key
+    from infra import stage2_host
     from infra.spend import MARGIN, SpendRefused, assert_no_failure, reserve, stage_app_name, stage_step
 
     signature = _worker_signature(config)
@@ -543,7 +555,7 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
         remote_app = modal.App(stage_app_name("microvla-rl"))
         remote = build(remote_app)
         with reserve(spend_cap, estimated, app_name=remote_app.name) as receipt:
-            with (nullcontext() if quiet else modal.enable_output()), receipt.run(remote_app), stage_step():
+            with (nullcontext() if quiet else modal.enable_output()), stage2_host.run(receipt, remote_app), stage_step():
                 assert_no_failure()
                 journaled = []
                 try:
@@ -555,15 +567,22 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                     if journaled:
                         exact.unsent(journaled)
                     raise
+                refused = False
                 try:
-                    assert_no_failure()
-                except SpendRefused:
-                    if journaled:
-                        exact.unsent(journaled)
+                    try:
+                        assert_no_failure()
+                    except Exception as exc:
+                        refused = True
+                        if isinstance(exc, SpendRefused) and journaled:
+                            exact.unsent(journaled)
+                        raise
+                    else:
+                        responses = remote.starmap(calls, order_outputs=False)
+                except Exception as exc:
+                    if not refused:
+                        stage2_host.client_error(exc, exact, keys, pending)
                     raise
-                else:
-                    responses = remote.starmap(calls, order_outputs=False)
-                for outputs, duration, renderer in responses:
+                for outputs, duration, renderer in stage2_host.responses(responses, exact, keys, pending):
                     if not outputs:
                         if exact is not None:
                             exact.invalidate("Empty training worker return")
@@ -627,6 +646,7 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
     from core.policies import RECAP_SPECS, TINY_SPECS, tiny_policy_spec, tiny_spec_parts
     from core.rollout import job_key, rollout_groups, same_shard
     from core.stage_test_evidence import source_tree_hash
+    from infra import stage2_host
 
     source_sha256 = source_tree_hash(manifest=source_files) if source_files is not None else None
 
@@ -665,7 +685,7 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
     chunks = list(chunks)
     if not chunks:
         return
-    with tempfile.TemporaryDirectory(prefix="microvla-modal-") as folder:
+    with tempfile.TemporaryDirectory(prefix=f"microvla-modal-host-{stage2_host.number()}-") as folder:
         arms, digests, files = (_mount_policies([spec], Path(folder), original=True) if original
                                 else _mount_policies([spec], Path(folder)))
         worker_spec, base_digest, mounted_digest = arms[spec]
@@ -684,7 +704,7 @@ def collect_modal(results, spec, jobs, record=False, success_only=False, shard_s
                 if len(keys) != 4:
                     raise ValueError("Stage 2 training submits exactly one four-episode group per call")
                 submitted, _ = exact.paths(keys)
-                call += (("collection", source_sha256, str(submitted)),)
+                call += (stage2_host.scope_key(("collection", source_sha256, str(submitted))),)
             if source_files is not None:
                 if exact is None:
                     call += (None,)
@@ -701,6 +721,7 @@ def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConf
                              original=False, expected_digests=None, source_files=None, exact=None):
     from core.rollout import job_key, pending_evaluation
     from core.stage_test_evidence import source_tree_hash
+    from infra import stage2_host
 
     source_sha256 = source_tree_hash(manifest=source_files) if source_files is not None else None
 
@@ -718,7 +739,7 @@ def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConf
         raise ValueError("Cannot resubmit a committed Stage 2 evaluation start")
     if not pending:
         return
-    with tempfile.TemporaryDirectory(prefix="microvla-modal-") as folder:
+    with tempfile.TemporaryDirectory(prefix=f"microvla-modal-host-{stage2_host.number()}-") as folder:
         specs = dict.fromkeys(spec for spec, _ in pending[0])
         arms, digests, files = (_mount_policies(specs, Path(folder), original=True) if original
                                 else _mount_policies(specs, Path(folder)))
@@ -733,7 +754,7 @@ def collect_evaluation_modal(results, bundles, shard_size, *, config=RolloutConf
         shards = [((arms, chunk, config, *extra), {job_key(spec, job) for bundle in chunk for spec, job in bundle})
                   for chunk in itertools.batched(pending, shard_size)]
         if exact is not None:
-            shards = [((*call, exact.entry(keys)), keys) for call, keys in shards]
+            shards = [((*call, stage2_host.scope_key(exact.entry(keys))), keys) for call, keys in shards]
         audit_video_keys = {job_key(spec, job) for bundle in pending for spec, job in bundle
                             if stage and job.get("video")}
         _collect_waves(results, shards, build, {spec: (spec, digest) for spec, digest in digests.items()},

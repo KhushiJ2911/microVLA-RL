@@ -10,10 +10,11 @@ import time
 from core.common import MICROVLA_REFERENCE_SOURCES, microvla_root, stage2_worker_entries
 from core.stage2_layout import input_path
 from core.stage_test_evidence import verify_worker_source
+from infra import stage2_host
 from infra.modal_app import (MAX_ENTRIES, claim_stage2_entry, fit_charge_seconds, image_for, modal,
                              pin_stage2_cpu_env, stage2_cpu_runtime, submit_stage2_fit)
 from infra.modal_sft import CPU, CPU_RATE, MEMORY_MIB, MEMORY_RATE, GPU_RATES
-from infra.spend import MARGIN, reserve, stage_app_name
+from infra.spend import HostInterrupted, MARGIN, reserve, stage_app_name
 
 
 ASSETS = Path("/opt/stage2")
@@ -21,7 +22,7 @@ JOURNAL_ROOT = Path("/opt/stage2-journals")
 JOURNALS = modal.Volume.from_name("microvla-stage2-fit-journals", create_if_missing=True)
 RATE = GPU_RATES["L4"] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
 MODULES = (
-    "infra.modal_stage2", "infra.modal_sft", "infra.spend", "infra.modal_app",
+    "infra.modal_stage2", "infra.modal_sft", "infra.spend", "infra.modal_app", "infra.stage2_host",
     "core.common", "core.envs", "core.policies", "core.protocols", "core.replay",
     "core.rollout", "core.stage2_evidence", "core.stage2_layout", "core.stage2_protocol", "core.stage2_euler_data",
     "core.stage_evidence", "core.stage_exclusions", "core.stage_layout", "core.update_audit", "core.value",
@@ -69,7 +70,8 @@ def fit_worker(inputs, limit, source_files, entry_key):
     from core import stage2_evidence as gates
 
     metrics = dict(gpu="L4", worker_entries=entries)
-    with TemporaryDirectory(prefix=f"stage2-worker-entry-{entries}-") as folder:
+    attempt = entry_key[2] if len(entry_key) == 3 else 1
+    with TemporaryDirectory(prefix=f"stage2-worker-host-{attempt}-entry-{entries}-") as folder:
         path = Path(folder) / "latest.pt"
         checkpoint = None
         try:
@@ -223,7 +225,8 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
     from core.rollout import atomic_bytes
     from methods.sft import output_lock
 
-    started_path, training_path = out / "started.json", out / "training.json"
+    staging = stage2_host.staging(out)
+    started_path, training_path = staging / "started.json", out / "training.json"
     checkpoint_path = out / "latest.pt"
     gates.behavior_identity(inputs["config"], inputs["behavior_sha256"], inputs["actor_sha256"],
                             inputs["recording"], parent)
@@ -232,32 +235,37 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
     with output_lock(out):
         if training_path.is_file():
             result = s.read_sealed(training_path)
-            if result["inputs"] != inputs:
+            if (result["inputs"] != inputs or result.get("host_attempt", 1) != stage2_host.number()
+                    or staging != out and result.get("started_sha256") != s.read_sealed(started_path)["sha256"]):
                 raise gates.GateError("Stage 2 fit input changed on resume")
             if result["status"] == "admitted":
                 gates.admitted_round(result, inputs, parent=parent)
                 if s.digest(checkpoint_path) != result["checkpoint_sha256"]:
                     raise gates.GateError("Stage 2 committed EMA hash changed")
             return result
-        if started_path.exists() or checkpoint_path.exists():
+        if started_path.exists() or (out / "started.json").exists() or checkpoint_path.exists():
             raise gates.GateError("Unreconciled Stage 2 L4 attempt. Its full allowance stays charged",
                                   reserved_worker_seconds=allocation)
         app = modal.App(stage_app_name("microvla-stage2-fit"))
         sources = approved_worker_sources(source_files)
         if worker_sources() != sources:
             raise gates.GateError("Stage 2 L4 source differs from preflight")
-        entry = ("fit", p.manifest_sha256(dict(out=str(out), inputs=inputs)))
+        attempt = stage2_host.number()
+        entry = ("fit", p.manifest_sha256(dict(out=str(out), inputs=inputs, host_attempt=attempt)), attempt)
         worker = app.function(image=training_image_for(inputs, assets, source_files), gpu="L4", cpu=CPU, memory=MEMORY_MIB,
                               volumes={str(JOURNAL_ROOT): JOURNALS},
                               timeout=limit, max_containers=1, single_use_containers=True,
-                              retries=0, serialized=True)(fit_worker)
+                              retries=0, serialized=True)(stage2_host.protect_worker(fit_worker))
         with reserve(spend_cap, allocation * RATE * MARGIN, app_name=app.name) as charge:
-            with modal.enable_output(), charge.run(app):
+            with modal.enable_output(), stage2_host.run(charge, app):
                 started = p.seal_manifest(inputs=inputs, allocation_seconds=allocation, app=app.name,
-                                          worker_sources=sources, worker_entry=list(entry))
+                                          worker_sources=sources, worker_entry=list(entry), host_attempt=attempt,
+                                          app_id=getattr(app, "app_id", None))
                 p.write_manifest(started_path, started)
                 try:
                     metrics, checkpoint = submit_stage2_fit(worker, started_path, inputs, limit, source_files, entry)
+                except HostInterrupted:
+                    raise
                 except Exception:
                     if not inputs["config"]["round"] and started_path.is_file():
                         try:
@@ -271,7 +279,8 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
             charge(cost)  # Preserve overruns even when admission fails.
             metrics["cumulative_gpu_seconds"] = metrics["gpu_seconds"] + (
                 parent["metrics"]["gpu_seconds"] if parent else 0.)
-            fields = dict(inputs=inputs, metrics=metrics, status="admitted",
+            fields = dict(inputs=inputs, metrics=metrics, status="admitted", host_attempt=attempt,
+                          started_sha256=started["sha256"],
                           checkpoint_sha256=sha256(checkpoint).hexdigest() if checkpoint is not None else None)
             result = p.seal_manifest(**fields)
             try:
@@ -286,8 +295,12 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                 fields.update(status="failed", checkpoint_sha256=None, failure=str(exc))
                 result = p.seal_manifest(**fields)
             else:
-                atomic_bytes(checkpoint_path, checkpoint)
-            p.write_manifest(training_path, result)
+                atomic_bytes(staging / "latest.pt", checkpoint)
+            p.write_manifest(staging / "training.json", result)
+            names = ["started.json", "training.json"]
+            if result["status"] == "admitted":
+                names.insert(1, "latest.pt")
+            stage2_host.publish(out, names)
             if result["status"] == "admitted":
                 charge.succeeded(cost)
             return result
