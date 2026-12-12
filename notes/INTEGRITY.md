@@ -14,3 +14,5 @@ Claude reported the whole Modal workspace meter as "our spend" ($49–53) and la
 User decision (2026-12-12): this project's spend counts `microvla-*` apps from 2026-12-08 (Stage 1 onward) only; earlier work is a different project. Project spend so far ≈ $24.93 (hourly per-app report). Cap for the combined run: $210 on this basis.
 
 Standing approval (user, 2026-12-12): small safety/fairness tests or diagnostics of ~$1–3 each may run without waiting for the user (including overnight), within the $210 cap; each is logged in notes/research_log.md with purpose and actual cost.
+
+User decision (2026-12-12 ~12:40 IST): cap raised from $210 to $240 (project-only, same basis), with the instruction "please be very frugal in gpu usage". Project spend at the time: $58.00 by the per-app hourly report through 06:00 UTC (Stage 1 $23.96, Stage 2 attempts/probes $32.55, other $1.49).
