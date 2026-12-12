@@ -23,16 +23,16 @@ from infra.spend import MARGIN, assert_no_failure, reserve
 from scripts.euler_replay_probe import load_inputs, replay_images
 
 
-COUNTS = {"collector": 96, "l4": 2}
-TIMEOUT = 150
+COUNTS = {"collector": 48, "l4": 2}
+TIMEOUT = 600
 
 
 def reservation(config):
     deliveries = {role: count + RESTARTS[role] for role, count in COUNTS.items()}
     estimate = (rollout_reservation(config, deliveries["collector"], TIMEOUT)
                 + MARGIN * deliveries["l4"] * (TIMEOUT + STARTUP_ALLOWANCE) * RATE)
-    if not 0 < estimate <= 1:
-        raise ValueError(f"Combined Torch probe reservation outside $1 budget: ${estimate:.4f}")
+    if not 0 < estimate <= 3:  # standing user approval for $1-3 safety tests
+        raise ValueError(f"Combined Torch probe reservation outside $3 budget: ${estimate:.4f}")
     return estimate
 
 

@@ -118,6 +118,20 @@ def load_inputs(config):
     return inputs, [episodes[name] for name in order]
 
 
+def replay_images(config, inputs, files, v1, demos):
+    """Mount the same sealed smoke assets for both CPU replay diagnostics."""
+    gate = RUN / "gate-decisions"
+    assets = {"v1.pt": input_path(v1), "actor.pt": input_path(v1), "gate.npz": gate / "gate.npz",
+              "gate-keys.json": gate / "gate-keys.json", "rollouts": RECORDING / "shards", "demos": input_path(demos)}
+    fit = training_image_for(inputs, assets, files)
+    mounts = [(assets[key], str(ASSETS / key)) for key in ("v1.pt", "actor.pt", "gate.npz", "gate-keys.json")]
+    image = image_for(microvla_root(), assets["v1.pt"], config, files=mounts, source_files=files)
+    names = set(inputs["recording"]["shards"])
+    image = image.add_local_dir(assets["rollouts"], str(ASSETS / "rollouts"),
+                                ignore=lambda path: Path(path).name not in names)
+    return image, fit
+
+
 def summarize(workers, episodes, source):
     from core.rollout import chunk_seed
     from core.update_audit import AUDIT_SIZE
@@ -184,19 +198,12 @@ def main():
     inputs, episodes = load_inputs(config)
     files = source_tree_manifest()
     source = source_tree_hash(manifest=files)
-    gate = RUN / "gate-decisions"
-    assets = {"v1.pt": input_path(args.v1), "actor.pt": input_path(args.v1), "gate.npz": gate / "gate.npz",
-              "gate-keys.json": gate / "gate-keys.json", "rollouts": RECORDING / "shards", "demos": input_path(args.demos)}
+    image, fit_image = replay_images(config, inputs, files, args.v1, args.demos)
     run_id = uuid4().hex
     app = modal.App(f"microvla-s2-euler-probe-{run_id[:10]}")
     options = dict(max_containers=1, single_use_containers=True, retries=0, serialized=True)
-    l4 = app.function(name="euler_l4", image=training_image_for(inputs, assets, files), gpu="L4",
+    l4 = app.function(name="euler_l4", image=fit_image, gpu="L4",
                       cpu=CPU, memory=MEMORY_MIB, timeout=TIMEOUT["l4"], **options)(probe_worker)
-    mounts = [(assets[key], str(ASSETS / key)) for key in ("v1.pt", "actor.pt", "gate.npz", "gate-keys.json")]
-    image = image_for(microvla_root(), assets["v1.pt"], config, files=mounts, source_files=files)
-    names = set(inputs["recording"]["shards"])
-    image = image.add_local_dir(assets["rollouts"], str(ASSETS / "rollouts"),
-                                ignore=lambda path: Path(path).name not in names)
     collector = app.function(name="euler_collector", image=image, cpu=config.cpu, memory=config.memory,
                              gpu=config.gpu, timeout=TIMEOUT["collector"], **options)(probe_worker)
     with reserve(args.spend_cap, estimate, app_name=app.name) as receipt:
