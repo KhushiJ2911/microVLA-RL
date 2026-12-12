@@ -243,7 +243,6 @@ def recover_zero_timing(out, started):
 def fit(out, inputs, assets, *, parent, spend_cap, source_files):
     from hashlib import sha256
     from core import protocols as p, stage2_evidence as gates, stage2_protocol as s
-    from core.rollout import atomic_bytes
     from methods.sft import output_lock
 
     staging = stage2_host.staging(out)
@@ -257,13 +256,15 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
     attempt = stage2_host.number()
     entry = ("fit", p.manifest_sha256(dict(out=str(out), inputs=inputs, host_attempt=attempt)), attempt)
 
-    def finish(started, metrics, checkpoint, charge=None):
+    def account(metrics):
         metrics["charged_seconds"] = fit_charge_seconds(metrics, metrics["gpu_seconds"], limit)
+        metrics["cumulative_gpu_seconds"] = metrics["gpu_seconds"] + (
+            parent["metrics"]["gpu_seconds"] if parent else 0.)
+
+    def finish(started, metrics, checkpoint, charge=None):
         cost = metrics["charged_seconds"] * RATE
         if charge is not None:
             charge(cost)  # Preserve overruns even when admission fails.
-        metrics["cumulative_gpu_seconds"] = metrics["gpu_seconds"] + (
-            parent["metrics"]["gpu_seconds"] if parent else 0.)
         fields = dict(inputs=inputs, metrics=metrics, status="admitted", host_attempt=attempt,
                       started_sha256=started["sha256"],
                       checkpoint_sha256=sha256(checkpoint).hexdigest() if checkpoint is not None else None)
@@ -276,22 +277,11 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                 raise gates.GateError("Stage 2 worker result has different source identity")
             verify_returned_journal(started, metrics)
             gates.admitted_round(result, inputs, parent=parent)
-        except JournalUnavailable:
-            # A return is evidence, even when verification must wait for a later resume.
-            # No new reservation, worker entry or host attempt may replace it.
-            if charge is not None:
-                atomic_bytes(saved_checkpoint, checkpoint)
-                p.write_manifest(pending, p.seal_manifest(started_sha256=started["sha256"], metrics=metrics,
-                                                         checkpoint_sha256=fields["checkpoint_sha256"]))
-            raise
         except gates.GateError as exc:
             fields.update(status="failed", checkpoint_sha256=None, failure=str(exc))
             result = p.seal_manifest(**fields)
         else:
-            if charge is None:
-                (staging / "latest.pt").hardlink_to(saved_checkpoint)
-            else:
-                atomic_bytes(staging / "latest.pt", checkpoint)
+            (staging / "latest.pt").hardlink_to(saved_checkpoint)
         p.write_manifest(staging / "training.json", result)
         names = ["started.json", "training.json"]
         if result["status"] == "admitted":
@@ -313,17 +303,16 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                     raise gates.GateError("Stage 2 committed EMA hash changed")
             return result
         if pending.exists():
-            started, saved = s.read_sealed(started_path), s.read_sealed(pending)
+            started = s.read_sealed(started_path)
             sources = approved_worker_sources(source_files)
-            checkpoint = saved_checkpoint.read_bytes()
             if (started["inputs"] != inputs or started["host_attempt"] != attempt
                     or started["worker_entry"] != list(entry) or started["allocation_seconds"] != allocation
                     or started["worker_sources"] != sources or worker_sources() != sources
-                    or saved["started_sha256"] != started["sha256"]
-                    or saved["checkpoint_sha256"] != sha256(checkpoint).hexdigest()
                     or checkpoint_path.exists() or staging != out and (out / "started.json").exists()):
                 raise gates.GateError("Stage 2 pending worker return changed on resume")
+            saved, checkpoint = stage2_host.read_fit_return(staging, started)
             stage2_host.remember_app(started["app_id"], started["app"], started["reservation"])
+            account(saved["metrics"])
             return finish(started, saved["metrics"], checkpoint)
         if started_path.exists() or (out / "started.json").exists() or checkpoint_path.exists():
             raise gates.GateError("Unreconciled Stage 2 L4 attempt. Its full allowance stays charged",
@@ -354,4 +343,6 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                         except Exception as exc:
                             print(f"Could not recover zero-step timing: {exc}", file=sys.stderr)
                     raise
+                account(metrics)
+                stage2_host.save_fit_return(staging, started, metrics, checkpoint)
             return finish(started, metrics, checkpoint, charge)

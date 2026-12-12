@@ -62,7 +62,7 @@ def host_appendix(steps):
             raise ValueError(f"Invalid host attempt evidence for {step.name}")
         attempts[step.name] = count
         if kind == "evaluate":
-            methods = {arm.get("method", "v1") for arm in args["arms"]}
+            methods = {arm.get("method", arm["arm"].partition(":")[0]) for arm in args["arms"]}
         elif kind == "collect":
             methods = {args.get("producer", "v1")}
         else:
