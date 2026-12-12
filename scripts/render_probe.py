@@ -132,8 +132,8 @@ def main():
         parser.error("The render probe requires MUJOCO_GL=egl")
     config = RolloutConfig()
     estimate = rollout_reservation(config, N, TIMEOUT)
-    if not 0 < estimate <= 1:
-        raise ValueError(f"Render probe reservation outside $1 budget: ${estimate:.4f}")
+    if not 0 < estimate <= 3:  # standing user approval for $1-3 safety tests (notes/INTEGRITY.md)
+        raise ValueError(f"Render probe reservation outside $3 budget: ${estimate:.4f}")
     pool, starts = locked_starts()
     metadata = v1_metadata(args.v1)
     json.dumps(metadata, allow_nan=False)
