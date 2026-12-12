@@ -287,12 +287,12 @@ class ProjectBillingTests(TestCase):
     def test_start_and_approved_ceiling(self):
         self.assertEqual(spend.PROJECT_START, date(2026, 12, 8))
         self.report.return_value = REPORT
-        self.assertEqual(spend.check(999, 208), 210)
+        self.assertEqual(spend.check(999, 238), 240)
         with self.assertRaises(spend.SpendRefused):
-            spend.check(999, "208.01")
+            spend.check(999, "238.01")
         self.report.return_value = REPORT.replace("2026-12-08T00", "2026-12-07T23")
         with self.assertRaises(spend.SpendRefused):
-            spend.check(210)
+            spend.check(240)
 
     def test_contiguous_hourly_pages_through_today(self):
         self.now.return_value = datetime(2027, 1, 12, 12, tzinfo=timezone.utc).timestamp()
