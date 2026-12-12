@@ -26,7 +26,7 @@ MEASURED_FACTOR = Decimal("3")
 MEASURED_FLOOR = Decimal("0.25")
 RESERVATION_GRACE = 10 * 60
 PROJECT_START = date(2026, 12, 8)  # Modal interprets ISO dates as midnight UTC.
-PROJECT_CAP = Decimal("210")  # A9 ceiling. Smaller caller limits still apply.
+PROJECT_CAP = Decimal("240")  # User raised 210 -> 240 on 2026-12-12 12:40 IST. Smaller caller limits still apply.
 APP_PREFIX = "microvla-"
 _stage_step = ContextVar("stage_step", default=None)
 
