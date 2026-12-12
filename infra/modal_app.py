@@ -79,11 +79,15 @@ def render_metadata():
 
 
 def stage2_cpu_runtime(*, probe_baseline=False):
+    return _cpu_runtime(STAGE2_CPU_ENV, probe_baseline=probe_baseline)
+
+
+def _cpu_runtime(settings, *, probe_baseline=False):
     import torch
     from numpy._core._multiarray_umath import __cpu_dispatch__, __cpu_features__
 
     differences = []
-    env = dict(STAGE2_CPU_ENV, NPY_DISABLE_CPU_FEATURES=numpy_limit(__cpu_dispatch__))
+    env = dict(settings, NPY_DISABLE_CPU_FEATURES=numpy_limit(__cpu_dispatch__))
     if probe_baseline:
         # The diagnostic's unpinned child has a separate, checked dispatch environment.
         del env["NPY_DISABLE_CPU_FEATURES"]
@@ -375,7 +379,7 @@ def claim_stage2_entry(key):
         return 1
     if attempts.get(first) != call_id:
         raise RuntimeError("Duplicate Stage 2 submission. The original reservation stays charged.")
-    if key[0] not in ("collection", "evaluation", "render-probe", "fit", "recap-dense"):
+    if key[0] not in ("collection", "evaluation", "render-probe", "torch-cpu-probe", "fit", "recap-dense"):
         raise RuntimeError("Unsafe Stage 2 worker re-entry. The original reservation stays charged.")
     for count in range(2, MAX_ENTRIES + 1):
         if attempts.put((key, "entry", count), call_id, skip_if_exists=True):

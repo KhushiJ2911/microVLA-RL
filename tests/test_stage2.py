@@ -1994,6 +1994,7 @@ def test_stage2_worker_modules_defer_torch_and_numpy():
     probe = """
 import os, sys
 from infra import modal_app, modal_render_probe, modal_stage2, modal_stage2_power, modal_stage2_replay, modal_tests, modal_wandb
+from infra import modal_torch_cpu_probe
 loaded = {"torch", "numpy"}.intersection(sys.modules)
 if loaded:
     raise RuntimeError(f"Imported before Stage 2 CPU pin: {sorted(loaded)}")
@@ -2089,6 +2090,61 @@ def test_render_probe_pairs_same_host_and_refuses_incomplete_results(monkeypatch
         probe.summarize(results, starts, "approved")
 
 
+def test_torch_probe_reserves_bounded_shared_restarts(stage2_claims):
+    from infra import modal_app, modal_torch_cpu_probe as worker
+    from scripts import torch_cpu_probe as probe
+
+    assert 0 < probe.reservation(modal_app.RolloutConfig()) <= 1
+    with pytest.raises(ValueError, match="budget"):
+        probe.reservation(modal_app.RolloutConfig(cpu=8))
+    for index in range(2):
+        assert worker.claim_probe("run", "l4", index) == 1
+    assert worker.claim_probe("run", "l4", 0) == 2
+    with pytest.raises(RuntimeError, match="restart budget"):
+        worker.claim_probe("run", "l4", 1)
+    assert worker.claim_probe("run", "collector", 0) == 1
+    assert worker.claim_probe("run", "collector", 0) == 2
+    assert worker.claim_probe("new-run", "l4", 0) == 1
+    assert worker.claim_probe("new-run", "l4", 0) == 2
+
+
+def test_torch_probe_groups_complete_ordered_replays(monkeypatch):
+    from hashlib import sha256
+    from scripts import torch_cpu_probe as probe
+
+    monkeypatch.setattr(probe, "COUNTS", {"collector": 2, "l4": 2})
+    expected = [dict(index=i, task_id=i % 10, chunk_seed=i + 100) for i in range(probe.K)]
+
+    def worker(role, index, flags):
+        host = dict(flags=flags.split(), flags_sha256=sha256(flags.encode()).hexdigest())
+        variants = []
+        for i, (overrides, mkldnn) in enumerate(probe.VARIANTS):
+            env = probe.STAGE2_CPU_ENV | overrides
+            runtime = dict(env=env, mkldnn=mkldnn, threads=2, precision="highest", torch="fixture",
+                           cpu_capability=env["ATEN_CPU_CAPABILITY"].upper())
+            rows = [dict(row, sha256=dict.fromkeys(probe.FIELDS, "a" * 64)) for row in expected]
+            # Baseline splits by flags. Variant 1 has a single outlying L4.
+            if (i == 0 and "avx512f" in flags) or (i == 1 and role == "l4" and index == 1):
+                rows[-1]["sha256"]["commands"] = "b" * 64
+            variants.append(dict(variant=i, host_cpu=host, gpu="L4" if role == "l4" else None,
+                                 runtime=runtime, rows=rows))
+        if (role, index) == ("collector", 0):
+            variants[0]["torch_config"] = "BLAS fixture"
+        return dict(role=role, index=index, seconds=1, worker_entries=1, source_sha256="source", variants=variants)
+
+    workers = [worker("l4", 1, "avx2 avx512f"), worker("collector", 0, "avx2"),
+               worker("collector", 1, "avx2 avx512f"), worker("l4", 0, "avx2 avx512f")]
+    variants = probe.summarize(workers, expected, "source")["variants"]
+    assert [v["distinct_hash_classes"] for v in variants] == [2, 2, 1, 1, 1]
+    assert [v["l4_joins_single_class"] for v in variants] == [False, False, True, True, True]
+    assert len(variants[1]["classes_by_flags"][sha256(b"avx2 avx512f").hexdigest()]) == 2
+    with pytest.raises(ValueError, match="one result"):
+        probe.summarize(workers[:-1], expected, "source")
+    workers[0]["variants"][3]["rows"].reverse()
+    with pytest.raises(ValueError, match="replay row"):
+        probe.summarize(workers, expected, "source")
+
+
 def test_stage2_cpu_runtime_reports_all_mismatches(monkeypatch):
     from infra.modal_app import STAGE2_CPU_ENV, stage2_cpu_runtime
 
@@ -2107,11 +2163,12 @@ def test_stage2_cpu_runtime_reports_all_mismatches(monkeypatch):
 
 
 def test_stage2_workers_refuse_preloaded_torch_at_entry(monkeypatch):
-    from infra import modal_app, modal_render_probe, modal_stage2, modal_stage2_replay
+    from infra import modal_app, modal_render_probe, modal_stage2, modal_stage2_replay, modal_torch_cpu_probe
 
     monkeypatch.setattr(modal_stage2, "claim_stage2_entry", lambda _: pytest.fail("claimed before pin"))
     monkeypatch.setattr(modal_app, "claim_stage2_entry", lambda _: pytest.fail("claimed before pin"))
     for worker in (lambda: modal_render_probe.probe_worker(0, "run", [], {}, {}),
+                   lambda: modal_torch_cpu_probe.probe_worker("collector", 0, "run", {}, {}),
                    lambda: modal_stage2_replay.edit_worker({}),
                    lambda: modal_stage2_replay.replay_worker({}, {}),
                    lambda: modal_stage2.fit_worker({}, 120, {}, None),
