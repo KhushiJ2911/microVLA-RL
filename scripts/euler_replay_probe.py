@@ -26,7 +26,8 @@ from infra.spend import MARGIN, assert_no_failure, reserve
 
 
 RECORDING = RUN / "recordings/v1-euler-100"
-TIMEOUT = {"l4": 1950, "collector": 4200}
+AUDIT_ONLY = os.environ.get("EULER_PROBE_AUDIT_ONLY") == "1"
+TIMEOUT = {"l4": 600, "collector": 900} if AUDIT_ONLY else {"l4": 1950, "collector": 4200}
 FIELDS = ("selected_prefix", "base_prefix", "executed_actions", "features")
 
 
@@ -68,6 +69,8 @@ def probe_worker(role, run_id, inputs, config, source_files):
     audit = euler_audit_indices(replay, inputs["config"])
     rows = replay_compatibility(policy, replay, recording, audit, diagnose=True)
     remaining = np.setdiff1d(np.arange(recording["decisions"]), audit)
+    if AUDIT_ONLY:
+        remaining = remaining[:0]  # The smoke gate replays only the audit sample.
     if role == "l4":
         # The fit has four CPU cores. Use separate models (feature_cache installs
         # forward hooks) and empty, independent shard caches. Never batch rows.
@@ -131,6 +134,8 @@ def summarize(workers, episodes, source):
                              chunk_seed=chunk_seed(ep, decision), m=min(5, ep["episode_length"] - 5 * decision),
                              task_id=ep["task_id"], decision_index=decision, smoke_audit_rank=audit.get(index),
                              collector_host_cpu=ep["host_cpu"]))
+    if AUDIT_ONLY:
+        rows = [row for row in rows if row["smoke_audit_rank"] is not None]
     groups = {}
     for role, timeout in TIMEOUT.items():
         worker = workers[role]
