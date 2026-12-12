@@ -1,10 +1,49 @@
 """Fail-closed Stage 2 fit, practice and final admission rules."""
 from collections import Counter, defaultdict
+from itertools import combinations
 from math import fsum, isfinite
 from pathlib import Path
 
 from core import protocols as p, stage2_protocol as s, stage_evidence
 from core.common import stage2_worker_entries
+from core.rollout import FIRST_FRAME_FIELD, SETTLED_FIELDS
+
+
+MAIN_CAMERA = "observation.images.image"
+REQUIRED_COMPONENTS = {MAIN_CAMERA, "observation.images.image2", "observation.state"}
+
+
+def settled_evidence(row, *, evaluation=False):
+    """Validate raw components independently of the aggregate (prepared for collection)."""
+    components = row.get("settled_obs_components")
+    host = row.get("host_cpu")
+    if (not isinstance(host, dict) or not stage_evidence.is_digest(host.get("flags_sha256"))
+            or not isinstance(components, dict) or not REQUIRED_COMPONENTS.issubset(components)
+            or not all(map(stage_evidence.is_digest, components.values()))
+            or not all(stage_evidence.is_digest(row.get(field)) for field in SETTLED_FIELDS)
+            or evaluation and not stage_evidence.is_digest(row.get(FIRST_FRAME_FIELD))):
+        raise ValueError("Missing or invalid Stage 2 settled observation evidence")
+    return host["flags_sha256"], components
+
+
+def compare_settled(rows, differences, *, evaluation=False):
+    """Check all pairs, including same-flag trials on either side of a different host."""
+    evidence = [(row, *settled_evidence(row, evaluation=evaluation)) for row in rows]
+    for (left, a, first), (right, b, second) in combinations(evidence, 2):
+        if left["settled_pose_sha256"] != right["settled_pose_sha256"] or first.keys() != second.keys():
+            raise ValueError("Stage 2 settled poses or observation keys disagree")
+        changed = {key for key in first if first[key] != second[key]}
+        if a != b and changed == {MAIN_CAMERA}:
+            differences[tuple(sorted((a, b)))] += 1
+        elif (changed or left["settled_obs_sha256"] != right["settled_obs_sha256"]
+              or evaluation and left[FIRST_FRAME_FIELD] != right[FIRST_FRAME_FIELD]):
+            raise ValueError("Stage 2 settled observations disagree")
+
+
+def render_counts(differences):
+    return dict(cross_host_render_differences=sum(differences.values()),
+                cross_host_render_pairs=[dict(flags_sha256=list(pair), count=count)
+                                         for pair, count in sorted(differences.items())])
 
 
 class GateError(ValueError):

@@ -42,6 +42,12 @@ def tiny_euler(tmp_path):
     return base, obs
 
 
+def raw_observation(obs):
+    return {"observation.images.image": obs["images"][:1, 0],
+            "observation.images.image2": obs["images"][:1, 1],
+            "observation.state": obs["state"][:1]}
+
+
 @pytest.mark.parametrize("method", s.EULER_METHODS)
 def test_real_zero_step_production_reload_and_task_keys(tmp_path, tiny_euler, method):
     path, obs = tiny_euler
@@ -397,15 +403,20 @@ def test_production_digest_and_46_arm_sequential_loader(tmp_path, tiny_euler, mo
 
     monkeypatch.setattr(TinyVLA, "observe", observe)
     monkeypatch.setattr(rollout.envs, "make_env", lambda *_: FixtureEnv())
-    monkeypatch.setattr(rollout.envs, "reset", lambda *_: {"pixels": {"front": obs["images"][0, 0]}})
+    raw = raw_observation(obs)
+    monkeypatch.setattr(rollout.envs, "reset", lambda *_: raw)
     monkeypatch.setattr(rollout.envs, "task_text", lambda _: "pick")
-    monkeypatch.setattr(rollout.envs, "settled_pose_hash", lambda _: "fixture-pose")
+    monkeypatch.setattr(rollout.envs, "settled_pose_hash", lambda _: "a" * 64)
+    monkeypatch.setattr(rollout, "host_cpu", lambda: dict(flags_sha256="b" * 64))
     monkeypatch.setattr(rollout.envs, "progress_reader", lambda _: None)
     with rollout.evaluation_runner(local, "cpu", 1, False, sequential=True) as run:
         rows = list(run(bundle))
     episodes = [row for row, _, _ in rows]
     assert [row["arm"] for row in episodes] == list(s.FINAL_ARMS) and len(seen) == 46
     assert not pairing_reasons(episodes, job)
+    assert episodes[0]["settled_obs_sha256"] == rollout._observation_hash(raw)
+    assert episodes[0]["settled_obs_components"] == {
+        key: rollout._observation_hash({key: value}) for key, value in raw.items()}
     for i, (arm, row) in enumerate(zip(arms, episodes, strict=True)):
         assert row["checkpoint_sha256"] == digests[arm["spec"]]
         assert row["episode_length"] == 2 and row["policy_calls"] == 1 and row["actions_sha256"]
@@ -442,7 +453,7 @@ def decision_env(tiny_euler, monkeypatch):
     policy = TinyVLA.load(path)
     policy.mounted_checkpoint_sha256 = policy.checkpoint_sha256
     env = SimpleNamespace(call=lambda _: (220,), close=lambda: None)
-    raw = {"observation.images.image": obs["images"][:1]}
+    raw = raw_observation(obs)
 
     def reset(*args):
         env.elapsed = 0
@@ -463,7 +474,7 @@ def decision_env(tiny_euler, monkeypatch):
     monkeypatch.setattr(rollout.envs, "make_env", lambda *_: env)
     monkeypatch.setattr(rollout.envs, "reset", reset)
     monkeypatch.setattr(rollout.envs, "task_text", lambda _: "pick")
-    monkeypatch.setattr(rollout.envs, "settled_pose_hash", lambda _: "pose")
+    monkeypatch.setattr(rollout.envs, "settled_pose_hash", lambda _: "a" * 64)
     monkeypatch.setattr(rollout.envs, "progress_reader", lambda _: reader)
     monkeypatch.setattr(rollout.envs, "success_hold", lambda *a, **kw: [True] * 10)
     monkeypatch.setattr(TinyVLA, "observe", lambda *_: {k: v[0] for k, v in obs.items()})
@@ -505,7 +516,11 @@ def check_flow_recording(tmp_path, decision_env, monkeypatch, producer):
         assert data["eef_position"][:, 0].tolist() == [0., 5.]
         assert data["m"].tolist() == [5, 2] and data["reward"].tolist() == [0, 1]
         assert row["progress_sha256"] == s.PROGRESS_SHA256
-        row.update(trajectory=f"shards/{i}.npz", shard_id="one", host_cpu={"name": "fixture"},
+        raw = rollout.envs.reset(env, job["init"])
+        assert row["settled_obs_components"] == {
+            key: rollout._observation_hash({key: value}) for key, value in raw.items()}
+        assert row["settled_obs_sha256"] == rollout._observation_hash(policy.observe(raw, "pick"))
+        row.update(trajectory=f"shards/{i}.npz", shard_id="one", host_cpu={"flags_sha256": "b" * 64},
                    modal_worker=dict(gpu=None, mujoco_gl="egl"), policy_spec=config["policy_spec"],
                    worker_source_sha256=config["worker_source_sha256"])
         np.savez(tmp_path / row["trajectory"], **data)
@@ -521,6 +536,15 @@ def check_flow_recording(tmp_path, decision_env, monkeypatch, producer):
     episodes, receipt = validate(pairing_out=pairing)
     assert len(episodes) == 4 and receipt["progress_sha256"] == s.PROGRESS_SHA256
     assert receipt["producer"] == producer
+    for evidence in (pairing, receipt["pairing"]):
+        for record, row in zip(evidence, rows, strict=True):
+            assert record["host_cpu"] == row["host_cpu"]
+            assert record["settled_obs_components"] == row["settled_obs_components"]
+    components = rows[-1]["settled_obs_components"]
+    rows[-1]["settled_obs_components"] = components | {"observation.state": "0" * 64}
+    with pytest.raises(ValueError, match="settled reset"):
+        validate()
+    rows[-1]["settled_obs_components"] = components
     assert [row["chunks"] for row in pairing] == [[rollout.chunk_seed(job, i) for i in range(2)] for job in jobs]
     if producer == "v1":
         with pytest.raises(ValueError, match="pinned v1"):

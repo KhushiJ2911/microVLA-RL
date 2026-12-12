@@ -11,16 +11,14 @@ from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
 
+from core.common import NUMPY_TARGETS, numpy_limit
 from core.stage_test_evidence import ROOT, verify_worker_source
 from infra.modal_app import (MESA_VENDOR, RolloutConfig, _rollout_runtime, claim_stage2_entry,
                              pin_stage2_cpu_env, render_metadata, render_settings, stage2_cpu_runtime)
 
 
 # Keep the rollout image's Mesa settings in all three children.
-NUMPY_LIMIT = {
-    "NPY_DISABLE_CPU_FEATURES": "AVX512F AVX512CD AVX512_KNL AVX512_KNM AVX512_SKX AVX512_CLX "
-                                "AVX512_CNL AVX512_ICL AVX512_SPR",
-}
+NUMPY_LIMIT = {"NPY_DISABLE_CPU_FEATURES": NUMPY_TARGETS}
 VARIANTS = (
     {},
     NUMPY_LIMIT,
@@ -41,8 +39,7 @@ def variant_env(index, baseline, dispatch):
     if index:
         # Use the baseline child's compiled targets, including those absent on
         # this CPU. The feature dictionary also contains non-dispatch names.
-        names = NUMPY_LIMIT["NPY_DISABLE_CPU_FEATURES"].split()
-        settings["NPY_DISABLE_CPU_FEATURES"] = " ".join(name for name in names if name in dispatch)
+        settings["NPY_DISABLE_CPU_FEATURES"] = numpy_limit(dispatch)
     return settings
 
 
@@ -103,7 +100,7 @@ def render(starts, metadata, folder):
 
     config = RolloutConfig()
     _rollout_runtime(config, folder)
-    stage2_cpu_runtime()
+    stage2_cpu_runtime(probe_baseline="NPY_DISABLE_CPU_FEATURES" not in os.environ)
     observe = observation_processor(metadata)
     rows = []
     with torch.inference_mode():
@@ -143,11 +140,14 @@ def probe_worker(index, run_id, starts, metadata, source_files):
         raise RuntimeError("Render probe requires Stage 2 software EGL")
     baseline = render_metadata()["effective_render_env"]
     inherited = dispatch_env()
+    inherited.pop("NPY_DISABLE_CPU_FEATURES", None)
     results = []
     for variant in range(len(VARIANTS)):
         dispatch = results[0]["numpy"]["dispatch"] if results else ()
         settings = variant_env(variant, inherited, dispatch)
-        env = os.environ.copy() | settings
+        env = os.environ.copy()
+        env.pop("NPY_DISABLE_CPU_FEATURES", None)
+        env.update(settings)
         # Set dispatch controls before any native imports in a fresh interpreter.
         with TemporaryDirectory(prefix="render-probe-") as folder:
             env["MESA_SHADER_CACHE_DIR"] = folder

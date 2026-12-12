@@ -24,6 +24,13 @@ from methods.stage2_online import actor_batches, weights_hash
 from scripts import stage2_runner as runner
 
 
+def settled_row(flags="1", main="2", full="a"):
+    return dict(host_cpu=dict(flags_sha256=flags * 64), settled_pose_sha256="b" * 64,
+                settled_obs_sha256=full * 64, settled_obs_components={
+                    "observation.state": "3" * 64, "observation.images.image": main * 64,
+                    "observation.images.image2": "4" * 64})
+
+
 def test_ppo_group_folds_and_training_only_transform():
     episodes = [Episode("", task, task * 20 + start, p.V1_SHA256, False, 1, 1, 220)
                 for task in p.TASKS for start in range(20) for _ in range(4)]
@@ -686,8 +693,8 @@ def test_evaluation_smoke_admission_and_final_refusals(tmp_path, monkeypatch, su
                        success=success, persistent_success=success, strict_success=success,
                        success_trace=[True] * 10 if success else [],
                        policy_calls=1, wall_time_s=1.,
-                       deployment=deployment, shard_id="one", host_cpu="cpu", noise_sha256=["noise"],
-                       settled_pose_sha256="pose", settled_obs_sha256="obs", first_frame_sha256="frame",
+                       deployment=deployment, shard_id="one", noise_sha256=["noise"],
+                       **settled_row(), first_frame_sha256="f" * 64,
                        worker_peak_rss_kib=8000000, worker_elapsed_s=46.)
             outputs.append((row, None, video))
         assert bundle[0][1]["_strict_diagnostic"]
@@ -1405,6 +1412,7 @@ def test_dense_fit_restarts_without_partial_checkpoint(monkeypatch, stage2_claim
         raise posttrain.GateFailure(args.out, "fixture", {}, 0)
 
     monkeypatch.setattr(modal_app, "pin_stage2_cpu_env", lambda: None)
+    monkeypatch.setattr(modal_app, "stage2_cpu_runtime", dict)
     monkeypatch.setattr(stage_test_evidence, "verify_worker_source", lambda _: "source")
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "L4")
     monkeypatch.setattr(posttrain, "train", fail_gate)
@@ -1821,13 +1829,14 @@ def round1_indices(monkeypatch):
     jobs = [dict(suite=p.SUITE, group_id="selected", task_id=0, reset_seed=42, init=["random", 42],
                  replica_id=i, noise_seed=i) for i in range(4)]
     lock = p.seal_manifest(seed=0, jobs=jobs, round_one_group_ids=["selected"])
-    rows = [dict(task=0, group="selected", reset=42, replica=i, noise_seed=i, settled_obs_sha256="a" * 64,
-                 settled_pose_sha256="b" * 64, chunks=[chunk_seed(job, j) for j in range(2)])
+    rows = [dict(task=0, group="selected", reset=42, replica=i, noise_seed=i, **settled_row(),
+                 chunks=[chunk_seed(job, j) for j in range(2)])
             for i, job in enumerate(jobs)]
     common = dict(sampler="flow-sde", behavior_sha256=p.V1_SHA256, progress_sha256=s.PROGRESS_SHA256,
                   episodes=4, decisions=8)
     pool = p.seal_manifest(manifest_sha256=lock["sha256"], **common,
-                           pairing=[dict(row, settled_obs_sha256="c" * 64) for row in rows])
+                           pairing=[{k: v for k, v in dict(row, settled_obs_sha256="c" * 64).items()
+                                     if k not in ("host_cpu", "settled_obs_components")} for row in rows])
     flow = p.seal_manifest(manifest_sha256=s.round1_lock(lock, "flow-sde")["sha256"], **common,
                            producer="v1", pairing=rows)
     euler = p.seal_manifest(manifest_sha256=s.round1_lock(lock, "euler")["sha256"], sampler="euler", producer="v1",
@@ -1863,6 +1872,7 @@ def test_round1_cross_sampler_realized_pairing(round1_indices):
     lock, pool, flow, euler = round1_indices
     report = round1_pairing(flow, euler, lock)
     assert report["common_chunks"] == report["replicas"] == 4
+    assert report["cross_host_render_differences"] == 0 and not report["cross_host_render_pairs"]
     with pytest.raises(ValueError, match="Round-one"):
         round1_pairing(pool, euler, lock)
     tail = [dict(row, chunks=[row["chunks"][0], 1]) for row in flow["pairing"]]
@@ -1875,6 +1885,53 @@ def test_round1_cross_sampler_realized_pairing(round1_indices):
         altered = [dict(euler["pairing"][0], **change), *euler["pairing"][1:]]
         with pytest.raises(ValueError, match="Round-one"):
             round1_pairing(flow, p.seal_manifest(**dict(euler, pairing=altered)), lock)
+
+
+def test_round1_only_cross_host_main_camera_drift_is_sealed(round1_indices):
+    from core.stage2_data import round1_pairing
+
+    lock, _, flow, euler = round1_indices
+
+    def compare(change):
+        rows = [euler["pairing"][0] | change, *euler["pairing"][1:]]
+        return round1_pairing(flow, p.seal_manifest(**dict(euler, pairing=rows)), lock)
+
+    changed = settled_row(flags="5", main="6", full="7")
+    report = compare(changed)
+    assert report["cross_host_render_differences"] == 1
+    assert report["cross_host_render_pairs"] == [dict(flags_sha256=["1" * 64, "5" * 64], count=1)]
+    assert report["sha256"] == p.manifest_sha256(report)
+    assert compare(settled_row(flags="5"))["cross_host_render_differences"] == 0
+    for invalid in (settled_row(main="6", full="7"), settled_row(main="6"), settled_row(flags="5", full="7"),
+                    dict(changed, host_cpu={}), dict(changed, host_cpu=dict(flags_sha256="missing")),
+                    dict(changed, settled_pose_sha256="8" * 64), dict(changed, settled_obs_components={}),
+                    dict(changed, settled_obs_sha256="bad")):
+        with pytest.raises(ValueError, match="Round-one"):
+            compare(invalid)
+    for key in ("observation.state", "observation.images.image2", "extra"):
+        for base in (changed, settled_row(flags="5")):
+            corrupted = base["settled_obs_components"] | {key: "9" * 64}
+            with pytest.raises(ValueError, match="Round-one"):
+                compare(dict(base, settled_obs_components=corrupted))
+
+
+def test_stage2_repeated_v1_and_colocated_sampler_pairing():
+    from core.stage2_evaluate import pairing_reasons
+
+    left = dict(settled_row(), first_frame_sha256="a" * 64, shard_id="one", method="v1",
+                policy_calls=1, noise_sha256=["noise"])
+    right = dict(left, **settled_row(flags="5", main="6", full="7"), first_frame_sha256="b" * 64)
+    differences = Counter()
+    gates.compare_settled((left, right), differences, evaluation=True)
+    assert differences == {("1" * 64, "5" * 64): 1}
+    with pytest.raises(ValueError, match="observations"):
+        gates.compare_settled((left, dict(left, first_frame_sha256="b" * 64)), differences, evaluation=True)
+    with pytest.raises(ValueError, match="shard"):
+        pairing_reasons([left, right], {})
+    assert not pairing_reasons([left, left.copy()], {})
+    for key in left["settled_obs_components"]:
+        altered = dict(left, settled_obs_components=left["settled_obs_components"] | {key: "0" * 64})
+        assert pairing_reasons([left, altered], {}) == ["settled_obs_components"]
 
 
 def test_round1_seed_preparation_and_fit_mount_verified_stage2_shards(tmp_path, monkeypatch, round1_indices):
@@ -1935,16 +1992,27 @@ def test_stage2_worker_modules_defer_torch_and_numpy():
 
     # This pytest module already imported both libraries. Check worker startup in a fresh interpreter.
     probe = """
-import sys
-from infra import modal_app, modal_render_probe, modal_stage2, modal_stage2_replay
+import os, sys
+from infra import modal_app, modal_render_probe, modal_stage2, modal_stage2_power, modal_stage2_replay, modal_tests, modal_wandb
 loaded = {"torch", "numpy"}.intersection(sys.modules)
 if loaded:
     raise RuntimeError(f"Imported before Stage 2 CPU pin: {sorted(loaded)}")
+os.environ.pop("NPY_DISABLE_CPU_FEATURES", None)
+modal_app.pin_stage2_cpu_env()
+assert "numpy" not in sys.modules
+pin = os.environ["NPY_DISABLE_CPU_FEATURES"]
+from numpy._core._multiarray_umath import __cpu_dispatch__, __cpu_features__
+targets = "AVX512F AVX512CD AVX512_KNL AVX512_KNM AVX512_SKX AVX512_CLX AVX512_CNL AVX512_ICL"
+assert pin == " ".join(name for name in targets.split() if name in __cpu_dispatch__)
+assert not any(__cpu_features__[name] for name in pin.split())
+assert modal_app.stage2_cpu_runtime()["env"]["NPY_DISABLE_CPU_FEATURES"] == pin
 """
     subprocess.run([sys.executable, "-c", probe], cwd=Path(__file__).resolve().parents[1], check=True)
 
 
 def test_pin_stage2_cpu_env_restores_overrides_and_missing_keys(monkeypatch):
+    from numpy._core._multiarray_umath import __cpu_dispatch__
+    from core.common import numpy_limit
     from infra.modal_app import RENDER_ENV, STAGE2_CPU_ENV, pin_stage2_cpu_env, render_metadata
 
     monkeypatch.setitem(RENDER_ENV, "LP_NATIVE_VECTOR_WIDTH", "128")
@@ -1952,15 +2020,28 @@ def test_pin_stage2_cpu_env_restores_overrides_and_missing_keys(monkeypatch):
         monkeypatch.setenv(key, "overridden")
     monkeypatch.setenv("GALLIUM_OVERRIDE_CPU_CAPS", "avx")
     monkeypatch.delenv("MKL_NUM_THREADS")
-    for name in ("torch", "mujoco", "OpenGL.EGL", "robosuite"):
+    for name in ("torch", "numpy", "mujoco", "OpenGL.EGL", "robosuite"):
         monkeypatch.delitem(sys.modules, name, raising=False)
     pin_stage2_cpu_env()
-    assert {key: os.environ[key] for key in STAGE2_CPU_ENV} == STAGE2_CPU_ENV
+    expected = dict(STAGE2_CPU_ENV, NPY_DISABLE_CPU_FEATURES=numpy_limit(__cpu_dispatch__))
+    assert {key: os.environ[key] for key in STAGE2_CPU_ENV} == expected
     assert render_metadata() == dict(render_env=RENDER_ENV, effective_render_env=RENDER_ENV)
     assert "torch" not in sys.modules
     monkeypatch.setitem(sys.modules, "OpenGL.EGL", object())
     with pytest.raises(RuntimeError, match="EGL import"):
         pin_stage2_cpu_env()
+
+
+def test_stage2_numpy_pin_filters_targets_and_rejects_late_pin(monkeypatch):
+    from core.common import numpy_limit
+    from infra.modal_app import pin_stage2_cpu_env
+
+    assert numpy_limit(["SSE42", "AVX512_ICL", "AVX512F", "AVX512_SPR"]) == "AVX512F AVX512_ICL"
+    monkeypatch.delitem(sys.modules, "torch")
+    monkeypatch.setenv("NPY_DISABLE_CPU_FEATURES", "unchanged")
+    with pytest.raises(RuntimeError, match="numpy is already imported"):
+        pin_stage2_cpu_env()
+    assert os.environ["NPY_DISABLE_CPU_FEATURES"] == "unchanged"
 
 
 def test_pin_stage2_cpu_env_refuses_loaded_torch_before_mutation(monkeypatch):
@@ -2015,20 +2096,23 @@ def test_stage2_cpu_runtime_reports_all_mismatches(monkeypatch):
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("OMP_NUM_THREADS", "8")
     monkeypatch.delenv("OPENBLAS_NUM_THREADS")
+    monkeypatch.delenv("NPY_DISABLE_CPU_FEATURES")
     with pytest.raises(RuntimeError, match="differs from the pinned image") as exc:
         stage2_cpu_runtime()
     message = str(exc.value)
     assert "OMP_NUM_THREADS expected='2' actual='8'" in message
     assert "OPENBLAS_NUM_THREADS expected='1' actual=None" in message
+    assert "NPY_DISABLE_CPU_FEATURES expected=" in message
     assert "MKL_NUM_THREADS" not in message
 
 
 def test_stage2_workers_refuse_preloaded_torch_at_entry(monkeypatch):
-    from infra import modal_app, modal_stage2, modal_stage2_replay
+    from infra import modal_app, modal_render_probe, modal_stage2, modal_stage2_replay
 
     monkeypatch.setattr(modal_stage2, "claim_stage2_entry", lambda _: pytest.fail("claimed before pin"))
     monkeypatch.setattr(modal_app, "claim_stage2_entry", lambda _: pytest.fail("claimed before pin"))
-    for worker in (lambda: modal_stage2_replay.edit_worker({}),
+    for worker in (lambda: modal_render_probe.probe_worker(0, "run", [], {}, {}),
+                   lambda: modal_stage2_replay.edit_worker({}),
                    lambda: modal_stage2_replay.replay_worker({}, {}),
                    lambda: modal_stage2.fit_worker({}, 120, {}, None),
                    lambda: modal_app.stage2_dense_worker({}, "dense", "L4", False, False),
@@ -2036,12 +2120,17 @@ def test_stage2_workers_refuse_preloaded_torch_at_entry(monkeypatch):
                    lambda: modal_app.evaluation_shard({}, [], None, source_files={}, entry_key=("evaluation",))):
         with pytest.raises(RuntimeError, match="torch is already imported"):
             worker()
+        with monkeypatch.context() as patch:
+            patch.delitem(sys.modules, "torch")
+            with pytest.raises(RuntimeError, match="numpy is already imported"):
+                worker()
 
 
 def test_edit_golden_vectors_refuse_host_or_worker_drift(tmp_path, monkeypatch):
     from infra import modal_stage2_replay as replay
 
-    runtime = dict(env={"cpu": "fixture"}, threads=2, precision="highest", torch="fixture")
+    runtime = dict(env={"cpu": "fixture", "NPY_DISABLE_CPU_FEATURES": "AVX512F"},
+                   threads=2, precision="highest", torch="fixture")
     monkeypatch.setattr(replay, "stage2_cpu_runtime", lambda: runtime)
     host = replay.edit_vectors()
     assert len(host["hashes"]) == 64
@@ -2055,6 +2144,7 @@ def test_edit_golden_vectors_refuse_host_or_worker_drift(tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="edit noise"):
             replay.require_edit_agreement(receipt, "approved")
     for change in (dict(vectors=altered), dict(source_sha256="stale"),
+                   dict(vectors=dict(host, runtime=dict(runtime, env={"cpu": "fixture"}))),
                    dict(vectors=dict(host, runtime=dict(runtime, threads=1)))):
         receipt.write_bytes(p.manifest_bytes(p.seal_manifest(host=host, worker=worker | change)))
         with pytest.raises(ValueError, match="edit noise"):
@@ -2127,18 +2217,48 @@ def test_repeated_v1_checks_paired_totals_before_freeze():
     assert error.value.measurements["successes"] == [1, 2]
 
 
+def test_round2_pairing_receipt_is_stable_across_trial_order(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "RUN", tmp_path)
+    monkeypatch.setattr(s, "EPISODES", 1)
+    obj = runner.Runner.__new__(runner.Runner)
+    obj.source, obj.artifacts = "fixture", set()
+    trials = [("grpo", 1e-6), ("ppo", 1e-6)]
+    for (method, rate), observation in zip(trials, [settled_row(), settled_row("5", "6", "7")], strict=True):
+        folder = obj.trial_dir(method, 0, rate) / "collection"
+        pairing = [dict(observation, task=0, reset=42, replica=0, noise_seed=3, noise_sha256=["c" * 64])]
+        receipt = p.seal_manifest(producer=method, worker_source_sha256=obj.source, lock_sha256="d" * 64,
+                                  pairing=pairing)
+        p.write_manifest(folder / "collection-manifest.json", receipt)
+        p.write_manifest(folder / "index.json", p.seal_manifest(
+            recording_sha256=receipt["sha256"], manifest_sha256=receipt["lock_sha256"],
+            pairing_sha256=p.manifest_sha256(dict(pairing=pairing))))
+    digest = obj.verify_trial_pairing(0, trials)
+    path, = obj.artifacts
+    report = s.read_sealed(path)
+    assert report["sha256"] == digest == obj.verify_trial_pairing(0, trials[::-1])
+    assert report["cross_host_render_differences"] == 1
+    assert report["cross_host_render_pairs"] == [dict(flags_sha256=["1" * 64, "5" * 64], count=1)]
+
+
 def test_round2_pairing_and_replay_are_independent_of_checkpoint_filenames(tmp_path, monkeypatch):
     from core.replay import RolloutReplay
     from core.stage2_data import verify_collection_pairing
 
     monkeypatch.setattr(s, "EPISODES", 1)
 
-    def receipt(*draws, settled="same"):
+    def receipt(*draws, settled="a", flags="1", main="2"):
         return dict(lock_sha256="a" * 64, pairing=[dict(task=0, reset=42, replica=0, noise_seed=3,
-                    settled_obs_sha256=settled, noise_sha256=[value * 64 for value in draws])])
+                    **settled_row(flags, main, settled), noise_sha256=[value * 64 for value in draws])])
 
     trials = [receipt("a"), receipt("a", "b", "c"), receipt("a", "b")]
-    verify_collection_pairing(trials)
+    assert verify_collection_pairing(trials)["cross_host_render_differences"] == 0
+    other = receipt("a", "b", "c", flags="5", main="6", settled="7")
+    report = verify_collection_pairing([trials[0], other, trials[2]])
+    assert report["sha256"] == p.manifest_sha256(report)
+    assert report["cross_host_render_differences"] == 2
+    assert report["cross_host_render_pairs"] == [dict(flags_sha256=["1" * 64, "5" * 64], count=2)]
+    with pytest.raises(ValueError, match="settled hashes"):
+        verify_collection_pairing([trials[0], other, receipt("a", main="8", settled="9")])
     from core.rollout import chunk_seed
     from core.stage2_euler_data import edit_hashes
 
@@ -2157,7 +2277,7 @@ def test_round2_pairing_and_replay_are_independent_of_checkpoint_filenames(tmp_p
     with pytest.raises(ValueError, match="settled hashes or noise"):
         verify_collection_pairing([*trials, receipt("a", "d")])
     with pytest.raises(ValueError, match="settled hashes or noise"):
-        verify_collection_pairing([*trials, receipt("a", settled="changed")])
+        verify_collection_pairing([*trials, receipt("a", settled="b")])
     for index, names in enumerate((("z.npz", "a.npz"), ("a.npz", "z.npz"))):
         folder = tmp_path / str(index)
         folder.mkdir()
@@ -2291,11 +2411,13 @@ def test_fixture_worker_evidence_uses_executed_junit_cases(tmp_path, monkeypatch
     invocation = fixture_invocation()
     monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
     monkeypatch.setattr(modal_tests, "source_tree_hash", lambda root: "fixture")
+    monkeypatch.setattr(modal_tests, "installed_numpy_limit", lambda: "AVX512F")
     first, second = invocation["required_tests"][:2]
     billing = "tests/test_project_billing.py::ProjectBillingTests::test_start_and_approved_ceiling"
 
     def run(command, *, env, **kwargs):
         assert "PYTEST_ADDOPTS" not in env
+        assert env["NPY_DISABLE_CPU_FEATURES"] == "AVX512F"
         assert command[command.index("pytest") + 1:-3] == invocation["pytest_args"]
         report = Path(command[-3].removeprefix("--junitxml="))
         path, name = first.split("::")

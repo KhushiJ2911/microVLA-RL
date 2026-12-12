@@ -1,6 +1,7 @@
 """Schedule Stage 2 with hash-verified resume, bounded concurrency and explicit reviews."""
 import argparse
 import asyncio
+from collections import Counter
 from contextlib import contextmanager, suppress
 import fcntl
 import json
@@ -413,7 +414,11 @@ class Runner:
                     or index["pairing_sha256"] != p.manifest_sha256(dict(pairing=receipt["pairing"]))):
                 raise ValueError("Stage 2 pairing evidence disagrees with the replay index")
             receipts.append(receipt)
-        verify_collection_pairing(receipts)
+        pairing = verify_collection_pairing(receipts)
+        path = RUN / "recordings" / f"round2-pairing-{seed}-{len(trials)}.json"
+        p.write_manifest(path, pairing)
+        self.artifacts.add(path)
+        return pairing["sha256"]
 
     async def workflows(self, seed, trials, *, earlier=(), seed_slot=False):
         async def run(action, *args):
@@ -604,17 +609,20 @@ class Runner:
             if len(reference) != 200 or any(row["voided"] for row in reference):
                 raise ValueError("Stage 2 pilot v1 repetition is incomplete")
             baseline.append({start_key(row): row for row in reference})
+        differences = Counter()
         for key, first in baseline[0].items():
             second = baseline[1].get(key)
-            if second is None or first["noise_seed"] != second["noise_seed"] or any(
-                    first[field] != second[field] for field in ("settled_pose_sha256", "settled_obs_sha256", "first_frame_sha256")):
+            if second is None or first["noise_seed"] != second["noise_seed"]:
                 raise ValueError("Stage 2 repeated v1 starts or noise identity disagree")
+            gates.compare_settled((first, second), differences, evaluation=True)
             common = min(len(first["noise_sha256"]), len(second["noise_sha256"]))
             if first["noise_sha256"][:common] != second["noise_sha256"][:common]:
                 raise ValueError("Stage 2 repeated v1 common noise differs")
         baseline = [{key: row["success"] for key, row in wave.items()} for wave in baseline]
         repeated = gates.repeated_baseline(baseline, (smoke, pilot))
-        self.verify_trial_pairing(s.PILOT, [(method, lr) for method in s.METHODS for lr in s.METHOD_RATES[method]])
+        repeated.update(gates.render_counts(differences))
+        pairing = self.verify_trial_pairing(s.PILOT, [(method, lr) for method in s.METHODS
+                                                     for lr in s.METHOD_RATES[method]])
         trials = []
         pilot_entries = {}
         for method in s.METHODS:
@@ -640,7 +648,7 @@ class Runner:
                                lock_file_sha256=s.lock_digests(self.locks()), source_sha256=self.source,
                                zero_parity=zero["gates"], zero_parity_sha256=zero["sha256"],
                                sampler_sha256=sampler["sha256"], sampler_parity=sampler["gates"],
-                               repeated_v1=repeated)
+                               repeated_v1=repeated, round2_pairing_sha256=pairing)
 
     async def freeze(self):
         selection = self.pilot_selection()
@@ -754,15 +762,18 @@ class Runner:
             raise ValueError(f"{s.DENSE_LABEL} smoke evidence changed before admission")
         selection = self.selection()
         arms = [self.v1]
+        pairing = {}
         for seed in s.SEEDS:
             self.verify_round1(seed)
-            self.verify_trial_pairing(seed, [(method, selection["learning_rates"][method]) for method in s.METHODS])
+            pairing[str(seed)] = self.verify_trial_pairing(
+                seed, [(method, selection["learning_rates"][method]) for method in s.METHODS])
             arms.extend(self.anchor(seed, method) for method in s.ANCHORS)
             arms.append(self.recap_arm(seed, with_practice=True))
             arms.extend(self.online_arm(method, seed, selection["learning_rates"][method]) for method in s.METHODS)
         practices = {seed: self.summary(f"practice-{seed}") for seed in s.SEEDS}
         gates.final_admission(arms, practices)
         admission = p.seal_manifest(stage=2, arms=arms, selection_sha256=selection["sha256"],
+                                    round2_pairing_sha256=pairing,
                                     pilot_worker_entries=selection["pilot_worker_entries"],
                                     stage1_inventory_sha256=snapshot, dense_smoke_sha256=smoke["sha256"],
                                     ppo_rate=gates.ppo_rate_evidence(selection),

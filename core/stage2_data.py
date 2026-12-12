@@ -7,8 +7,9 @@ from tempfile import TemporaryDirectory
 
 from core import protocols as p, stage2_protocol as s, stage_evidence
 from core.policies import read_tiny, tiny_policy_spec
-from core.rollout import Results, SETTLED_FIELDS, chunk_seed
+from core.rollout import Results, SETTLED_FIELDS, STAGE2_PAIRING_FIELDS, chunk_seed
 from core.stage2_euler_data import edit_hashes
+from core.stage2_evidence import compare_settled, render_counts
 from core.stage2_layout import input_path
 from methods.recap import pack_gate_decisions, stage_recording
 from methods.sft import pack_subset
@@ -185,20 +186,22 @@ def round1_pairing(flow, euler, lock):
                 sum(len(row["chunks"]) for row in index["pairing"]) != index["decisions"]
                 for index in (flow, euler))):
         raise ValueError("Round-one recordings disagree with the selected Stage 1 pool")
-    compared = []
+    compared, differences = [], Counter()
     for job, left, right in zip(expected["jobs"], flow["pairing"], euler["pairing"], strict=True):
         identity = round1_job_identity(job)
         common = min(len(left["chunks"]), len(right["chunks"]))
         if (not common or any(row.get(key) != value for row in (left, right) for key, value in identity.items())
-                or any(not stage_evidence.is_digest(left[field]) or left[field] != right[field]
-                       for field in SETTLED_FIELDS)
                 or any(row["chunks"] != [chunk_seed(job, i) for i in range(len(row["chunks"]))]
                        for row in (left, right))):
             raise ValueError("Round-one replica, settled hashes or chunk keys disagree")
+        try:
+            compare_settled((left, right), differences)
+        except ValueError as exc:
+            raise ValueError(f"Round-one settled hashes disagree for {identity}: {exc}") from exc
         compared.append(dict(left, chunks=left["chunks"][:common]))
     return p.seal_manifest(seed=lock["seed"], flow_sha256=flow["sha256"], euler_sha256=euler["sha256"],
                            replicas=len(compared), common_chunks=sum(len(row["chunks"]) for row in compared),
-                           common_sha256=p.manifest_sha256(dict(pairing=compared)))
+                           common_sha256=p.manifest_sha256(dict(pairing=compared)), **render_counts(differences))
 
 
 def demo_evidence(cache, base, temporary_root, expected_pack):
@@ -249,16 +252,26 @@ def verify_collection_pairing(receipts):
                     raise ValueError("Stage 2 edit noise disagrees with the registered stream")
             elif edits is not None:
                 raise ValueError(error)
-            trial[key] = metadata, noise
+            for field in STAGE2_PAIRING_FIELDS:
+                metadata.pop(field, None)
+            trial[key] = metadata, noise, row
         if len(trial) != s.EPISODES or (trials and trial.keys() != trials[0].keys()):
             raise ValueError(error)
         trials.append(trial)
+    differences = Counter()
     for key in trials[0]:
-        reference, longest = max((trial[key] for trial in trials), key=lambda item: len(item[1]))
-        for trial in trials:
-            metadata, noise = trial[key]
+        members = [trial[key] for trial in trials]
+        reference, longest, _ = max(members, key=lambda item: len(item[1]))
+        for metadata, noise, _ in members:
             if metadata != reference or noise != longest[:len(noise)]:
                 raise ValueError(error)
+        try:
+            compare_settled((row for _, _, row in members), differences)
+        except ValueError as exc:
+            raise ValueError(f"{error} for {key}: {exc}") from exc
+    return p.seal_manifest(lock_sha256=receipts[0]["lock_sha256"],
+                           collections=sorted(p.manifest_sha256(receipt) for receipt in receipts),
+                           **render_counts(differences))
 
 
 def collect(out, locked, checkpoint, behavior, *, spend_cap, max_containers, source_files, producer="v1", sampler="euler"):

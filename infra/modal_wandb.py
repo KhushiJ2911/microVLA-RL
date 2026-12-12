@@ -11,6 +11,9 @@ TIMEOUT = 120
 
 
 def upload_on_cpu(payload, clips):
+    if payload.get("config", {}).get("stage") == 2:
+        from core.common import pin_stage2_numpy
+        pin_stage2_numpy()
     start = time.perf_counter()
     error = None
     with TemporaryDirectory(prefix="stage1-wandb-") as folder:
@@ -28,7 +31,7 @@ def upload_on_cpu(payload, clips):
 
 
 def upload_online(payload, spend_cap):
-    from infra.modal_app import import_modal
+    from infra.modal_app import STAGE2_CPU_ENV, import_modal
     from infra.modal_sft import CPU_RATE, MEMORY_RATE, wandb_secrets
     from infra.spend import DEFAULT_CAP, MARGIN, assert_no_failure, reserve, stage_app_name
 
@@ -36,8 +39,10 @@ def upload_online(payload, spend_cap):
     secrets = wandb_secrets("online")
     dependencies = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
     wandb_pin = next(pin for pin in dependencies if pin.startswith("wandb=="))
-    image = (modal.Image.debian_slim(python_version="3.12").pip_install(wandb_pin, "numpy", "pillow")
-             .env({"WANDB_CONSOLE": "off"})
+    stage2 = payload.get("config", {}).get("stage") == 2
+    numpy = next(pin for pin in dependencies if pin.startswith("numpy==")) if stage2 else "numpy"
+    image = (modal.Image.debian_slim(python_version="3.12").pip_install(wandb_pin, numpy, "pillow")
+             .env({"WANDB_CONSOLE": "off", **(STAGE2_CPU_ENV if stage2 else {})})
              .add_local_python_source("core.common", "core.stage_wandb", "infra.modal_wandb"))
     clips = []
     events = []

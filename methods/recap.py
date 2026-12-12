@@ -22,8 +22,8 @@ from torch.nn import functional as F
 from core import protocols
 from core.policies import SDE_FIELDS, flow_sde_variance, sde_indices
 from core.replay import RolloutReplay
-from core.rollout import (GROUP_FIELDS, SETTLED_FIELDS, SHARD_IDENTITY_FIELDS, chunk_seed, job_key,
-                          rollout_groups, same_shard)
+from core.rollout import (GROUP_FIELDS, SETTLED_FIELDS, SHARD_IDENTITY_FIELDS, STAGE2_PAIRING_FIELDS,
+                          chunk_seed, job_key, rollout_groups, same_shard)
 from core.value import ValueHead, success_auc
 from methods import progress
 
@@ -196,6 +196,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
     # A9. Reconstruct the exact collection flags from the requested producer.
     if stage2:
         from core import stage2_protocol as s
+        from core.stage2_evidence import settled_evidence
 
         if not expected_producer or config.get("producer") != expected_producer:
             raise ValueError("Stage 2 collection differs from the requested producer")
@@ -249,6 +250,8 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
             raise ValueError(f"Stage 1 rollout metadata disagrees with the locked jobs in {folder}")
         if stage2 and grouped and key in rows:
             raise ValueError(f"Duplicate Stage 2 training episode in {folder}")
+        if stage2:
+            settled_evidence(row)
         if stage2 and grouped:
             noise = row.get("noise_sha256", [])
             if (not isinstance(noise, list) or not noise or len(noise) != decisions or any(
@@ -258,10 +261,12 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
         rows[key] = row
     if rows.keys() != expected.keys():
         raise ValueError(f"Incomplete Stage 1 rollouts in {folder}")
+    fields = STAGE2_PAIRING_FIELDS if stage2 else SETTLED_FIELDS
     if grouped:
         for group in rollout_groups(jobs):
             members = [rows[job_key(spec, job)] for job in group]
-            if not same_shard(members) or any(len({row[field] for row in members}) != 1 for field in SETTLED_FIELDS):
+            if not same_shard(members) or any(row[field] != members[0][field]
+                                              for row in members[1:] for field in fields):
                 raise ValueError(f"Stage 1 replicas disagree on the settled reset for {group[0]['group_id']}")
 
     episodes, digests, failure_videos, edits = [], {}, [], {}
@@ -288,7 +293,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                         pairing_out.append(dict(task=row["task_id"], reset=row["reset_seed"], replica=row["replica_id"],
                                                 group=row["group_id"], noise_seed=row["noise_seed"],
                                                 chunks=data["chunk_seed"].tolist(),
-                                                **{field: row[field] for field in SETTLED_FIELDS}))
+                                                **{field: row[field] for field in fields}))
                     if stage2:
                         if data["done"].dtype != np.bool_ or not np.isin(data["reward"], (0, 1)).all():
                             raise ValueError("Stage 2 requires Boolean terminals and binary rewards")
@@ -328,7 +333,7 @@ def stage_recording(directory, locked, *, collecting=False, worker_signature=Non
                  noise_seed=job["noise_seed"], first_chunk_seed=chunk_seed(job, 0),
                  noise_sha256=rows[key]["noise_sha256"],
                  **({"edit_noise_sha256": edits[key]} if key in edits else {}),
-                 **{field: rows[key][field] for field in SETTLED_FIELDS})
+                 **{field: rows[key][field] for field in STAGE2_PAIRING_FIELDS})
             for key, job in expected.items()
         ], key=lambda row: (row["task"], row["reset"], row["replica"]))
     receipt = protocols.seal_manifest(**config, **provenance, **audit,

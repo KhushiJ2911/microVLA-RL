@@ -2,18 +2,19 @@
 from math import isfinite
 from pathlib import Path
 
-from core import protocols as p
-from core.stage2_protocol import FINAL_ARMS, FINAL_PER_TASK
-from infra.modal_app import RENDER_ENV, modal
+from infra.modal_app import RENDER_ENV, STAGE2_CPU_ENV, modal
 from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name
 
 
 TIMEOUT = 120
 RATE = (.0473 + .008 / 2) / 3600
-POWER_SOURCE = p.REPO_ROOT / "experiments/05_comparison/stage2_power.py"
+POWER_SOURCE = Path(__file__).resolve().parents[1] / "experiments/05_comparison/stage2_power.py"
 
 
 def validate(report):
+    from core import protocols as p
+    from core.stage2_protocol import FINAL_ARMS, FINAL_PER_TASK
+
     rows = report["power"]
     expected = {(n, q, tau, shared) for n in (400, 800, 1600) for q in (.10, .20, .30)
                 for tau in (0, 1, 2, 3.8, 5) for shared in (0., .5, 1.)}
@@ -33,16 +34,22 @@ def validate(report):
 
 
 def write_report(out, cap):
+    from core import protocols as p
+
     def compute():
+        from core.common import pin_stage2_numpy
         from runpy import run_path
         import time
 
+        pin_stage2_numpy()
         start = time.perf_counter()
         report = run_path("/opt/stage2_power.py")["report"]()
         return report, time.perf_counter() - start
 
     app = modal.App(stage_app_name("microvla-stage2-power"))
-    image = (modal.Image.debian_slim(python_version="3.12").pip_install("scipy==1.18.1")
+    image = (modal.Image.debian_slim(python_version="3.12").pip_install("scipy==1.18.1", "numpy==2.2.6")
+             .env(STAGE2_CPU_ENV)
+             .add_local_python_source("core.common")
              .add_local_file(POWER_SOURCE, "/opt/stage2_power.py"))
     worker = app.function(image=image, env=RENDER_ENV, timeout=TIMEOUT, cpu=1, memory=512, retries=0,
                           serialized=True, include_source=False)(compute)
