@@ -1512,6 +1512,76 @@ def test_durable_fit_journal_recovers_without_dict_and_reports_gaps(tmp_path, mo
         modal_stage2.interrupted_journal(start)
 
 
+def test_returned_journal_access_refusal_does_not_retry_or_fail_training(monkeypatch, fit_volume):
+    from unittest.mock import Mock
+    from infra import modal_stage2 as fit
+
+    read = Mock(side_effect=PermissionError("volume access denied"))
+    monkeypatch.setattr(fit.JOURNALS, "read_file", read)
+    with pytest.raises(fit.JournalUnavailable, match="access denied"):
+        fit.verify_returned_journal(dict(worker_entry=["fit", "fixture", 1]), dict(worker_entries=1))
+    read.assert_called_once_with("/fixture/entry-1.json")
+
+
+def test_attempt_telemetry_is_separate_from_published_fit(tmp_path, monkeypatch, fit_volume):
+    from core import stage_wandb
+    from infra import modal_stage2 as fit
+    from scripts import stage2_jobs
+
+    uploads = {}
+    reads = []
+
+    def upload(payload, directory, mode):
+        assert mode == "online" and directory not in uploads
+        uploads[directory] = payload
+
+    def read(name):
+        reads.append(name)
+        return [fit_volume[name]]
+
+    def start(out, attempt, round_number):
+        key = ["fit", f"round-{round_number}-attempt-{attempt}", attempt]
+        config = dict(round=round_number, max_attempts=3, method="ppo")
+        folder = out / f"host-{attempt}"
+        p.write_manifest(folder / "started.json", p.seal_manifest(
+            inputs=dict(config=config), worker_entry=key, host_attempt=attempt, allocation_seconds=90))
+        return folder, key
+
+    monkeypatch.setattr(stage_wandb, "upload", upload)
+    monkeypatch.setattr(fit.JOURNALS, "read_file", read)
+    trial = tmp_path / "fits/trial"
+    zero, key = start(trial / "round-0", 1, 0)
+    fit.commit_events(key, 1, [], zero_progress=[
+        dict(phase="setup", elapsed_s=0.), dict(phase="shard_verification", elapsed_s=2.)])
+    out = trial / "round-1"
+    first, key = start(out, 1, 1)
+    fit.commit_events(key, 1, [dict(step=1, loss=.1)], complete=True)
+    second, key = start(out, 2, 1)
+    fit.commit_events(key, 2, [dict(step=1, loss=.2)])
+    winner, _ = start(out, 3, 1)
+    receipt = p.seal_manifest(host_attempt=3, metrics=dict(updates=[dict(step=1, loss=.3)]))
+    p.write_manifest(winner / "training.json", receipt)
+    for name in ("started.json", "training.json"):
+        (out / name).hardlink_to(winner / name)
+
+    stage2_jobs.upload_saved(tmp_path)
+    stage2_jobs.upload_saved(tmp_path)
+    assert set(uploads) == {zero, first, second, out}
+    assert len({payload["identity"]["id"] for payload in uploads.values()}) == 4
+    assert not any("attempt-3" in name for name in reads)
+    assert s.read_sealed(zero / "zero-interruption.json")["zero_seconds"] == {"setup": 2.}
+    assert not (zero.parent / "zero-interruption.json").exists()
+    for folder, loss in ((first, .1), (second, .2)):
+        payload = s.read_sealed(folder / "wandb-recovery.json")
+        assert uploads[folder] == payload and payload["events"][1]["loss"] == loss
+        assert payload["config"]["interrupted"] and folder.name == f"host-{payload['config']['host_attempt']}"
+        for name in ("training.json", "latest.pt", "wandb-payload.json", "wandb.done"):
+            assert not (folder / name).exists()
+    assert uploads[out]["events"][1]["loss"] == .3
+    assert uploads[out]["config"]["training_sha256"] == receipt["sha256"]
+    assert not (out / "wandb-recovery.json").exists()
+
+
 def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, monkeypatch, fake_receipt):
     from contextlib import contextmanager, nullcontext
     from unittest.mock import Mock
@@ -1555,7 +1625,10 @@ def test_unresolved_fit_retains_reservation_and_refuses_resubmission(tmp_path, m
     fake_receipt.succeeded.assert_not_called()
 
 
-@pytest.mark.parametrize("scenario,expected", [("lost", 2), ("gate", 1), ("worker", 1), ("exhaust", 3)])
+@pytest.mark.parametrize("scenario,expected", [
+    ("lost", 2), ("gate", 1), ("worker", 1), ("exhaust", 3),
+    ("journal", 1), ("pending", 1), ("mismatch", 1),
+])
 def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage2_claims, scenario, expected):
     from contextlib import nullcontext
     from decimal import Decimal
@@ -1579,7 +1652,9 @@ def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage
     monkeypatch.setattr(fit, "approved_worker_sources", lambda _: {})
     monkeypatch.setattr(fit, "training_image_for", lambda *_: None)
     monkeypatch.setattr(fit, "interrupted_journal", lambda *_: pytest.fail("read lost metrics"))
-    monkeypatch.setattr(gates, "admitted_round", lambda *args, **kwargs: None)
+    admissions = []
+    monkeypatch.setattr(gates, "admitted_round", lambda result, *args, **kwargs: admissions.append(result))
+    monkeypatch.setattr(fit, "time", SimpleNamespace(sleep=lambda _: None))
     inputs = dict(config=s.fit_config("ppo", s.PILOT, s.RATES[0], 1), source_sha256="approved",
                   behavior_sha256=p.V1_SHA256, actor_sha256=p.V1_SHA256,
                   recording=dict(behavior_sha256=p.V1_SHA256, sampler="flow-sde", producer="v1", shard_order=[2, 1]))
@@ -1587,6 +1662,13 @@ def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage
 
     def read(name):
         reads.append(name)
+        if scenario in ("journal", "mismatch") and len(reads) == 1:
+            def partial():
+                yield b"discard partial bytes"
+                raise TimeoutError("journal download")
+            return partial()
+        if scenario == "pending" and len(reads) <= fit.JOURNAL_READS:
+            raise fit.modal.exception.ConnectionError("journal unavailable")
         return [fit_volume[name]]
 
     def remote(request, limit, sources, key):
@@ -1604,8 +1686,10 @@ def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage
         if scenario == "gate":
             return dict(worker_entries=1, gpu_seconds=1., error="connection lost", error_type="GateError"), None
         digest = fit.commit_events(key, 1, [], complete=True)
-        if attempt == 1 or scenario == "exhaust":
+        if (scenario == "lost" and attempt == 1) or scenario == "exhaust":
             raise fit.modal.exception.ConnectionError("temporary DNS outage")
+        if scenario == "mismatch":
+            digest = "0" * 64
         return dict(worker_entries=1, gpu_seconds=1., worker_sources={}, worker_source_sha256="approved",
                     journal_sha256=digest, updates=[]), b"new checkpoint"
 
@@ -1633,7 +1717,7 @@ def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage
                 except spend.HostInterrupted:
                     return stage2_host.INTERRUPTED_EXIT
                 except (gates.GateError, RuntimeError):
-                    assert scenario in ("worker", "gate")
+                    assert scenario in ("worker", "gate", "pending", "mismatch")
                     return 1
                 return 0
         return SimpleNamespace(wait=wait)
@@ -1647,10 +1731,32 @@ def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage
     obj = runner.Runner.__new__(runner.Runner)
     obj.source, obj.token, obj.phase, obj.py = "approved", "test", "smoke", "unused"
     obj.args, obj.artifacts = SimpleNamespace(max_containers=1), set()
+
+    def run_step():
+        asyncio.run(obj.step("trial", "fit", out, dict(inputs=inputs, parent=None, assets={}),
+                             ["training.json", "started.json", "latest.pt"], source_receipt="training.json"))
+
     with runner.failure_scope("smoke"):
-        with nullcontext() if scenario == "lost" else pytest.raises(RuntimeError):
-            asyncio.run(obj.step("trial", "fit", out, dict(inputs=inputs, parent=None, assets={}),
-                                 ["training.json", "started.json", "latest.pt"], source_receipt="training.json"))
+        with nullcontext() if scenario in ("lost", "journal") else pytest.raises(RuntimeError):
+            run_step()
+        if scenario == "pending":
+            folder = out / "host-1"
+            assert len(reads) == fit.JOURNAL_READS and not checked and not admissions
+            assert not list(step.glob("host-*.json"))
+            for directory in (folder, out):
+                assert not (directory / "training.json").exists() and not (directory / "latest.pt").exists()
+            saved = s.read_sealed(folder / "returned.json")
+            assert saved["started_sha256"] == s.read_sealed(folder / "started.json")["sha256"]
+            assert (folder / "returned.pt").read_bytes() == b"new checkpoint"
+            (folder / "returned.pt").write_bytes(b"changed")
+            runner.FAILURE.unlink()
+            with pytest.raises(RuntimeError):
+                run_step()
+            assert len(reads) == fit.JOURNAL_READS and not admissions and not list(step.glob("host-*.json"))
+            (folder / "returned.pt").write_bytes(b"new checkpoint")
+            runner.FAILURE.unlink()  # Normal operator resume after the client outage.
+            run_step()
+            assert s.read_sealed(out / "training.json")["metrics"] == saved["metrics"]
     assert len(calls) == len(set(calls)) == expected
     holds = json.loads(spend.ledger_path().read_bytes())["pending"]
     assert len(holds) == expected
@@ -1660,7 +1766,19 @@ def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage
         assert not hold["complete"] and float(hold["dollars"]) == fit.MAX_ENTRIES * s.ROUND_SECONDS * fit.RATE * fit.MARGIN
         assert s.read_sealed(step / f"host-{attempt}-stopped.json")["interrupted_sha256"] == receipt["sha256"]
         assert s.read_sealed(out / f"host-{attempt}/started.json")["worker_entry"] == list(calls[attempt - 1])
-    if scenario == "lost":
+    if scenario in ("journal", "pending", "mismatch"):
+        count = fit.JOURNAL_READS + 1 if scenario == "pending" else 2
+        assert reads == [f"/{fit.journal_path(calls[0], 1)}"] * count and not checked
+        receipt = s.read_sealed(out / "training.json")
+        if scenario == "mismatch":
+            assert not admissions and receipt["status"] == "failed" and "disagrees" in receipt["failure"]
+            assert not (out / "latest.pt").exists() and (step / "host-1-failed.json").exists()
+        else:
+            assert admissions == [receipt] and receipt["status"] == "admitted" and not runner.FAILURE.exists()
+            assert (out / "latest.pt").read_bytes() == b"new checkpoint"
+            app, = s.read_sealed(step / "host-1.json")["apps"]
+            assert holds[app["reservation"]]["complete"] is (scenario == "journal")
+    elif scenario == "lost":
         assert checked == [1] and not runner.FAILURE.exists()
         assert reads == [f"/{fit.journal_path(calls[1], 1)}"] and len(fit_volume) == 2
         assert (out / "latest.pt").read_bytes() == b"new checkpoint"
@@ -1670,6 +1788,10 @@ def test_runner_host_fit_reconciliation(tmp_path, monkeypatch, fit_volume, stage
     else:
         assert runner.FAILURE.exists() and not (out / "latest.pt").exists() and not reads
         assert checked == ([1, 2, 3] if scenario == "exhaust" else [])
+        if scenario in ("worker", "gate"):
+            assert s.read_sealed(step / "host-1-failed.json")["status"] == "failed"
+            with pytest.raises(ValueError, match="Cannot retry"):
+                stage2_host.next_attempt(step, s.read_sealed(step / "request.json"), reconcile=True)
         if scenario == "gate":
             assert s.read_sealed(out / "training.json")["status"] == "failed"
 
@@ -1716,9 +1838,42 @@ def test_host_error_boundary():
         assert stage2_host.transient(error)
     remote = TimeoutError()
     remote.__line_cache__ = {}
-    for error in (errors.FunctionTimeoutError(), remote, GRPCError(Status.INTERNAL), OSError("offline"),
+    for error in (errors.FunctionTimeoutError(), remote, stage2_host.WorkerError("timeout"),
+                  spend.SpendBusy("cap"), GRPCError(Status.INTERNAL), OSError("offline"),
                   gates.GateError("UNAVAILABLE"), RuntimeError("Temporary failure in name resolution")):
         assert not stage2_host.transient(error)
+
+
+def test_host_refusals_resume_same_attempt_without_retry(tmp_path, monkeypatch, fake_receipt):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    from infra import modal_app, stage2_host
+
+    step, out = tmp_path / "step", tmp_path / "out"
+    request = p.seal_manifest(kind=s.DENSE, out=str(out))
+    worker = Mock()
+    fake_receipt.key = "reservation"
+    app = SimpleNamespace(app_id="ap-" + "A" * 22, name="microvla-s2-trial", run=nullcontext)
+    for error in (spend.SpendRefused("cap"), spend.SpendBusy("busy"), TimeoutError("local guard")):
+        with pytest.raises(type(error)), stage2_host.attempt_scope(step, request):
+            if type(error) is spend.SpendRefused:
+                raise error  # Before app setup.
+            with stage2_host.run(fake_receipt, app), monkeypatch.context() as patch:
+                started = stage2_host.staging(out) / "started.json"
+                p.write_manifest(started, p.seal_manifest(host_attempt=stage2_host.number()))
+                patch.setattr(spend, "assert_no_failure", Mock(side_effect=error))
+                modal_app.submit_stage2_fit(worker, started)
+        assert not list(step.glob("host-*.json"))
+        assert stage2_host.next_attempt(step, request, reconcile=True) == 1
+    worker.remote.assert_not_called()
+    archived = list((out / "host-1/unsent").glob("*/started.json"))
+    assert len(archived) == 2 and not started.exists()
+    assert all(s.read_sealed(path)["host_attempt"] == 1 for path in archived)
+    with stage2_host.attempt_scope(step, request), stage2_host.run(fake_receipt, app):
+        p.write_manifest(started, p.seal_manifest(host_attempt=stage2_host.number()))
+        modal_app.submit_stage2_fit(worker, started)
+    worker.remote.assert_called_once_with()
+    assert stage2_host.require_completed(step, request) == 1
 
 
 def test_dense_final_guard_only_archives_provably_unsent_fit(tmp_path, stage_failure_path):
@@ -1817,14 +1972,17 @@ def test_partial_journal_is_unsent_but_remote_error_stays_unresolved(tmp_path, m
     from contextlib import nullcontext
     from core.rollout import Results
     from core.stage2_collection import ExactGroups
-    from infra import modal_app
+    from infra import modal_app, stage2_host
 
+    step = tmp_path / "step"
+    request = p.seal_manifest(kind="collect", out=str(tmp_path))
     exact = ExactGroups(tmp_path)
     original = exact.submit
     groups = [{(i, replica) for replica in range(4)} for i in range(2)]
     monkeypatch.setattr(spend, "reserve", lambda *a, **kw: nullcontext(fake_receipt))
-    monkeypatch.setattr(modal_app, "modal", SimpleNamespace(
-        App=lambda name: SimpleNamespace(name=name, run=nullcontext)))
+    fake_receipt.key = "reservation"
+    monkeypatch.setattr(modal_app.modal, "App", lambda name: SimpleNamespace(
+        name=name, run=nullcontext, app_id="ap-" + "A" * 22))
 
     def submit(keys):
         if keys == groups[1]:
@@ -1841,12 +1999,13 @@ def test_partial_journal_is_unsent_but_remote_error_stays_unresolved(tmp_path, m
                                      modal_app.RolloutConfig(), True, 1, 2, exact=exact)
 
         monkeypatch.setattr(exact, "submit", submit)
-        with pytest.raises(OSError, match="journal unavailable"):
+        with pytest.raises(OSError, match="journal unavailable"), stage2_host.attempt_scope(step, request):
             wave()
+        assert stage2_host.next_attempt(step, request, reconcile=True) == 1
         assert len(list((exact.directory / "unsent").glob("*/*.json"))) == 1
         exact.recover(results)
         monkeypatch.setattr(exact, "submit", original)
-        with pytest.raises(RuntimeError, match="unknown submission outcome"):
+        with pytest.raises(RuntimeError, match="unknown submission outcome"), stage2_host.attempt_scope(step, request):
             wave()
         with pytest.raises(ValueError, match="Unaccounted"):
             exact.recover(results)
@@ -2614,15 +2773,19 @@ def test_preflight_worker_manifest_rejects_source_changes(tmp_path, monkeypatch)
     from core import stage_test_evidence
     from infra import modal_stage2
 
-    monkeypatch.setattr(modal_stage2, "MODULES", ("infra.modal_stage2",))
+    assert "infra.stage2_host" in modal_stage2.MODULES
+    assert modal_stage2.stage2_host is runner.stage2_host
+    host_digest = s.digest(stage_test_evidence.ROOT / "infra/stage2_host.py")
+    monkeypatch.setattr(modal_stage2, "MODULES", ("infra.modal_stage2", "infra.stage2_host"))
     reference = {f"microvla/{name}": "b" * 64 for name in modal_stage2.MICROVLA_REFERENCE_SOURCES}
-    manifest = {"infra/modal_stage2.py": "a" * 64, **reference}
+    manifest = {"infra/modal_stage2.py": "a" * 64, "infra/stage2_host.py": host_digest, **reference}
     source = stage_test_evidence.source_tree_hash(manifest=manifest)
     p.write_manifest(tmp_path / "inputs.json", p.seal_manifest(source_sha256=source, source_files=manifest))
     monkeypatch.setattr(stage_test_evidence, "source_tree_manifest", lambda: manifest)
     approved = stage_test_evidence.approved_source(tmp_path, source)
-    assert modal_stage2.approved_worker_sources(approved) == {"infra.modal_stage2": "a" * 64, **reference}
-    manifest["infra/modal_stage2.py"] = "c" * 64
+    assert modal_stage2.approved_worker_sources(approved) == {
+        "infra.modal_stage2": "a" * 64, "infra.stage2_host": host_digest, **reference}
+    manifest["infra/stage2_host.py"] = "c" * 64
     with pytest.raises(ValueError, match="source changed"):
         stage_test_evidence.approved_source(tmp_path, source)
 
