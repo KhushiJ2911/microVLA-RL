@@ -640,3 +640,8 @@ Smoke (pilot seed 100) round 1 at each method's first rate: GRPO, PPO, PPO-dense
 
 ## 2026-12-12 12:45 IST — cap $210 → $240 (user decision); spend correction
 User: "im okay with raised cap but please be very frugal in gpu usage". Claude had earlier said "about $32 spent on the project" — wrong: per-app report (through 06:00 UTC) gives project total $58.00 (Stage 1 $23.96, Stage 2 attempts+probes $32.55, other $1.49); $32 was Stage 2 alone. Stopped the chain during preflight approval (no Modal apps live) to apply the cap change before smoke spends.
+
+## 2026-12-12 14:15 IST — smoke stopped by laptop wifi loss; S4f–S4f3 network-loss recovery
+- Smoke attempt (runs archived as ../stage2-failures/attempt19-*) passed demos, v1 recordings, sampler parity, all 6 zero-steps, cross-worker replay and zero parity; all 6 round-1 L4 fits then died at 46–98/200 updates with modal ConnectionError "[Errno -3] Temporary failure in name resolution" (journalctl: wlo1 lost DHCP lease ~14:20 IST). No live Modal apps afterwards.
+- Earlier the same afternoon smoke failed at demos with ENOSPC (root disk full); disk freed to ~30 GB with user approval (deleted Unity, ChipVerse, advaitic venv, smolVLA data, HF/browser caches, own failure-archive bulk). Out-of-tree janitor (../stage2-tools/janitor.py) deletes only raw shards/ after the runner's completion receipts show all consumers finished (rules: notes/briefs/astra_disk_q_out.md); every deletion logged in runs/janitor.log.
+- S4f/S4f2/S4f3 (Astra 6.3; reviews review_s4f*_out.md, 2× MUST-FIX then PASS): transient connectivity errors only → verify app stopped → fresh attempt-scoped retry (max 3), outcome-blind, reservations kept; returned fit results persisted before teardown. Source change → fresh preflight/locks/smoke.
