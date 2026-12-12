@@ -46,6 +46,29 @@ def pin_stage2_numpy():
     os.environ["NPY_DISABLE_CPU_FEATURES"] = installed_numpy_limit()
 
 
+def verified_stage2_cpu_env(settings, *, probe_baseline=False):
+    """Check CPU pins and NumPy dispatch, including on workers without Torch."""
+    from numpy._core._multiarray_umath import __cpu_dispatch__, __cpu_features__
+
+    differences = []
+    env = dict(settings, NPY_DISABLE_CPU_FEATURES=numpy_limit(__cpu_dispatch__))
+    if probe_baseline:
+        # The diagnostic's unpinned child has a separate, checked dispatch environment.
+        del env["NPY_DISABLE_CPU_FEATURES"]
+    else:
+        enabled = [name for name in env["NPY_DISABLE_CPU_FEATURES"].split() if __cpu_features__.get(name)]
+        if enabled:
+            differences.append(f"NumPy targets still enabled: {enabled}")
+    for key, expected in env.items():
+        actual = os.environ.get(key)
+        if actual != expected:
+            differences.append(f"{key} expected={expected!r} actual={actual!r}")
+    if differences:
+        raise RuntimeError("Stage 2 CPU inference environment differs from the pinned image: "
+                           + ", ".join(differences))
+    return env
+
+
 def stage2_worker_entries(metrics):
     count = metrics.get("worker_entries")
     if type(count) is not int or not 1 <= count <= STAGE2_MAX_ENTRIES:

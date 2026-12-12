@@ -1,4 +1,4 @@
-"""Trace three fresh CPU replay interpreters on one Stage 2 host."""
+"""Trace four fresh CPU replay interpreters on one Stage 2 host."""
 from collections import Counter
 from contextlib import ExitStack
 from functools import partial
@@ -23,8 +23,8 @@ RESTARTS = {"collector": 6, "l4": 1}
 GLIBC = {"GLIBC_TUNABLES": "glibc.cpu.hwcaps=-AVX512F,-AVX512CD,-AVX512BW,-AVX512DQ,-AVX512VL,"
                            "-AVX512_VNNI,-AVX512_BF16,-AVX512_FP16"}
 # Environment overrides and the expected torch.backends.mkldnn.enabled value.
-VARIANTS = (({}, True), (dict(MKL_CBWR="COMPATIBLE"), True), (dict(MKL_CBWR="COMPATIBLE"), False),
-            (dict(MKL_CBWR="SSE4_2"), False))
+VARIANTS = ((dict(MKL_CBWR="AVX2"), True), (dict(MKL_CBWR="COMPATIBLE"), True),
+            (dict(MKL_CBWR="COMPATIBLE"), False), (dict(MKL_CBWR="SSE4_2"), False))
 
 
 def claim_probe(run_id, role, index):

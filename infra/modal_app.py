@@ -17,7 +17,8 @@ import tempfile
 import time
 
 from core.common import (MICROVLA_REFERENCE_SOURCES, NUMPY_TARGETS, RENDER_ENV, STAGE2_MAX_ENTRIES as MAX_ENTRIES,
-                         dependency_versions, microvla_root, numpy_limit, pin_stage2_numpy, stage2_worker_entries)
+                         dependency_versions, microvla_root, pin_stage2_numpy, stage2_worker_entries,
+                         verified_stage2_cpu_env)
 from infra.spend import DEFAULT_CAP, DEFAULT_MAX_CONTAINERS
 
 
@@ -84,25 +85,8 @@ def stage2_cpu_runtime(*, probe_baseline=False):
 
 def _cpu_runtime(settings, *, probe_baseline=False):
     import torch
-    from numpy._core._multiarray_umath import __cpu_dispatch__, __cpu_features__
 
-    differences = []
-    env = dict(settings, NPY_DISABLE_CPU_FEATURES=numpy_limit(__cpu_dispatch__))
-    if probe_baseline:
-        # The diagnostic's unpinned child has a separate, checked dispatch environment.
-        del env["NPY_DISABLE_CPU_FEATURES"]
-    else:
-        enabled = [name for name in env["NPY_DISABLE_CPU_FEATURES"].split() if __cpu_features__.get(name)]
-        if enabled:
-            differences.append(f"NumPy targets still enabled: {enabled}")
-    for key, expected in env.items():
-        actual = os.environ.get(key)
-        if actual != expected:
-            differences.append(f"{key} expected={expected!r} actual={actual!r}")
-    if differences:
-        raise RuntimeError("Stage 2 CPU inference environment differs from the pinned image: "
-                           + ", ".join(differences))
-
+    env = verified_stage2_cpu_env(settings, probe_baseline=probe_baseline)
     torch.set_num_threads(2)
     torch.set_float32_matmul_precision("highest")
     return dict(env=env, torch=str(torch.__version__), threads=torch.get_num_threads(),

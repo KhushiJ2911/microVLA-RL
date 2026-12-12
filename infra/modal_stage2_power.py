@@ -37,13 +37,15 @@ def write_report(out, cap):
     from core import protocols as p
 
     def compute():
-        from core.common import pin_stage2_numpy
+        from core.common import pin_stage2_numpy, verified_stage2_cpu_env
         from runpy import run_path
         import time
 
         pin_stage2_numpy()
         start = time.perf_counter()
+        env = verified_stage2_cpu_env(STAGE2_CPU_ENV)
         report = run_path("/opt/stage2_power.py")["report"]()
+        report["cpu_inference"] = dict(env=env)
         return report, time.perf_counter() - start
 
     app = modal.App(stage_app_name("microvla-stage2-power"))

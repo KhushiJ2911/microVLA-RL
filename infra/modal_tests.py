@@ -56,21 +56,35 @@ def image_for_tests(source_files=None):
     return image, env
 
 
+def pytest_sessionstart():
+    """Verify dispatch in the Stage 2 pytest interpreter before collection."""
+    from infra.modal_app import stage2_cpu_runtime
+
+    path = Path(os.environ.pop("MICROVLA_STAGE2_PYTEST_RUNTIME"))
+    path.write_text(json.dumps(stage2_cpu_runtime()))
+
+
 def run_pytest(pytest_args, root=REMOTE_ROOT):
     start = time.perf_counter()
     source_before = source_tree_hash(root)
     env = dict(os.environ, PYTHONPATH=str(root), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
-    if tuple(pytest_args) == FIXTURE_ARGS:
-        env.update(STAGE2_CPU_ENV | RENDER_ENV)
-        env["NPY_DISABLE_CPU_FEATURES"] = installed_numpy_limit()
-        env.pop("PYTEST_ADDOPTS", None)
+    fixtures = tuple(pytest_args) == FIXTURE_ARGS
     executed = []
     required = {test: [] for test in REQUIRED_TESTS}
     with TemporaryDirectory(prefix="modal-pytest-") as directory:
         report = Path(directory) / "results.xml"
+        if fixtures:
+            runtime = Path(directory) / "cpu-inference.json"
+            env.update(STAGE2_CPU_ENV | RENDER_ENV)
+            env["NPY_DISABLE_CPU_FEATURES"] = installed_numpy_limit()
+            env.pop("PYTEST_ADDOPTS", None)
+            env["PYTEST_PLUGINS"] = "infra.modal_tests"
+            env["MICROVLA_STAGE2_PYTEST_RUNTIME"] = str(runtime)
         result = subprocess.run([sys.executable, "-u", "-m", "pytest", *pytest_args,
                                  f"--junitxml={report}", "-o", "junit_family=xunit1"],
                                 cwd=root, env=env, check=False)
+        if fixtures:
+            cpu_inference = json.loads(runtime.read_bytes())
         try:
             suite = ElementTree.parse(report)
             skips = dict(Counter(node.get("message", "unspecified")
@@ -95,8 +109,8 @@ def run_pytest(pytest_args, root=REMOTE_ROOT):
                 for test, statuses in required.items()}
     evidence = dict(exit_code=exit_code, source_tree_sha256=source_before if source_before == source_after else None,
                     required_tests=outcomes)
-    if tuple(pytest_args) == FIXTURE_ARGS:
-        evidence.update(pytest_args=pytest_args, executed_tests=sorted(executed))
+    if fixtures:
+        evidence.update(pytest_args=pytest_args, executed_tests=sorted(executed), cpu_inference=cpu_inference)
     return evidence, time.perf_counter() - start, skips
 
 
@@ -208,6 +222,7 @@ def _submit_tests(args, pytest_args):
 
         report = protocols.seal_manifest(
             stage=2, exit_code=exit_code, skip_count=skip_count, worker_seconds=seconds,
+            cpu_inference=evidence["cpu_inference"],
             memory_mib=config.memory, pytest_args=evidence["pytest_args"], executed_tests=evidence["executed_tests"],
             request_sha256=args.stage2_request["sha256"], source_tree_sha256=evidence["source_tree_sha256"])
         protocols.write_manifest(args.stage2_report.parent / "attempts" / f"{uuid4().hex}.json", report)

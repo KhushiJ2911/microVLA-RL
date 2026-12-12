@@ -42,12 +42,13 @@ def costs(n):
         final_eval = FINAL_ARMS * n * evaluate * FINAL_RATE / PRACTICE_RATE
         per_method = dict(round1_collection_usd=0., round2_collection_usd=8 * 800 * record,
                           online_fits_usd=16 * seconds * l4,
-                          practice_usd=1300 * evaluate, zero_export_usd=120 * l4,
+                          practice_usd=1300 * evaluate, zero_export_usd=600 * l4,
                           final_eval_usd=5 * n * evaluate * FINAL_RATE / PRACTICE_RATE,
                           final_video_usd=5 * 40 * 10 * FINAL_RATE / 3600 * 1.3,
                           hold_audit_usd=(1300 * PRACTICE_RATE + 5 * n * FINAL_RATE) * 2 / 3600 * 1.3)
         items = dict(preflight_usd=1., practice_gate_recording_usd=200 * record,
-                     zero_export_usd=ONLINE * 120 * l4, sampler_and_zero_practice_usd=sampler_and_zero * evaluate,
+                     zero_export_usd=ONLINE * per_method["zero_export_usd"],
+                     sampler_and_zero_practice_usd=sampler_and_zero * evaluate,
                      shared_euler_round1_usd=shared_round1, shared_flow_round1_usd=shared_round1,
                      round2_collection_usd=ONLINE * per_method["round2_collection_usd"],
                      online_fits_usd=ONLINE * per_method["online_fits_usd"], pilot_practice_usd=pilot_practice * evaluate,
