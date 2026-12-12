@@ -812,7 +812,7 @@ episode line. These are planning estimates. Review measured worker time, memory 
     Preserve all gates, starts and per-learner budgets. The S3s estimate is about $0.69 × 6 ≈ $4 extra.
     The planning table uses the existing `stage2_power.py` rate of $0.00069 × 1.3 per episode.
 
-**A9 S3y amendment (2026-12-12 Claude under delegated authority, pending user confirmation)**
+**A9 S3y amendment (2026-12-12 Claude under delegated authority, user-approved 2026-12-12 10:45 IST)**
 
 20. The paired probe in `runs/render-probe-npy.json` covered 120 containers with 8 CPU flag sets on
     Mesa 25.0.7 llvmpipe, LLVM 19.1.7. At baseline, `observation.state` varied across CPU instruction
