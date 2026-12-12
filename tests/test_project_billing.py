@@ -58,9 +58,9 @@ class ProjectBillingTests(TestCase):
     def assert_empty_ledger(self):
         self.assertEqual(json.loads(self.ledger.read_bytes()), {"pending": {}, "billed_high_water": "0"})
 
-    def submit(self, name, app_id, measured):
+    def submit(self, name, app_id, measured, *, estimate=4):
         app = SimpleNamespace(name=name, app_id=app_id, run=nullcontext)
-        with spend.reserve(10, 4, app_name=name) as receipt:
+        with spend.reserve(10, estimate, app_name=name) as receipt:
             with receipt.run(app):
                 receipt(measured)
             receipt.succeeded(measured)
@@ -95,13 +95,13 @@ class ProjectBillingTests(TestCase):
         self.submit(name, WAVE_2, "0.06")
         rows = json.loads(REPORT) + [
             dict(description=name, object_id=WAVE_1, cost="0.12", interval_start="2026-12-08T08:00:00"),
-            dict(description=name, object_id=WAVE_2, cost="0.18", interval_start="2026-12-08T09:00:00"),
+            dict(description=name, object_id=WAVE_2, cost="0.31", interval_start="2026-12-08T09:00:00"),
             dict(description=name, object_id=WAVE_2, cost="0.01", interval_start="2026-12-08T10:00:00"),
         ]
         self.report.return_value = json.dumps(rows)
         self.report.reset_mock()
-        # At exactly 3x, charge all billing plus both floor-based holds.
-        self.assertEqual(spend.check(10), Decimal("2.90"))
+        # Wave 2 is exactly at its hold until the next hour adds one cent.
+        self.assertEqual(spend.check(10), Decimal("3.03"))
         self.report.assert_called_once()
         self.assertFalse(marker.exists())
         self.now.return_value += spend.HOUR
@@ -114,7 +114,54 @@ class ProjectBillingTests(TestCase):
         self.assertIn(WAVE_2, failure["error"])
         state = json.loads(self.ledger.read_bytes())
         self.assertEqual(len(state["pending"]), 2)
-        self.assertEqual(Decimal(state["billed_high_water"]), Decimal("2.31"))
+        self.assertEqual(Decimal(state["billed_high_water"]), Decimal("2.44"))
+
+    def test_tiny_job_billed_four_times_measured_stays_within_floor(self):
+        name = "microvla-s2-power"
+        self.report.return_value = REPORT
+        self.submit(name, WAVE_1, "0.000034", estimate="0.002394")
+        row = dict(description=name, object_id=WAVE_1, cost="0.000136", interval_start="2026-12-08T09:00:00")
+        self.report.return_value = json.dumps([*json.loads(REPORT), row])
+        self.assertEqual(spend.check(10), Decimal("2.002530"))
+        self.assertFalse(spend.stage_failure_path().exists())
+
+    def test_same_id_gets_one_floor_across_receipts(self):
+        name = "microvla-tests"
+        self.report.return_value = REPORT
+        self.submit(name, WAVE_1, "0.01")
+        self.submit(name, WAVE_1, "0.01")
+        row = dict(description=name, object_id=WAVE_1, cost="0.27", interval_start="2026-12-08T09:00:00")
+        self.report.return_value = json.dumps([*json.loads(REPORT), row])
+        self.assertEqual(spend.check(10), Decimal("2.79"))
+        row["cost"] = "0.28"
+        self.report.return_value = json.dumps([*json.loads(REPORT), row])
+        with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated.*" + WAVE_1):
+            spend.check(10)
+
+    def test_same_id_keeps_each_reservation_ceiling_after_expiry(self):
+        name = "microvla-tests"
+        self.report.return_value = REPORT
+        self.submit(name, WAVE_1, "0.05", estimate="0.10")
+        self.now.return_value += 3 * spend.HOUR
+        self.submit(name, WAVE_1, "0.20")
+        # The first receipt held only $0.10. The second held $0.60.
+        row = dict(description=name, object_id=WAVE_1, cost="0.70", interval_start="2026-12-08T09:00:00")
+        self.report.return_value = json.dumps([*json.loads(REPORT), row])
+        self.assertEqual(spend.check(10), Decimal("3.30"))
+        self.now.return_value += 3 * spend.HOUR
+        self.assertEqual(spend.check(10), Decimal("2.70"))
+        self.assertEqual(spend.check(10), Decimal("2.70"))  # Reload both expired holds.
+        row["cost"] = "0.71"
+        self.report.return_value = json.dumps([*json.loads(REPORT), row])
+        with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated.*" + WAVE_1):
+            spend.check(10)
+
+    def test_legacy_expired_measurement_cannot_assume_extra_hold(self):
+        self.state.mkdir()
+        self.ledger.write_text(json.dumps(dict(pending={}, expired_measurements={EVAL_ID: "0.44"})))
+        self.report.return_value = REPORT
+        with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated.*" + EVAL_ID):
+            spend.check(10)
 
     def test_reused_name_keeps_historical_billing_but_calibrates_only_the_new_id(self):
         name = "microvla-tests"
@@ -145,10 +192,10 @@ class ProjectBillingTests(TestCase):
         self.report.return_value = REPORT
         self.submit(name, WAVE_1, "0.10")
         self.submit(name, WAVE_2, "0.10")
-        # Combined billing is below 3x, but the first ID alone exceeds it.
+        # Combined billing is below 3x, but the first ID exceeds its $0.35 hold.
         self.report.return_value = json.dumps([
             *json.loads(REPORT),
-            dict(description=name, object_id=WAVE_1, cost="0.31", interval_start="2026-12-08T08:00:00"),
+            dict(description=name, object_id=WAVE_1, cost="0.36", interval_start="2026-12-08T08:00:00"),
             dict(description=name, object_id=WAVE_2, cost="0.01", interval_start="2026-12-08T09:00:00"),
         ])
         with self.assertRaisesRegex(spend.SpendRefused, "measured-cost factor violated.*" + WAVE_1):
@@ -396,6 +443,8 @@ with patch.object(spend.time, "time", return_value=float(sys.argv[1])), \\
                        for value in (None, True, [], {"amount": "5"}, "-1", "NaN", "Infinity", "bad"))
         invalid.extend(json.dumps(dict(pending={}, expired_measurements=value))
                        for value in (None, [], {"microvla-test": "-1"}, {"": "1"}))
+        invalid.extend(json.dumps(dict(pending={}, expired_measurements={TRAIN_ID: "1"}, expired_holds=value))
+                       for value in (None, [], {TRAIN_ID: "NaN"}, {TRAIN_ID: "0.99"}, {EVAL_ID: "1"}))
         invalid.extend(json.dumps(dict(pending={"x": dict(entry, **bad)})) for bad in (
             dict(complete="false"), dict(complete=1), dict(complete=True),
             dict(complete=True, completed_at=False), dict(complete=True, completed_at=0),
