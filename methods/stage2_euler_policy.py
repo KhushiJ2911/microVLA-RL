@@ -85,11 +85,29 @@ class EulerPolicy(Policy):
     def euler(self, noise, cache):
         return self.base.euler_from_cache(noise, cache)
 
+    def _inference_feature_cache(self, batch):
+        # v1 runs eval() with ordinary, unfrozen parameters. Its odd-head ViT
+        # projects a noncontiguous [patches, cameras * batch, width] tensor.
+        # Even under inference_mode, matmul's should_fold uses the transposed
+        # weight's requires_grad to choose one mm vs a bmm. Match v1 on CPU
+        # without changing the training freeze or recording a gradient graph.
+        if self.device.type != "cpu":
+            return self.base.feature_cache(batch)
+        frozen = [block.self_attn.in_proj_weight for block in self.base.model.vision.blocks
+                  if block.self_attn.num_heads % 2 and not block.self_attn.in_proj_weight.requires_grad]
+        try:
+            for weight in frozen:
+                weight.requires_grad_(True)
+            return self.base.feature_cache(batch)
+        finally:
+            for weight in frozen:
+                weight.requires_grad_(False)
+
     @torch.inference_mode()
     def act(self, batch, *, noise, task_ids, edit_noise=None, record=False):
         tasks = torch.as_tensor(task_ids, device=self.device)
         with torch.autocast(self.device.type, enabled=False), self.base._sde_precision():
-            features, cache = self.base.feature_cache(batch)
+            features, cache = self._inference_feature_cache(batch)
             noise = noise.to(self.device)
             if self.name == "dsrl":
                 record_values = self.actor.sample(features, tasks, noise)
