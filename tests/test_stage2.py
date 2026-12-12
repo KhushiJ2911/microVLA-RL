@@ -2115,8 +2115,8 @@ def test_torch_probe_reserves_bounded_shared_restarts(stage2_claims):
 def test_torch_probe_child_dispatch_environment(monkeypatch, stage2_claims):
     from infra import modal_torch_cpu_probe as worker
 
-    assert worker.VARIANTS == (({}, True), (dict(MKL_CBWR="COMPATIBLE"), True), (dict(MKL_CBWR="COMPATIBLE"), False),
-                               (dict(MKL_CBWR="SSE4_2"), False))
+    assert worker.VARIANTS == ((dict(MKL_CBWR="AVX2"), True), (dict(MKL_CBWR="COMPATIBLE"), True),
+                               (dict(MKL_CBWR="COMPATIBLE"), False), (dict(MKL_CBWR="SSE4_2"), False))
     for name in ("GLIBC_TUNABLES", "MKL_ENABLE_INSTRUCTIONS", "MKL_DEBUG_CPU_TYPE"):
         monkeypatch.setenv(name, "inherited")
     for name, value in worker.STAGE2_CPU_ENV.items():
@@ -2239,10 +2239,10 @@ def test_torch_probe_groups_complete_ordered_replays(monkeypatch):
     assert variants[1]["first_divergence"]["name"] == "raw.state"
     assert not variants[1]["first_divergence"]["separates_classes"]
     assert variants[2]["first_divergence"] is None
-    assert [v["distinct_hash_classes"] for v in variants] == [2, 2, 1]
-    assert [v["final_commands"]["distinct_hash_classes"] for v in variants] == [2, 1, 1]
-    assert [v["l4_joins_class_a"] for v in variants] == [False, True, True]
-    assert [v["l4_joins_single_class"] for v in variants] == [False, False, True]
+    assert [v["distinct_hash_classes"] for v in variants] == [2, 2, 1, 1]
+    assert [v["final_commands"]["distinct_hash_classes"] for v in variants] == [2, 1, 1, 1]
+    assert [v["l4_joins_class_a"] for v in variants] == [False, True, True, True]
+    assert [v["l4_joins_single_class"] for v in variants] == [False, False, True, True]
     assert len(variants[1]["classes_by_flags"][sha256(b"avx2 avx512f").hexdigest()]) == 2
     assert len(variants[1]["final_commands"]["classes_by_flags"][sha256(b"avx2 avx512f").hexdigest()]) == 1
     assert probe.baseline_groups([workers[1], workers[3]]) == ["unclassified", "unclassified"]
@@ -2263,12 +2263,14 @@ def test_stage2_cpu_runtime_reports_all_mismatches(monkeypatch):
 
     for key, value in STAGE2_CPU_ENV.items():
         monkeypatch.setenv(key, value)
+    monkeypatch.setenv("MKL_CBWR", "AVX2")
     monkeypatch.setenv("OMP_NUM_THREADS", "8")
     monkeypatch.delenv("OPENBLAS_NUM_THREADS")
     monkeypatch.delenv("NPY_DISABLE_CPU_FEATURES")
     with pytest.raises(RuntimeError, match="differs from the pinned image") as exc:
         stage2_cpu_runtime()
     message = str(exc.value)
+    assert "MKL_CBWR expected='COMPATIBLE' actual='AVX2'" in message
     assert "OMP_NUM_THREADS expected='2' actual='8'" in message
     assert "OPENBLAS_NUM_THREADS expected='1' actual=None" in message
     assert "NPY_DISABLE_CPU_FEATURES expected=" in message
@@ -2576,18 +2578,23 @@ def test_fixture_attempts_adopt_only_success_bound_to_request(tmp_path):
 
 def test_fixture_worker_evidence_uses_executed_junit_cases(tmp_path, monkeypatch):
     from core.stage_test_evidence import fixture_invocation
-    from infra import modal_tests
+    from infra import modal_app, modal_tests
 
     invocation = fixture_invocation()
     monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
     monkeypatch.setattr(modal_tests, "source_tree_hash", lambda root: "fixture")
     monkeypatch.setattr(modal_tests, "installed_numpy_limit", lambda: "AVX512F")
+    runtime = dict(env=dict(modal_app.STAGE2_CPU_ENV, NPY_DISABLE_CPU_FEATURES="AVX512F"), torch="fixture")
+    monkeypatch.setattr(modal_app, "stage2_cpu_runtime", lambda: runtime)
     first, second = invocation["required_tests"][:2]
     billing = "tests/test_project_billing.py::ProjectBillingTests::test_start_and_approved_ceiling"
 
     def run(command, *, env, **kwargs):
         assert "PYTEST_ADDOPTS" not in env
-        assert env["NPY_DISABLE_CPU_FEATURES"] == "AVX512F"
+        assert runtime["env"].items() <= env.items()
+        assert env["PYTEST_PLUGINS"] == "infra.modal_tests"
+        monkeypatch.setenv("MICROVLA_STAGE2_PYTEST_RUNTIME", env["MICROVLA_STAGE2_PYTEST_RUNTIME"])
+        modal_tests.pytest_sessionstart()
         assert command[command.index("pytest") + 1:-3] == invocation["pytest_args"]
         report = Path(command[-3].removeprefix("--junitxml="))
         path, name = first.split("::")
@@ -2600,6 +2607,7 @@ def test_fixture_worker_evidence_uses_executed_junit_cases(tmp_path, monkeypatch
 
     monkeypatch.setattr(modal_tests.subprocess, "run", run)
     result, _, skips = modal_tests.run_pytest(invocation["pytest_args"], root=tmp_path)
+    assert result["cpu_inference"] == runtime
     assert result["executed_tests"] == sorted([first, billing]) and sum(skips.values()) == 1
 
 
@@ -3043,7 +3051,9 @@ def test_800_start_power_and_cost_register_shared_collection_only_once():
         assert item["pilot_practice_usd"] == pytest.approx((18 + 2) * 200 * .00056 * 1.3)
         assert item["additional_methods_usd"] == pytest.approx(item["shared_euler_round1_usd"]
                                                               + 4 * item["per_added_method_usd"])
-        assert item["total_usd"] == pytest.approx(136.31 if item is low else 168.30, abs=.01)
+        assert item["per_added_method"]["zero_export_usd"] == pytest.approx(600 * .000288 * 1.3)
+        assert item["zero_export_usd"] == pytest.approx(6 * 600 * .000288 * 1.3)
+        assert item["total_usd"] == pytest.approx(137.39 if item is low else 169.38, abs=.01)
     assert power.FINAL_STARTS == 800
     assert power.ALPHA == .05 / 6
     assert power.power(5.2, 800, .20, 1, 0.) == pytest.approx(.8, abs=.04)
