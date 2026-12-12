@@ -1081,7 +1081,7 @@ def test_zero_timings_require_measured_full_exports(tmp_path, monkeypatch):
         names = ["setup", "shard_verification", *replay, "demos", "export_reload_gate", "return"]
         progress = [dict(phase=name, elapsed_s=i * 10.) for i, name in enumerate(names)]
         phases = gates.zero_phase_seconds(method, progress, complete=True)
-        metrics = dict(gpu="L4", gpu_seconds=119., journal_seconds=1., worker_source_sha256=obj.source,
+        metrics = dict(gpu="L4", gpu_seconds=s.ZERO_SECONDS - 1., journal_seconds=1., worker_source_sha256=obj.source,
                        zero_seconds=phases, zero_progress=progress, journal_commits=len(progress))
         receipts[obj.trial_dir(method, s.PILOT, rate)] = p.seal_manifest(
             inputs=dict(config=s.fit_config(method, s.PILOT, rate, 0), source_sha256=obj.source), metrics=metrics)
@@ -1092,10 +1092,10 @@ def test_zero_timings_require_measured_full_exports(tmp_path, monkeypatch):
     assert report["methods"]["ppo"]["phases"]["flow_replay"] == 10
     (tmp_path / "smoke.reviewed.json").touch()
     p.write_manifest(tmp_path / "zero-timings.json", report)
-    metrics["gpu_seconds"] = 121.
+    metrics["gpu_seconds"] = s.ZERO_SECONDS + 1.
     with pytest.raises(ValueError, match="zero-step timing"):
         asyncio.run(obj.pilot())
-    metrics["gpu_seconds"] = 119.
+    metrics["gpu_seconds"] = s.ZERO_SECONDS - 1.
     for change in (dict(zero_progress=progress[:-1]), dict(journal_commits=1), dict(journal_seconds=float("nan")),
                    dict(worker_source_sha256="other"), dict(zero_progress=progress[::-1])):
         with monkeypatch.context() as patch:
@@ -1461,7 +1461,7 @@ def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monk
         raise TimeoutError("hard timeout")
 
     def function(**kwargs):
-        assert kwargs["timeout"] == 120 and kwargs["retries"] == 0
+        assert kwargs["timeout"] == s.ZERO_SECONDS and kwargs["retries"] == 0
         return lambda _: SimpleNamespace(remote=remote)
 
     app = SimpleNamespace(name="fixture", run=nullcontext, function=function)
@@ -1475,7 +1475,7 @@ def test_hard_zero_timeout_recovers_only_durable_phase_boundaries(tmp_path, monk
         fit.fit(out, inputs, {}, parent=None, spend_cap=10, source_files={})
     evidence = s.read_sealed(out / "zero-interruption.json")
     assert evidence["last_phase"] == "singleton_replay" and evidence["journal_entry"] == 1
-    assert evidence["reserved_worker_seconds"] == 3 * 120
+    assert evidence["reserved_worker_seconds"] == 3 * s.ZERO_SECONDS
     assert set(evidence["zero_seconds"]) == {"setup", "shard_verification"}
     assert all(seconds > 0 for seconds in evidence["zero_seconds"].values())
     assert evidence["started_sha256"] == s.read_sealed(out / "started.json")["sha256"]
