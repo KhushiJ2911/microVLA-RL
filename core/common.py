@@ -1,7 +1,9 @@
 """Shared paths, logging and persistence for microVLA post-training."""
 from contextlib import contextmanager
+from functools import cache
 import os
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
@@ -19,6 +21,29 @@ MICROVLA_REFERENCE_SOURCES = ("train.py", "bench/__init__.py", "bench/eval_liber
 # Stage 2 renderer override. Keep empty until the paired llvmpipe probe is reviewed.
 RENDER_ENV: dict[str, str] = {}
 STAGE2_MAX_ENTRIES = 3  # Includes the first delivery of a single Modal input.
+NUMPY_TARGETS = ("AVX512F AVX512CD AVX512_KNL AVX512_KNM AVX512_SKX AVX512_CLX "
+                 "AVX512_CNL AVX512_ICL")
+
+
+def numpy_limit(dispatch):
+    # Use compiled dispatch targets even when this CPU lacks the feature.
+    return " ".join(name for name in NUMPY_TARGETS.split() if name in dispatch)
+
+
+@cache
+def installed_numpy_limit():
+    """Inspect this interpreter's NumPy wheel without initializing NumPy in the worker."""
+    env = os.environ.copy()
+    env.pop("NPY_DISABLE_CPU_FEATURES", None)
+    probe = "from numpy._core._multiarray_umath import __cpu_dispatch__; print(*__cpu_dispatch__)"
+    dispatch = subprocess.check_output([sys.executable, "-c", probe], env=env, text=True)
+    return numpy_limit(dispatch.split())
+
+
+def pin_stage2_numpy():
+    if "numpy" in sys.modules:
+        raise RuntimeError("Cannot pin Stage 2 CPU environment: numpy is already imported")
+    os.environ["NPY_DISABLE_CPU_FEATURES"] = installed_numpy_limit()
 
 
 def stage2_worker_entries(metrics):

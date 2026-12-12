@@ -413,7 +413,10 @@ Use `all` in an interactive terminal, or run each phase in order with the same i
 1. `preflight` validates prior locks and exclusions, selection, pools, both anchor recipes, practice summaries
    and the gate recording. It seals the Stage 1 inventory in `.stage2-runner/stage1.json` and rechecks it
    on resume, import and final admission. A pinned Modal collector and the submitting host compare edit-noise
-   vectors in `preflight/edit-noise/agreement.json`. The launcher sets the CPU environment before Torch loads.
+   vectors in `preflight/edit-noise/agreement.json`. The launcher and worker images set the CPU environment
+   before NumPy or Torch loads. Each worker filters the A9 S3y AVX-512 list against the installed NumPy
+   wheel's `__cpu_dispatch__` in a separate interpreter. Check `cpu_inference.env.NPY_DISABLE_CPU_FEATURES`
+   on rollout rows and `runtime.env` in the edit-noise vectors. Preflight requires matching environments.
    Collection, evaluation and analysis recheck the agreement. Preflight also runs the Modal CPU power and cost calculation
    and the sealed fixtures in `tests/test_stage2.py`, `tests/test_dsrl.py`, `tests/test_expo.py`,
    `tests/test_ppo_dense_rewards.py`, `tests/test_project_billing.py` and `tests/test_spend.py`. Review the reports in
@@ -426,9 +429,23 @@ Use `all` in an interactive terminal, or run each phase in order with the same i
      settled pose agreement with the selected Stage 1 Flow-SDE episodes. The per-episode count
      `settled_obs_mismatches` across environments is informational.
    - `v1-euler-<seed>/round1-pairing.json` links the identity receipt and checks both Stage 2 recordings.
-     Each replica must agree on both settled hashes and all common chunk keys. Each recording must also
+     Each replica must satisfy the S3y observation checks below and agree on all common chunk keys. Each recording must also
      match the lock-derived keys through its last decision. Zero-step and round-one fits use these verified
      Stage 2 shards and reference the pairing receipt.
+
+   Each verified reset records `settled_obs_components` before policy preprocessing. The full
+   `settled_obs_sha256` still covers prepared inputs for collection and raw inputs for evaluation.
+   Cross-worker pairs must match on pose, raw keys, state, wrist image and all other inputs except the
+   main camera. Matching `host_cpu.flags_sha256` requires exact agreement throughout. Only a raw
+   `observation.images.image` difference across distinct flag sets permits a different full hash or
+   first frame. Missing evidence fails validation. Replicas and all arms of a single evaluation start
+   still share one shard and must match exactly, including at sampler parity.
+
+   Inspect `cross_host_render_differences` and `cross_host_render_pairs` in the round-one pairing receipt,
+   `recordings/round2-pairing-<seed>-<trial-count>.json` and the frozen selection's `repeated_v1`.
+   Each entry lists the two sorted flag digests and a count. Round two counts every unordered trial
+   pair per replica. Repeated v1 counts one comparison per practice start across the two pilot waves.
+   Earlier Stage 2 rows lack component evidence and cannot be reused for these comparisons.
 
    Smoke exports the six zero-step checkpoints one at a time. Before training, a collector and an L4 worker independently replay
    the three Euler exports on CPU with the same pinned image. They compare exact hashes of all 64 singleton

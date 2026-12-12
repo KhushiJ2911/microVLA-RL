@@ -26,6 +26,7 @@ from core.policies import (DSRLPolicy, RECAP_SPECS, TINY_SPECS, TinyVLA, checkpo
 
 GROUP_FIELDS = ("group_id", "reset_seed", "replica_id")
 SETTLED_FIELDS = ("settled_pose_sha256", "settled_obs_sha256")
+STAGE2_PAIRING_FIELDS = (*SETTLED_FIELDS, "settled_obs_components", "host_cpu")
 SHARD_IDENTITY_FIELDS = (*GROUP_FIELDS, *SETTLED_FIELDS, "behavior_sha256")
 FIRST_FRAME_FIELD = "first_frame_sha256"
 
@@ -272,7 +273,8 @@ class _Trace:
         if "group_id" in job:
             row.update({key: job[key] for key in GROUP_FIELDS})
         if verify_reset(job):
-            row.update(settled_pose_sha256=self.pose_hash, settled_obs_sha256=self.settled_obs_hash)
+            row.update(settled_pose_sha256=self.pose_hash, settled_obs_sha256=self.settled_obs_hash,
+                       settled_obs_components=self.settled_obs_components)
         if data is not None:
             data.update({key: np.asarray(row[key]) for key in (*GROUP_FIELDS, *SETTLED_FIELDS) if key in row})
             if job.get("_stage_record"):
@@ -290,6 +292,10 @@ def _decide(policy, traces):
     prepared = []
     for trace in traces:
         checking = verify_reset(trace.job) and not trace.latencies
+        if checking:
+            # Snapshot raw inputs before a policy can preprocess them in place.
+            trace.settled_obs_components = {key: _observation_hash({key: value})
+                                            for key, value in trace.obs.items()}
         raw = checking and trace.job.get("_eval")
         if raw:
             # Evaluation can compare policies with different observation preprocessing.

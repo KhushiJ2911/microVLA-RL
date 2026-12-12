@@ -24,6 +24,10 @@ def start_key(row):
 
 def pairing_reasons(rows, job):
     reasons = stage_void_reasons(rows)
+    # Stage 2 still requires one shard per start, including sampler parity.
+    components = [gates.settled_evidence(row, evaluation=True)[1] for row in rows]
+    if any(value != components[0] for value in components[1:]):
+        reasons.append("settled_obs_components")
     expo = [row for row in rows if row["method"] in ("expo", "expo-ft")]
     expected = [sha256(edit_draw(edit_seed(chunk_seed(job, i))).numpy().tobytes()).hexdigest()
                 for i in range(max((row["policy_calls"] for row in expo), default=0))]

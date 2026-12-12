@@ -16,8 +16,8 @@ import sys
 import tempfile
 import time
 
-from core.common import (MICROVLA_REFERENCE_SOURCES, RENDER_ENV, STAGE2_MAX_ENTRIES as MAX_ENTRIES,
-                         dependency_versions, microvla_root, stage2_worker_entries)
+from core.common import (MICROVLA_REFERENCE_SOURCES, NUMPY_TARGETS, RENDER_ENV, STAGE2_MAX_ENTRIES as MAX_ENTRIES,
+                         dependency_versions, microvla_root, numpy_limit, pin_stage2_numpy, stage2_worker_entries)
 from infra.spend import DEFAULT_CAP, DEFAULT_MAX_CONTAINERS
 
 
@@ -49,6 +49,7 @@ STAGE2_CPU_ENV = {
     "ONEDNN_MAX_CPU_ISA": "AVX2", "DNNL_MAX_CPU_ISA": "AVX2", "OMP_NUM_THREADS": "2",
     "OMP_DYNAMIC": "FALSE", "MKL_DYNAMIC": "FALSE", "OPENBLAS_NUM_THREADS": "1",
     "OPENBLAS_CORETYPE": "HASWELL",
+    "NPY_DISABLE_CPU_FEATURES": NUMPY_TARGETS,
 }
 
 
@@ -58,10 +59,12 @@ def pin_stage2_cpu_env():
         raise RuntimeError("Cannot pin Stage 2 CPU environment: torch is already imported")
     if RENDER_ENV and any(name in sys.modules for name in ("mujoco", "OpenGL.EGL", "robosuite")):
         raise RuntimeError("Cannot pin Stage 2 renderer after simulator or EGL import")
+    pin_stage2_numpy()
     if RENDER_ENV:
         for key in LLVMPIPE_KEYS:
             os.environ.pop(key, None)
-    os.environ.update(STAGE2_CPU_ENV | RENDER_ENV)
+    os.environ.update({key: value for key, value in (STAGE2_CPU_ENV | RENDER_ENV).items()
+                       if key != "NPY_DISABLE_CPU_FEATURES"})
 
 
 def render_settings():
@@ -75,11 +78,20 @@ def render_metadata():
     return dict(render_env=dict(RENDER_ENV), effective_render_env=effective)
 
 
-def stage2_cpu_runtime():
+def stage2_cpu_runtime(*, probe_baseline=False):
     import torch
+    from numpy._core._multiarray_umath import __cpu_dispatch__, __cpu_features__
 
     differences = []
-    for key, expected in STAGE2_CPU_ENV.items():
+    env = dict(STAGE2_CPU_ENV, NPY_DISABLE_CPU_FEATURES=numpy_limit(__cpu_dispatch__))
+    if probe_baseline:
+        # The diagnostic's unpinned child has a separate, checked dispatch environment.
+        del env["NPY_DISABLE_CPU_FEATURES"]
+    else:
+        enabled = [name for name in env["NPY_DISABLE_CPU_FEATURES"].split() if __cpu_features__.get(name)]
+        if enabled:
+            differences.append(f"NumPy targets still enabled: {enabled}")
+    for key, expected in env.items():
         actual = os.environ.get(key)
         if actual != expected:
             differences.append(f"{key} expected={expected!r} actual={actual!r}")
@@ -89,7 +101,7 @@ def stage2_cpu_runtime():
 
     torch.set_num_threads(2)
     torch.set_float32_matmul_precision("highest")
-    return dict(env=STAGE2_CPU_ENV, torch=str(torch.__version__), threads=torch.get_num_threads(),
+    return dict(env=env, torch=str(torch.__version__), threads=torch.get_num_threads(),
                 precision=torch.get_float32_matmul_precision())
 
 
@@ -453,7 +465,8 @@ def stage2_dense_worker(settings, name, gpu, has_rollouts, has_demos):
     from infra.modal_posttrain import _train_on_gpu
 
     return _train_on_gpu(settings, name, gpu, has_rollouts, has_demos, check=False,
-                         metrics=dict(worker_source_sha256=verified, worker_entries=entries))
+                         metrics=dict(worker_source_sha256=verified, worker_entries=entries,
+                                      cpu_inference=stage2_cpu_runtime()))
 
 
 def rollout_function(remote_app, root, checkpoint, config, noise_checkpoint=None, *,

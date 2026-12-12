@@ -811,3 +811,23 @@ episode line. These are planning estimates. Review measured worker time, memory 
     Stage 2 Flow-SDE and Euler, require both settled hashes and every lock-derived chunk key as before.
     Preserve all gates, starts and per-learner budgets. The S3s estimate is about $0.69 × 6 ≈ $4 extra.
     The planning table uses the existing `stage2_power.py` rate of $0.00069 × 1.3 per episode.
+
+**A9 S3y amendment (2026-12-12 Claude under delegated authority, pending user confirmation)**
+
+20. The paired probe in `runs/render-probe-npy.json` covered 120 containers with 8 CPU flag sets on
+    Mesa 25.0.7 llvmpipe, LLVM 19.1.7. At baseline, `observation.state` varied across CPU instruction
+    sets. With `NPY_DISABLE_CPU_FEATURES="AVX512F AVX512CD AVX512_KNL AVX512_KNM AVX512_SKX AVX512_CLX AVX512_CNL AVX512_ICL"`
+    it matched across all 8 sets for each start. The wrist image (`observation.images.image2`) matched
+    in every variant. Only the `avx512_fp16` flag sets (Sapphire Rapids / AMX class) had a different
+    main image (`observation.images.image`). The host model was unidentified. None of the Mesa settings
+    tested in `runs/render-probe120.json` eliminated the split. In the smoke recordings under
+    `runs/stage2/recordings/v1-{flow-sde,euler}-100/results.jsonl`, all 288/288 replica pairs with
+    identical flag sets matched on `settled_obs_sha256`.
+21. Apply the NumPy pin before import, filtered by the installed wheel's compiled dispatch targets.
+    Amend item 19 for comparisons between Stage 2 workers only. Require identical settled pose, raw
+    component keys and every non-main-camera hash. With equal `host_cpu.flags_sha256`, require identical
+    main image and full observation hashes too. With different flag hashes, only a demonstrated main-image
+    difference may explain a full observation or first-frame difference. Seal the number of such pairs
+    as `cross_host_render_differences` with counts by flag-set pair. Reject incomplete evidence.
+    Keep same-shard replica and evaluation requirements, noise checks, the Stage 1 identity audit,
+    all outcome thresholds, starts and budgets unchanged.

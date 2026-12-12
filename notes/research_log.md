@@ -608,3 +608,16 @@ Offline inputs and learner budgets stay fixed. The brief estimates about $0.69 p
 extra. At the `stage2_power.py:costs` rate, 6 × 800 × $0.00069 × 1.3 adds $4.31 to the preflight model
 (`runs/stage2/preflight/power/power.json`), projecting $136.31–168.30 for Stage 2. These are estimates.
 Independent review and fresh preflight and smoke evidence remain pending.
+
+## 2026-12-12 — A9 S3y observation pairing (Claude under delegated authority, pending user confirmation)
+
+The NumPy dispatch probe (`runs/render-probe-npy.json`) found matching state across all 8 flag sets
+after disabling the compiled AVX-512 targets. Wrist images matched throughout. The main-camera split
+tracked `avx512_fp16` and persisted under the tested Mesa settings (`runs/render-probe120.json`).
+Across `runs/stage2/recordings/v1-{flow-sde,euler}-100/results.jsonl`, pairing by task, reset and
+replica gave 288/288 matching full observation hashes when the flag digests agreed.
+
+Pin NumPy before import and retain every raw component hash. Apply the main-camera exception only
+across distinct, documented flag sets and seal its counts. Preserve the S3s Stage 1 audit, co-location,
+noise, outcome gates and budgets. Static inspection only. Independent review, tests and fresh smoke
+evidence remain pending.
