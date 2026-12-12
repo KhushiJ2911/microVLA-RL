@@ -4,7 +4,7 @@ from pathlib import Path
 
 from core import protocols as p
 from core.stage2_protocol import FINAL_ARMS, FINAL_PER_TASK
-from infra.modal_app import modal
+from infra.modal_app import RENDER_ENV, modal
 from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name
 
 
@@ -44,7 +44,7 @@ def write_report(out, cap):
     app = modal.App(stage_app_name("microvla-stage2-power"))
     image = (modal.Image.debian_slim(python_version="3.12").pip_install("scipy==1.18.1")
              .add_local_file(POWER_SOURCE, "/opt/stage2_power.py"))
-    worker = app.function(image=image, timeout=TIMEOUT, cpu=1, memory=512, retries=0,
+    worker = app.function(image=image, env=RENDER_ENV, timeout=TIMEOUT, cpu=1, memory=512, retries=0,
                           serialized=True, include_source=False)(compute)
     with reserve(cap, TIMEOUT * RATE * MARGIN, app_name=app.name) as receipt:
         with modal.enable_output(), receipt.run(app):

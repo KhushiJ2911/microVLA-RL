@@ -34,7 +34,7 @@ def verify_reset(job):
     return "group_id" in job or job.get("verify_reset", False)
 
 
-def host_cpu():
+def host_cpu(*, include_flags=False):
     try:
         first_cpu = Path("/proc/cpuinfo").read_text().split("\n\n", 1)[0]
     except OSError:
@@ -42,8 +42,12 @@ def host_cpu():
     fields = dict(tuple(part.strip() for part in line.split(":", 1))
                   for line in first_cpu.splitlines() if ":" in line)
     flags = fields.get("flags", fields.get("Features"))
-    return dict(model_name=fields.get("model name"),
-                flags_sha256=hashlib.sha256(" ".join(sorted(flags.split())).encode()).hexdigest() if flags else None)
+    names = sorted(flags.split()) if flags else []
+    result = dict(model_name=fields.get("model name"),
+                  flags_sha256=hashlib.sha256(" ".join(names).encode()).hexdigest() if names else None)
+    if include_flags:
+        result["flags"] = names
+    return result
 
 
 def shard_metadata():

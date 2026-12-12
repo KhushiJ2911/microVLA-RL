@@ -12,6 +12,7 @@ import sys
 from uuid import uuid4
 
 from core import protocols as p, stage2_evidence as gates, stage2_protocol as s, stage_evidence
+from core.common import RENDER_ENV
 from core.policies import tiny_policy_spec
 from core.stage2_evaluate import EVALUATION_SMOKE, require_evaluation_smoke, verify_final_returns
 from core.stage2_layout import REGISTRY, ROOT, RUN, STATE, input_path
@@ -100,7 +101,7 @@ class Runner:
         if s.digest(self.base) != p.V1_SHA256 or not self.demos.is_dir():
             raise ValueError("Stage 2 requires the pinned v1 checkpoint and matching demo cache")
         config = dict(v1=str(self.base), demos=str(self.demos), source_sha256=self.source,
-                      source_files=self.source_files,
+                      source_files=self.source_files, render_env=RENDER_ENV,
                       mujoco_gl=os.environ.get("MUJOCO_GL", "egl"))
         config.update({name: str(getattr(self.args, name)) for name in
                        ("stage1_run", "stage1_registry", "recap_run", "fresh_600", "fresh_75")})

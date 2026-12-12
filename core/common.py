@@ -16,6 +16,8 @@ V1_CHECKPOINT = Path(os.environ.get(
     "MICROVLA_V1", MICROVLA_ROOT / "runs/libero_tiny/latest.pt"
 )).expanduser().resolve()
 MICROVLA_REFERENCE_SOURCES = ("train.py", "bench/__init__.py", "bench/eval_libero.py", "uv.lock")
+# Stage 2 renderer override. Keep empty until the paired llvmpipe probe is reviewed.
+RENDER_ENV: dict[str, str] = {}
 
 
 def dependency_versions(root, source_files=None):
