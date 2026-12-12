@@ -1,5 +1,7 @@
-"""One paired llvmpipe experiment per single-use Stage 2 CPU container."""
+"""Paired CPU dispatch probes in a single-use Stage 2 llvmpipe container."""
+from contextlib import redirect_stdout
 import gc
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -14,10 +16,59 @@ from infra.modal_app import (MESA_VENDOR, RolloutConfig, _rollout_runtime, claim
                              pin_stage2_cpu_env, render_metadata, render_settings, stage2_cpu_runtime)
 
 
-# Baseline inherits the actual rollout image. The other variants replace both
-# knobs, including the old GALLIUM_OVERRIDE_CPU_CAPS=avx on width-only runs.
-VARIANTS = (None, {"LP_NATIVE_VECTOR_WIDTH": "128"}, {"LP_NATIVE_VECTOR_WIDTH": "256"},
-            {"LP_NATIVE_VECTOR_WIDTH": "128", "GALLIUM_OVERRIDE_CPU_CAPS": "sse4.1"})
+# Keep the rollout image's Mesa settings in all three children.
+NUMPY_LIMIT = {
+    "NPY_DISABLE_CPU_FEATURES": "AVX512F AVX512CD AVX512_KNL AVX512_KNM AVX512_SKX AVX512_CLX "
+                                "AVX512_CNL AVX512_ICL AVX512_SPR",
+}
+VARIANTS = (
+    {},
+    NUMPY_LIMIT,
+    {
+        **NUMPY_LIMIT,
+        "OPENCV_CPU_DISABLE": "AVX512_SKX,AVX512_COMMON,AVX512_KNL,AVX512_KNM,AVX512_CNL,AVX512_CLX,AVX512_ICL",
+        "MKL_ENABLE_INSTRUCTIONS": "AVX2",
+    },
+)
+
+
+def dispatch_env():
+    return {key: os.environ[key] for key in VARIANTS[-1] if key in os.environ}
+
+
+def variant_env(index, baseline, dispatch):
+    settings = baseline | VARIANTS[index]
+    if index:
+        # Use the baseline child's compiled targets, including those absent on
+        # this CPU. The feature dictionary also contains non-dispatch names.
+        names = NUMPY_LIMIT["NPY_DISABLE_CPU_FEATURES"].split()
+        settings["NPY_DISABLE_CPU_FEATURES"] = " ".join(name for name in names if name in dispatch)
+    return settings
+
+
+def numpy_runtime():
+    import numpy as np
+    from numpy._core._multiarray_umath import __cpu_baseline__, __cpu_dispatch__, __cpu_features__
+
+    with redirect_stdout(StringIO()) as runtime:
+        np.show_runtime()
+    return dict(version=np.__version__, baseline=__cpu_baseline__, dispatch=__cpu_dispatch__,
+                enabled_features=sorted(name for name, enabled in __cpu_features__.items() if enabled),
+                show_runtime=runtime.getvalue())
+
+
+def component_hashes(obs, prefix=""):
+    """Hash every raw leaf, retaining camera and state paths in nested observations."""
+    from core.rollout import _observation_hash
+
+    hashes = {}
+    for key, value in obs.items():
+        path = prefix + key
+        if isinstance(value, dict):
+            hashes.update(component_hashes(value, path + "/"))
+        else:
+            hashes[path] = _observation_hash({key: value})
+    return hashes
 
 
 def observation_processor(metadata):
@@ -67,8 +118,10 @@ def render(starts, metadata, folder):
                     version = GL.glGetString(GL.GL_VERSION)
                     if not renderer or b"llvmpipe" not in renderer.lower() or not version or b"Mesa" not in version:
                         raise RuntimeError(f"Expected current Mesa llvmpipe context, got {renderer!r}, {version!r}")
+                components = component_hashes(episode.obs)
                 prepared = observe(episode.obs, episode.text)
                 rows.append(dict(task_id=job["task_id"], reset_seed=job["reset_seed"],
+                                 raw_components_sha256=components,
                                  settled_pose_sha256=episode.pose_hash, settled_obs_sha256=_observation_hash(prepared)))
                 del episode
             finally:
@@ -76,7 +129,7 @@ def render(starts, metadata, folder):
                 del env
                 gc.collect()
     return dict(host_cpu=host_cpu(include_flags=True), renderer=renderer.decode(), gl_version=version.decode(),
-                env=render_settings(), rows=rows)
+                env=render_settings(), dispatch_env=dispatch_env(), numpy=numpy_runtime(), rows=rows)
 
 
 def probe_worker(index, run_id, starts, metadata, source_files):
@@ -89,15 +142,13 @@ def probe_worker(index, run_id, starts, metadata, source_files):
             or os.environ.get("__EGL_VENDOR_LIBRARY_FILENAMES") != MESA_VENDOR):
         raise RuntimeError("Render probe requires Stage 2 software EGL")
     baseline = render_metadata()["effective_render_env"]
+    inherited = dispatch_env()
     results = []
-    for variant, settings in enumerate(VARIANTS):
-        env = os.environ.copy()
-        if settings is not None:
-            for key in baseline:
-                env.pop(key, None)
-            env.update(settings)
-        # llvmpipe caches dispatch state at initialization. Never switch variants
-        # inside a live EGL process or share a shader cache between variants.
+    for variant in range(len(VARIANTS)):
+        dispatch = results[0]["numpy"]["dispatch"] if results else ()
+        settings = variant_env(variant, inherited, dispatch)
+        env = os.environ.copy() | settings
+        # Set dispatch controls before any native imports in a fresh interpreter.
         with TemporaryDirectory(prefix="render-probe-") as folder:
             env["MESA_SHADER_CACHE_DIR"] = folder
             env["PYTHONPATH"] = os.pathsep.join(sys.path)
@@ -109,8 +160,8 @@ def probe_worker(index, run_id, starts, metadata, source_files):
                 raise RuntimeError(f"Render worker {index}, variant {variant} failed ({child.returncode}): "
                                    f"{child.stdout[-500:]} {child.stderr[-2000:]}")
             result = json.loads(output.read_bytes())
-            if result["env"] != (baseline if settings is None else settings):
-                raise RuntimeError(f"Unexpected renderer environment for worker {index}, variant {variant}")
+            if result["env"] != baseline or result["dispatch_env"] != settings:
+                raise RuntimeError(f"Unexpected probe environment for worker {index}, variant {variant}")
             results.append(result)
     return dict(index=index, source_sha256=source, variants=results, seconds=time.perf_counter() - started)
 
