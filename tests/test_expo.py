@@ -658,6 +658,91 @@ def test_euler_shard_terminal_and_replica_identity(tiny_euler, monkeypatch):
     assert row["noise_sha256"][0] == sha256(eps.numpy().tobytes()).hexdigest()
 
 
+def test_v1_odd_head_vision_replays_bitwise_from_recorded_shards(tmp_path, tiny_euler, monkeypatch):
+    from unittest.mock import patch
+
+    from train import Config, MicroVLA
+
+    path, _ = tiny_euler
+    checkpoint, _ = read_tiny(path)
+    # Use v1's actual projection dimensions. Two heads in tiny_euler would
+    # use the fused encoder and skip the transposed self-attention input.
+    cfg = Config(**(checkpoint["config"] | dict(image_size=96, vit_width=192, vit_heads=3)))
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(42)
+        model = MicroVLA(cfg)
+    # A freshly initialized action expert otherwise ignores the prefix cache.
+    with torch.no_grad():
+        model.layers[0].action.attn_norm.modulation.bias[2 * cfg.expert_width:].fill_(1.)
+    torch_save(path, dict(checkpoint, config=asdict(cfg), model=model.state_dict()))
+    (tmp_path / "actor.pt").write_bytes(path.read_bytes())
+    rng = np.random.default_rng(8)
+    raw = {f"observation.images.{name}": rng.integers(256, size=(1, 128, 128, 3), dtype=np.uint8)
+           for name in ("image", "image2")}
+    raw["observation.state"] = rng.uniform(-1, 1, (1, 8))
+    env = SimpleNamespace(call=lambda _: [2], step=lambda _: (raw, 0., [False], [False], {}), close=lambda: None)
+    monkeypatch.setattr(rollout.envs, "make_env", lambda *_: env)
+    monkeypatch.setattr(rollout.envs, "reset", lambda *_: raw)
+    monkeypatch.setattr(rollout.envs, "task_text", lambda _: "pick")
+    monkeypatch.setattr(rollout.envs, "settled_pose_hash", lambda _: "a" * 64)
+
+    # Check the dispatch input too, even on BLAS builds where mm and bmm
+    # happen to round identically. Do not hook the encoder (it affects dispatch).
+    projections = []
+    linear = torch.nn.functional.linear
+
+    def capture(x, weight, bias=None):
+        result = linear(x, weight, bias)
+        if weight.shape == (576, 192):
+            assert torch.is_inference_mode_enabled() and weight.t().requires_grad
+            assert x.shape == (144, 2, 192) and not x.is_contiguous()
+            projections.append(result)
+        return result
+
+    jobs = [dict(suite=p.SUITE, task_id=0, init=["random", 42], noise_seed=17 + i,
+                 reset_seed=42, group_id="one", replica_id=i) for i in range(4)]
+    folder = tmp_path / "rollouts"
+    folder.mkdir()
+    shards = {}
+    runner = rollout.Runner(f"tiny:{path}", "cpu", render_on_demand=False)
+    try:
+        for job in p.stage_collection_jobs(dict(protocol=p.STAGE2_ROUND1["euler"], jobs=jobs), "euler"):
+            with patch.object(torch.nn.functional, "linear", capture):
+                row, data, _ = runner.run(job, record=True)
+            shard = folder / f"{job['replica_id']}.npz"
+            shard.write_bytes(data)
+            shards[shard.name] = s.digest(shard)
+    finally:
+        runner.close()
+    collected, projections = projections, []
+    assert len(collected) == len(jobs)
+    recorded = rollout.read_trajectory(data)
+    validate_shard(recorded, job, row, "v1")
+    assert recorded["images"].dtype == np.uint8 and recorded["state"].dtype == np.float32
+    np.savez(tmp_path / "gate.npz", **{k: np.repeat(recorded[k], 64, axis=0) for k in (*OBS, "m")})
+    keys = p.seal_manifest(decisions=[dict(task=i % 10, reset=i, decision=0, chunk_seed=i,
+                                           edit_seed=rollout.edit_seed(i)) for i in range(64)])
+    p.write_manifest(tmp_path / "gate-keys.json", keys)
+    monkeypatch.setattr(p, "V1_SHA256", s.digest(path))
+    monkeypatch.setattr(s, "EPISODES", len(jobs))
+    recording = dict(producer="v1", behavior_sha256=p.V1_SHA256, recording_sha256="b" * 64,
+                     decisions=len(jobs), shards=shards, shard_order=list(shards))
+    inputs = dict(recording=recording, actor_sha256=p.V1_SHA256, config=s.fit_config("dsrl", 100, 1e-5, 0),
+                  gate_pack_sha256=s.digest(tmp_path / "gate.npz"),
+                  gate_keys_sha256=s.digest(tmp_path / "gate-keys.json"))
+    _, gate, policy, replay = train.prepare_euler_replay(inputs, tmp_path)
+    assert not any(param.requires_grad for param in policy.base.model.parameters())
+    with patch.object(torch.nn.functional, "linear", capture):
+        receipt = replay_compatibility(policy, replay, recording, np.arange(len(jobs)))
+    assert receipt["checked_decisions"] == len(jobs)
+    assert all(bitwise(a, b) for a, b in zip(collected, projections, strict=True))
+    assert not any(param.requires_grad for param in policy.base.model.parameters())
+    bundle = tmp_path / "initialized.pt"
+    policy.save(bundle, {})
+    measured = gate.measure(load_policy(f"stage2-euler:{bundle}", "cpu"), zero=True)
+    assert all(bitwise(a, b) for a, b in zip(measured[:2], gate.reference[:2], strict=True))
+
+
 def test_shared_recording_uses_one_prefix_and_counts_fit_extractions(tiny_euler, monkeypatch):
     path, obs = tiny_euler
     v1 = TinyVLA.load(path)
