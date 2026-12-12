@@ -7,11 +7,11 @@ from tempfile import TemporaryDirectory
 import time
 
 # Modal can import this module before fit_worker runs. Keep Torch/NumPy dependencies local.
-from core.common import MICROVLA_REFERENCE_SOURCES, microvla_root
+from core.common import MICROVLA_REFERENCE_SOURCES, microvla_root, stage2_worker_entries
 from core.stage2_layout import input_path
 from core.stage_test_evidence import verify_worker_source
-from infra.modal_app import (claim_stage2_entry, image_for, modal, pin_stage2_cpu_env, stage2_cpu_runtime,
-                             submit_stage2_fit)
+from infra.modal_app import (MAX_ENTRIES, claim_stage2_entry, fit_charge_seconds, image_for, modal,
+                             pin_stage2_cpu_env, stage2_cpu_runtime, submit_stage2_fit)
 from infra.modal_sft import CPU, CPU_RATE, MEMORY_MIB, MEMORY_RATE, GPU_RATES
 from infra.spend import MARGIN, reserve, stage_app_name
 
@@ -40,19 +40,26 @@ def worker_sources():
     return sources
 
 
-def commit_events(entry_key, events, *, complete=False, zero_progress=None):
+def journal_path(entry_key, entries):
+    return Path(entry_key[1]) / f"entry-{entries}.json"
+
+
+def commit_events(entry_key, entries, events, *, complete=False, zero_progress=None):
     """Commit the whole acknowledged prefix before the trainer can advance."""
     from core import protocols as p, stage2_evidence as gates
 
-    path = JOURNAL_ROOT / f"{entry_key[1]}.json"
+    path = JOURNAL_ROOT / journal_path(entry_key, entries)
+    path.parent.mkdir(exist_ok=True)
     if not events and not complete and len(zero_progress or []) <= 1 and path.exists():
         raise gates.GateError("Stage 2 fit already has a durable update journal")
     timing = {} if zero_progress is None else dict(zero_progress=zero_progress)
-    record = p.seal_manifest(worker_entry=list(entry_key), updates=events, complete=complete, **timing)
+    record = p.seal_manifest(worker_entry=list(entry_key), worker_entries=entries,
+                             updates=events, complete=complete, **timing)
     temporary = path.with_suffix(".pending")
     temporary.write_bytes(p.manifest_bytes(record))
     temporary.replace(path)
     JOURNALS.commit()
+    return record["sha256"]
 
 
 def fit_worker(inputs, limit, source_files, entry_key):
@@ -62,7 +69,7 @@ def fit_worker(inputs, limit, source_files, entry_key):
     from core import stage2_evidence as gates
 
     metrics = dict(gpu="L4", worker_entries=entries)
-    with TemporaryDirectory(prefix="stage2-worker-") as folder:
+    with TemporaryDirectory(prefix=f"stage2-worker-entry-{entries}-") as folder:
         path = Path(folder) / "latest.pt"
         checkpoint = None
         try:
@@ -83,7 +90,8 @@ def fit_worker(inputs, limit, source_files, entry_key):
                 # Include serialization, local writes and synchronous Volume commits in the fit clock.
                 tick = time.perf_counter()
                 try:
-                    commit_events(entry_key, events, complete=complete, zero_progress=metrics.get("zero_progress"))
+                    metrics["journal_sha256"] = commit_events(
+                        entry_key, entries, events, complete=complete, zero_progress=metrics.get("zero_progress"))
                     metrics["journal_commits"] += 1
                 finally:
                     metrics["journal_seconds"] += time.perf_counter() - tick
@@ -147,15 +155,16 @@ def approved_worker_sources(source_files):
             | {f"microvla/{name}": source_files[f"microvla/{name}"] for name in MICROVLA_REFERENCE_SOURCES})
 
 
-def saved_journal(started):
+def _read_journal(started, entries):
     from core import protocols as p, stage2_evidence as gates
 
     key = started["worker_entry"]
     try:
-        raw = b"".join(JOURNALS.read_file(f"/{key[1]}.json"))
+        raw = b"".join(JOURNALS.read_file(f"/{journal_path(key, entries)}"))
         record = json.loads(raw)
         events = record["updates"]
         if (record["sha256"] != p.manifest_sha256(record) or record["worker_entry"] != key
+                or stage2_worker_entries(record) != entries
                 or type(record["complete"]) is not bool or not isinstance(events, list)
                 or len(events) > started["inputs"]["config"]["max_attempts"]
                 or any(event["step"] != step for step, event in enumerate(events, 1))):
@@ -168,19 +177,40 @@ def saved_journal(started):
     return record
 
 
-def saved_events(started):
-    return saved_journal(started)["updates"]
+def verify_returned_journal(started, metrics):
+    """The sole remote return fixes both the entry and its last synchronous commit."""
+    from core import protocols as p, stage2_evidence as gates
+
+    record = _read_journal(started, stage2_worker_entries(metrics))
+    if (not record["complete"] or record["sha256"] != metrics.get("journal_sha256")
+            or p.manifest_bytes(record["updates"]) != p.manifest_bytes(metrics.get("updates", []))
+            or record.get("zero_progress") != metrics.get("zero_progress")):
+        raise gates.GateError("Stage 2 returned fit disagrees with its durable update journal")
+
+
+def interrupted_journal(started):
+    """Diagnostics only, even if the worker finished writing before losing its return."""
+    from core import stage2_evidence as gates
+
+    key = started["worker_entry"]
+    try:
+        names = {Path(item.path).name for item in JOURNALS.listdir(f"/{key[1]}")}
+        entries = max(i for i in range(1, MAX_ENTRIES + 1) if journal_path(key, i).name in names)
+    except Exception as exc:
+        raise gates.GateError(f"Incomplete Stage 2 update journal for {key}: {exc}") from exc
+    return _read_journal(started, entries)
 
 
 def recover_zero_timing(out, started):
     """Keep partial evidence separate from training.json. It can never authorize another fit."""
     from core import protocols as p, stage2_evidence as gates
 
-    record = saved_journal(started)
+    record = interrupted_journal(started)
     config = started["inputs"]["config"]
     progress = record.get("zero_progress")
     seconds = gates.zero_phase_seconds(config["method"], progress, complete=record["complete"])
     evidence = p.seal_manifest(started_sha256=started["sha256"], journal_sha256=record["sha256"],
+                               journal_entry=record["worker_entries"],
                                zero_progress=progress, zero_seconds=seconds, last_phase=progress[-1]["phase"],
                                reserved_worker_seconds=started["allocation_seconds"])
     p.write_manifest(out / "zero-interruption.json", evidence)
@@ -198,6 +228,7 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
     gates.behavior_identity(inputs["config"], inputs["behavior_sha256"], inputs["actor_sha256"],
                             inputs["recording"], parent)
     limit = inputs["config"]["round_seconds"]
+    allocation = MAX_ENTRIES * limit
     with output_lock(out):
         if training_path.is_file():
             result = s.read_sealed(training_path)
@@ -210,7 +241,7 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
             return result
         if started_path.exists() or checkpoint_path.exists():
             raise gates.GateError("Unreconciled Stage 2 L4 attempt. Its full allowance stays charged",
-                                  reserved_worker_seconds=limit)
+                                  reserved_worker_seconds=allocation)
         app = modal.App(stage_app_name("microvla-stage2-fit"))
         sources = approved_worker_sources(source_files)
         if worker_sources() != sources:
@@ -220,11 +251,11 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                               volumes={str(JOURNAL_ROOT): JOURNALS},
                               timeout=limit, max_containers=1, single_use_containers=True,
                               retries=0, serialized=True)(fit_worker)
-        with reserve(spend_cap, limit * RATE * MARGIN, app_name=app.name) as charge:
+        with reserve(spend_cap, allocation * RATE * MARGIN, app_name=app.name) as charge:
             with modal.enable_output(), charge.run(app):
-                p.write_manifest(started_path, p.seal_manifest(inputs=inputs, allocation_seconds=limit,
-                                                              app=app.name, worker_sources=sources,
-                                                              worker_entry=list(entry)))
+                started = p.seal_manifest(inputs=inputs, allocation_seconds=allocation, app=app.name,
+                                          worker_sources=sources, worker_entry=list(entry))
+                p.write_manifest(started_path, started)
                 try:
                     metrics, checkpoint = submit_stage2_fit(worker, started_path, inputs, limit, source_files, entry)
                 except Exception:
@@ -235,7 +266,8 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                         except Exception as exc:
                             print(f"Could not recover zero-step timing: {exc}", file=sys.stderr)
                     raise
-            cost = metrics["gpu_seconds"] * RATE
+            metrics["charged_seconds"] = fit_charge_seconds(metrics, metrics["gpu_seconds"], limit)
+            cost = metrics["charged_seconds"] * RATE
             charge(cost)  # Preserve overruns even when admission fails.
             metrics["cumulative_gpu_seconds"] = metrics["gpu_seconds"] + (
                 parent["metrics"]["gpu_seconds"] if parent else 0.)
@@ -248,6 +280,7 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                 if (metrics.get("worker_sources") != sources
                         or metrics.get("worker_source_sha256") != inputs["source_sha256"]):
                     raise gates.GateError("Stage 2 worker result has different source identity")
+                verify_returned_journal(started, metrics)
                 gates.admitted_round(result, inputs, parent=parent)
             except gates.GateError as exc:
                 fields.update(status="failed", checkpoint_sha256=None, failure=str(exc))

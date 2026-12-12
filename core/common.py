@@ -18,6 +18,14 @@ V1_CHECKPOINT = Path(os.environ.get(
 MICROVLA_REFERENCE_SOURCES = ("train.py", "bench/__init__.py", "bench/eval_libero.py", "uv.lock")
 # Stage 2 renderer override. Keep empty until the paired llvmpipe probe is reviewed.
 RENDER_ENV: dict[str, str] = {}
+STAGE2_MAX_ENTRIES = 3  # Includes the first delivery of a single Modal input.
+
+
+def stage2_worker_entries(metrics):
+    count = metrics.get("worker_entries")
+    if type(count) is not int or not 1 <= count <= STAGE2_MAX_ENTRIES:
+        raise ValueError("Invalid Stage 2 worker entry count")
+    return count
 
 
 def dependency_versions(root, source_files=None):
