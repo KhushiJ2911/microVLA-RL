@@ -7,7 +7,7 @@ from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name
 
 
 TIMEOUT = 120
-RATE = (2 * .0473 + .008 / 2) / 3600  # 2 CPU cores so Modal's thread defaults match the pinned 2 threads
+RATE = (.0473 + .008 / 2) / 3600
 POWER_SOURCE = Path(__file__).resolve().parents[1] / "experiments/05_comparison/stage2_power.py"
 
 
@@ -41,6 +41,11 @@ def write_report(out, cap):
         from runpy import run_path
         import time
 
+        import os
+
+        # Modal sets thread variables from the container's CPU request at runtime;
+        # pin the Stage 2 values before NumPy/SciPy load, as every other worker does.
+        os.environ.update(STAGE2_CPU_ENV)
         pin_stage2_numpy()
         start = time.perf_counter()
         env = verified_stage2_cpu_env(STAGE2_CPU_ENV)
@@ -53,7 +58,7 @@ def write_report(out, cap):
              .env(STAGE2_CPU_ENV)
              .add_local_python_source("core.common")
              .add_local_file(POWER_SOURCE, "/opt/stage2_power.py"))
-    worker = app.function(image=image, env=RENDER_ENV, timeout=TIMEOUT, cpu=2, memory=512, retries=0,
+    worker = app.function(image=image, env=RENDER_ENV, timeout=TIMEOUT, cpu=1, memory=512, retries=0,
                           serialized=True, include_source=False)(compute)
     with reserve(cap, TIMEOUT * RATE * MARGIN, app_name=app.name) as receipt:
         with modal.enable_output(), receipt.run(app):
