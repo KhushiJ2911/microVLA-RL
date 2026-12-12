@@ -323,6 +323,10 @@ def load_project_ledger(path):
         if not identity.strip():
             raise ValueError("Invalid measurement identity")
         ledger_amount(measured)
+    for app_id, held in state.get("expired_holds", {}).items():
+        validate_app_id(app_id)
+        if ledger_amount(held) < ledger_amount(state["expired_measurements"][app_id]):
+            raise ValueError("Expired hold below measurement")
     for key, entry in state["pending"].items():
         if not key or not isinstance(entry, dict) or type(entry.get("complete")) is not bool:
             raise ValueError("Invalid reservation")
@@ -426,19 +430,26 @@ def reconcile_interrupted(state, now):
             audit_receipt(state, key, "reconciled_no_app", observed_at, entry["dollars"], entry["dollars"])
 
 
+def measured_limit(measured):
+    return max(MEASURED_FACTOR * measured, measured + MEASURED_FLOOR)
+
+
 def completed_hold(entry):
     reserved = dollars(entry["dollars"])
     if "measured" not in entry:
         return reserved
-    measured = dollars(entry["measured"])
-    return min(reserved, max(MEASURED_FACTOR * measured, measured + MEASURED_FLOOR))
+    return min(reserved, measured_limit(dollars(entry["measured"])))
 
 
-def calibration_error(measured, by_app):
+def calibration_error(measured, by_app, holds):
     for app_id, billed in by_app.items():
-        if app_id in measured and billed > MEASURED_FACTOR * measured[app_id]:
-            return SpendRefused(f"measured-cost factor violated for {app_id}: "
-                                f"billed ${billed} > {MEASURED_FACTOR} × measured ${measured[app_id]}")
+        if app_id not in measured:
+            continue
+        # Allow one floor per app, capped by the sum of individually capped holds.
+        limit = min(measured_limit(measured[app_id]), holds[app_id])
+        if billed > limit:
+            return SpendRefused(f"measured-cost factor violated for {app_id}: billed ${billed} > "
+                                f"${limit} (measured ${measured[app_id]}, held ${holds[app_id]})")
     return None
 
 
@@ -455,10 +466,13 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
         reconcile_interrupted(state, now)
         pending = state["pending"]
         # Compare like periods. The report is cumulative even after individual
-        # waves expire, so retain their measurements for calibration only.
+        # waves expire, so retain their measurements and holds for calibration only.
         # Legacy history can also contain app names. Only report IDs are eligible.
         measured = {app_id: dollars(value) for app_id, value in state.get("expired_measurements", {}).items()
                     if app_id in by_app}
+        # Older ledgers only guarantee that each hold covered its measurement.
+        expired_holds = state.get("expired_holds", {})
+        holds = {app_id: dollars(expired_holds.get(app_id, cost)) for app_id, cost in measured.items()}
         running = completed_cost = Decimal(0)
         for key, entry in list(pending.items()):
             if not entry["complete"]:
@@ -471,16 +485,20 @@ def check(cap, estimate=0, *, reservation_id=None, app_name=None):
                 app_id = entry["app_id"]
                 cost = dollars(entry["measured"])
                 measured[app_id] = measured.get(app_id, Decimal(0)) + cost
+                holds[app_id] = holds.get(app_id, Decimal(0)) + amount
                 if now >= expires:
                     history = state.setdefault("expired_measurements", {})
-                    history[app_id] = str(dollars(history.get(app_id, "0")) + cost)
+                    old_cost = dollars(history.get(app_id, "0"))
+                    old_hold = dollars(expired_holds.get(app_id, old_cost))
+                    history[app_id] = str(old_cost + cost)
+                    state.setdefault("expired_holds", expired_holds)[app_id] = str(old_hold + amount)
             if now >= expires:
                 audit_receipt(state, key, "expired", now, amount, 0)
                 del pending[key]
             else:
                 completed_cost += amount
         projected = actual + running + completed_cost + estimate
-        violation = calibration_error(measured, by_app)
+        violation = calibration_error(measured, by_app, holds)
         if violation:
             record_failure(violation)
         elif projected <= cap and reservation_id is not None:
