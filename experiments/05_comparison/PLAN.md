@@ -761,7 +761,7 @@ episode line. These are planning estimates. Review measured worker time, memory 
     tanh log-density − min Q) + .25 × masked demo-prefix MSE` using a deterministic mean edit for demos. Keep Q
     weights fixed for the editor derivative. EXPO-FT also updates the base action expert using `.75 ×` masked
     rollout flow matching and `.25 ×` masked demo flow matching with noisy tails, using the Stage 2 freeze rule.
-    Try `1e-4` first, then `3e-5` and `3e-4`, with EXPO-FT's expert LR fixed at one-third of each trial rate.
+    Try `1e-6` first, then `3e-7` and `3e-6` (amended 2026-12-12 from 1e-4/3e-5/3e-4: smoke EXPO and EXPO-FT at 1e-4 reached the shared KL target .01 after 2 of 200 updates; the grid now matches the flow methods), with EXPO-FT's expert LR fixed at one-third of each trial rate.
 15. All six online learners retain 800+800 episodes, 200+200 accepted transactions in at most 200 attempts
     per round, and 48 rollout decisions plus 16 common admitted demo frames per transaction. Round 1 uses the
     exact Stage 1 selected reset, replica and base-noise keys. Collect one shared v1 Euler recording per seed

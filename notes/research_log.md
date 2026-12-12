@@ -634,3 +634,6 @@ Earlier this morning (all reviewed by independent Astra 6.3, logged in notes/bri
 
 ## 2026-12-12 10:45 IST — USER DECISION: host-aware round-1 pairing approved
 User (chat, 2026-12-12 ~10:45 IST): "yes i approve, do more parallel work and anyhow get me resultrs asap" — approves S3y host-aware strict pairing (same host flags: full settled-obs equality; different flags: pose, state, wrist image must be equal, main-camera differences counted and sealed). Also instructs more parallelism.
+
+## 2026-12-12 12:40 IST — EXPO/EXPO-FT learning-rate grid amended (Claude, under user's blanket approval "fix yourself i approve of everything")
+Smoke (pilot seed 100) round 1 at each method's first rate: GRPO, PPO, PPO-dense (1e-6) and DSRL (1e-5) completed 200/200 updates, final KL 0.0014–0.0019. EXPO and EXPO-FT at 1e-4 stopped after 2 updates with KL 0.0106 / 0.0105 ≥ the shared target .01 (runs/stage2/logs/expo*-100-1e-04-round-1.log) → short round fails exact-budget admission; the whole grid (3e-5–3e-4) is ≥ ~10× too large to sustain 200 updates (KL growth ⇒ admissible lr ≈ 4e-7–4e-6). Grid changed to the flow methods' (1e-6, 3e-7, 3e-6). Based only on the trust-region diagnostic; no success outcome was observed. Trust region, budgets and gates unchanged.
