@@ -60,41 +60,69 @@ def training_draws(policy, rng, count, *, edit=False):
     return torch.cat([generator(int(seed)) for seed in seeds]).to(policy.device)
 
 
+def replay_difference(actual, expected):
+    mismatch = not bitwise(actual, expected)
+    if not mismatch:
+        return dict(mismatch=False, max_abs_diff=0.)
+    a, b = (torch.as_tensor(value).detach().cpu().double() for value in (actual, expected))
+    delta = (a - b).abs().max().item() if a.shape == b.shape and a.numel() else None
+    return dict(mismatch=True, max_abs_diff=delta if delta is not None and isfinite(delta) else None)
+
+
 @torch.inference_mode()
-def replay_compatibility(policy, replay, recording, indices):
+def replay_compatibility(policy, replay, recording, indices, *, diagnose=False):
+    """Diagnostics return individual comparisons, never a sealed training receipt."""
     counts = dict.fromkeys(map(str, p.TASKS), 0)
     cpu = policy.device
     ratio_error = kl_max = 0.
-    for row, _ in replay.rows(indices):
+    results = []
+    for position, (row, episode) in enumerate(replay.rows(indices)):
         task, seed = int(row["task_id"]), int(row["chunk_seed"])
+        issues = []
         batch = policy.collate([{key: row[key] for key in OBS}])
         eps = base_draw(policy, seed)
         edit_key = edit_seed(seed)
         eta = edit_draw(edit_key)
         if "edit_seed" in row and (edit_key != int(row["edit_seed"])
                 or sha256(eta.numpy().tobytes()).hexdigest() != row["edit_noise_sha256"]):
-            raise gates.GateError("Euler replay edit draw disagrees with its recording")
+            if not diagnose:
+                raise gates.GateError("Euler replay edit draw disagrees with its recording")
+            issues.append("edit_draw")
         proposal, commands, transition = policy.act(batch, noise=eps, task_ids=[task], edit_noise=eta, record=True)
         m = int(row["m"])
-        if (not bitwise(proposal[0, :5], row["selected_prefix"])
-                or not bitwise(transition["base_prefix"][0], row["base_prefix"])
-                or not bitwise(commands[0, :m], row["executed_actions"][:m])
-                or not bitwise(transition["features"][0], row["features"])):
+        pairs = dict(selected_prefix=(proposal[0, :5], row["selected_prefix"]),
+                     base_prefix=(transition["base_prefix"][0], row["base_prefix"]),
+                     executed_actions=(commands[0, :m], row["executed_actions"][:m]),
+                     features=(transition["features"][0], row["features"]))
+        if not diagnose and any(not bitwise(*pair) for pair in pairs.values()):
             raise gates.GateError("Euler collecting policy failed feature, prefix or command replay", task=task)
         if policy.name == "dsrl":
             values = {key: torch.as_tensor(row[key], device=cpu).unsqueeze(0) for key in LATENT}
             if (not bitwise(transition["z"], values["z"]) or torch.count_nonzero(values["log_std_old"])
                     or not bitwise(values["z"], values["mean_old"] + eps)):
-                raise gates.GateError("DSRL recorded latent or fixed variance disagrees with its keyed draw")
+                if not diagnose:
+                    raise gates.GateError("DSRL recorded latent or fixed variance disagrees with its keyed draw")
+                issues.append("dsrl_latent_or_variance")
             ratio_error = max(ratio_error, abs((transition["logp_old"] - values["logp_old"]).exp().item() - 1))
             kl_max = max(kl_max, dsrl.gaussian_kl(values["mean_old"], values["log_std_old"],
                                                 transition["mean_old"], transition["log_std_old"]).item())
         elif recording["producer"] == "v1":
             if transition["winner"].any() or torch.count_nonzero(transition["twin_scores"]):
-                raise gates.GateError("Initialized EXPO selector must score both candidates at zero and choose v1")
+                if not diagnose:
+                    raise gates.GateError("Initialized EXPO selector must score both candidates at zero and choose v1")
+                issues.append("expo_selector")
         elif any(not bitwise(transition[key][0], row[key]) for key in EDIT):
-            raise gates.GateError("EXPO collecting policy changed a candidate, score or winner during replay")
+            if not diagnose:
+                raise gates.GateError("EXPO collecting policy changed a candidate, score or winner during replay")
+            issues.append("expo_candidate_score_or_winner")
+        if diagnose:
+            results.append(dict(index=int(indices[position]), episode=int(episode), task_id=task,
+                                decision_index=int(row["decision_index"]), chunk_seed=seed, m=m,
+                                fields={key: replay_difference(*pair) for key, pair in pairs.items()},
+                                other_mismatches=issues))
         counts[str(task)] += 1
+    if diagnose:
+        return results
     return p.seal_manifest(method=policy.name, producer=recording["producer"],
                            behavior_sha256=recording["behavior_sha256"], recording_sha256=recording["recording_sha256"],
                            components=policy.component_hashes(), checked_decisions=len(indices), task_counts=counts,
@@ -521,8 +549,8 @@ def verify_base(v1, base, method):
     return names
 
 
-def train_euler_round(inputs, assets, output, started, limit, metrics, *, record_event, record_phase=None):
-    config, recording, demos = (inputs[key] for key in ("config", "recording", "demos"))
+def prepare_euler_replay(inputs, assets, *, record_phase=None):
+    config, recording = inputs["config"], inputs["recording"]
     method, number = config["method"], config["round"]
     paths = {name: assets / name for name in ("v1.pt", "actor.pt", "gate.npz", "gate-keys.json")}
     expected = (p.V1_SHA256, inputs["actor_sha256"], inputs["gate_pack_sha256"], inputs["gate_keys_sha256"])
@@ -550,13 +578,24 @@ def train_euler_round(inputs, assets, output, started, limit, metrics, *, record
     replay = EulerReplay(assets / "rollouts", recording)
     if len(replay.shards) != s.EPISODES or replay.ends[-1] != recording["decisions"]:
         raise gates.GateError("Euler learner replay disagrees with the 800 admitted episodes")
+    return v1, gate, initial, replay
+
+
+def euler_audit_indices(replay, config):
+    labels = np.repeat(replay.tasks, np.diff(replay.ends, prepend=0))
+    return stratified_indices(labels, [config["seed"], config["round"], 21])
+
+
+def train_euler_round(inputs, assets, output, started, limit, metrics, *, record_event, record_phase=None):
+    config, recording, demos = (inputs[key] for key in ("config", "recording", "demos"))
+    method, number = config["method"], config["round"]
+    v1, gate, initial, replay = prepare_euler_replay(inputs, assets, record_phase=record_phase)
     metrics.update(replay.metrics, decisions=replay.ends[-1])
     if method == "dsrl" and (metrics["mixed_groups"] < 50 or metrics["mixed_tasks"] < 6):
         raise gates.GateError("DSRL requires 50 mixed groups across at least six tasks")
     if method == "dsrl" and number and metrics["decisions"] < s.STEPS * s.ROLLOUT_BATCH:
         raise gates.GateError("DSRL needs 9,600 distinct decisions in its one shuffled pass")
-    labels = np.repeat(replay.tasks, np.diff(replay.ends, prepend=0))
-    indices = stratified_indices(labels, [config["seed"], number, 21])
+    indices = euler_audit_indices(replay, config)
     if record_phase:
         record_phase("singleton_replay")
     metrics.update(audit_decision_indices_sha256=array_hash(indices),
