@@ -2094,7 +2094,8 @@ def test_torch_probe_reserves_bounded_shared_restarts(stage2_claims):
     from infra import modal_app, modal_torch_cpu_probe as worker
     from scripts import torch_cpu_probe as probe
 
-    assert 0 < probe.reservation(modal_app.RolloutConfig()) <= 1
+    assert probe.COUNTS == {"collector": 48, "l4": 2} and probe.TIMEOUT == 600 and probe.K == 16
+    assert 0 < probe.reservation(modal_app.RolloutConfig()) <= 3
     with pytest.raises(ValueError, match="budget"):
         probe.reservation(modal_app.RolloutConfig(cpu=8))
     for index in range(2):
@@ -2106,14 +2107,99 @@ def test_torch_probe_reserves_bounded_shared_restarts(stage2_claims):
     assert worker.claim_probe("run", "collector", 0) == 2
     assert worker.claim_probe("new-run", "l4", 0) == 1
     assert worker.claim_probe("new-run", "l4", 0) == 2
+    stage2_claims.id = "fc-duplicate"
+    with pytest.raises(RuntimeError, match="Duplicate Stage 2 submission"):
+        worker.claim_probe("run", "collector", 0)
+
+
+def test_torch_probe_child_dispatch_environment(monkeypatch, stage2_claims):
+    from infra import modal_torch_cpu_probe as worker
+
+    tunables = {"GLIBC_TUNABLES": "glibc.cpu.hwcaps=-AVX512F,-AVX512CD,-AVX512BW,-AVX512DQ,-AVX512VL,"
+                                 "-AVX512_VNNI,-AVX512_BF16,-AVX512_FP16"}
+    assert worker.VARIANTS == (({}, True), (tunables, True),
+                               (dict(tunables, ATEN_CPU_CAPABILITY="default", MKL_CBWR="AVX2,STRICT"), False))
+    for name in ("GLIBC_TUNABLES", "MKL_ENABLE_INSTRUCTIONS", "MKL_DEBUG_CPU_TYPE"):
+        monkeypatch.setenv(name, "inherited")
+    for name, value in worker.STAGE2_CPU_ENV.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(worker, "pin_stage2_cpu_env", lambda: None)
+    monkeypatch.setattr(worker, "verify_worker_source", lambda files: "source")
+    children = []
+
+    def child(args, *, env, **kwargs):
+        children.append(env)
+        Path(args[-1]).write_text("{}")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(worker.subprocess, "run", child)
+    worker.probe_worker("collector", 0, "run", {}, {})
+    for env, (overrides, _) in zip(children, worker.VARIANTS, strict=True):
+        assert not {"MKL_ENABLE_INSTRUCTIONS", "MKL_DEBUG_CPU_TYPE"}.intersection(env)
+        assert env.get("GLIBC_TUNABLES") == overrides.get("GLIBC_TUNABLES")
+        assert (worker.STAGE2_CPU_ENV | overrides).items() <= env.items()
+
+
+def test_torch_probe_traces_singleton_forward(monkeypatch):
+    from hashlib import sha256
+    from infra import modal_torch_cpu_probe as worker
+    from methods import stage2_euler_train as train
+
+    class Block(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.leaf = torch.nn.Identity()
+
+        def forward(self, x):
+            return self.leaf(x), None, (x.T, x.to(torch.bfloat16))
+
+    model = torch.nn.Module()
+    model.vision = torch.nn.Module()
+    model.vision.blocks = torch.nn.ModuleList([torch.nn.Identity()])
+    model.layers = torch.nn.ModuleList([Block()])
+    images = np.arange(6, dtype=np.float32).reshape(2, 3)
+
+    def collate(obs):
+        obs[0]["images"] += 1  # The raw hash must already have been taken.
+        return torch.utils.data.default_collate(obs)
+
+    def act(batch, **kwargs):
+        x = model.vision.blocks[0](batch["images"][0])
+        for _ in range(2):
+            x = model.layers[0](x)[0]
+        return None, x[None].numpy(), dict(features=x[None], base_prefix=x[None])
+
+    policy = SimpleNamespace(device=torch.device("cpu"), base=SimpleNamespace(model=model), collate=collate, act=act)
+    row = dict(task_id=1, chunk_seed=100, images=images.copy(), state=images, tokens=np.arange(4))
+    replay = SimpleNamespace(rows=lambda indices: [(row, 0)])
+    monkeypatch.setattr(train, "prepare_euler_replay", lambda *_: (policy, None, policy, replay))
+    monkeypatch.setattr(train, "euler_audit_indices", lambda *_: [17])
+    monkeypatch.setattr(train, "base_draw", lambda *_: None)
+    rows, metadata = worker.replay_rows({"config": {}})
+    stages = dict(rows[0]["stages"])
+    assert list(stages) == ["raw.images", "raw.state", "raw.tokens", "collated.images", "collated.state",
+                            "collated.tokens", "vision.blocks.0#1", "layers.0.leaf#1", "layers.0#1[0]",
+                            "layers.0#1[2][0]", "layers.0#1[2][1]", "layers.0.leaf#2", "layers.0#2[0]",
+                            "layers.0#2[2][0]", "layers.0#2[2][1]", *worker.FIELDS]
+    assert stages["raw.images"] == sha256(images.tobytes()).hexdigest()
+    assert stages["collated.images"] == stages["commands"] == sha256((images + 1).tobytes()).hexdigest()
+    assert stages["layers.0#1[2][0]"] == sha256((images + 1).T.tobytes()).hexdigest()
+    assert metadata[10] == dict(name="layers.0#1[2][1]", module_name="layers.0", module_type="Block",
+                                dtype="torch.bfloat16")
+    assert all(not module._forward_hooks for module in model.modules())
 
 
 def test_torch_probe_groups_complete_ordered_replays(monkeypatch):
     from hashlib import sha256
     from scripts import torch_cpu_probe as probe
 
-    monkeypatch.setattr(probe, "COUNTS", {"collector": 2, "l4": 2})
+    monkeypatch.setattr(probe, "COUNTS", {"collector": 3, "l4": 2})
     expected = [dict(index=i, task_id=i % 10, chunk_seed=i + 100) for i in range(probe.K)]
+    names = ["raw.images", "raw.state", "raw.tokens", "collated.images", "collated.state", "collated.tokens",
+             "vision.blocks.0#1", "layers.0#1[0]", *probe.FIELDS]
+    metadata = [dict(name=name, module_name=None, module_type=None, dtype="torch.float32") for name in names]
+    metadata[6].update(module_name="vision.blocks.0", module_type="TransformerEncoderLayer")
+    metadata[7].update(module_name="layers.0", module_type="JointBlock")
 
     def worker(role, index, flags):
         host = dict(flags=flags.split(), flags_sha256=sha256(flags.encode()).hexdigest())
@@ -2122,25 +2208,54 @@ def test_torch_probe_groups_complete_ordered_replays(monkeypatch):
             env = probe.STAGE2_CPU_ENV | overrides
             runtime = dict(env=env, mkldnn=mkldnn, threads=2, precision="highest", torch="fixture",
                            cpu_capability=env["ATEN_CPU_CAPABILITY"].upper())
-            rows = [dict(row, sha256=dict.fromkeys(probe.FIELDS, "a" * 64)) for row in expected]
-            # Baseline splits by flags. Variant 1 has a single outlying L4.
-            if (i == 0 and "avx512f" in flags) or (i == 1 and role == "l4" and index == 1):
-                rows[-1]["sha256"]["commands"] = "b" * 64
+            rows = [dict(row, stages=[(name, "a" * 64) for name in names]) for row in expected]
+            if i == 0 and index == 0:
+                # Both groups have the same two raw hashes, despite different sizes.
+                rows[0]["stages"][0] = (names[0], "d" * 64)
+            if i == 0 and (role == "l4" or index == 1):
+                # The last row exposes an earlier stage than the first row.
+                rows[0]["stages"][7] = (names[7], "b" * 64)
+                rows[-1]["stages"][6] = (names[6], "b" * 64)
+                rows[-1]["stages"][-1] = ("commands", "b" * 64)
+            if i == 1 and role == "collector" and index == 1:
+                # Both L4s now agree with A while one collector still differs.
+                rows[0]["stages"][1] = ("raw.state", "c" * 64)
+                rows[0]["stages"][-3] = ("features", "c" * 64)
+            for row in rows:
+                row["sha256"] = dict(row["stages"][-3:])
             variants.append(dict(variant=i, host_cpu=host, gpu="L4" if role == "l4" else None,
-                                 runtime=runtime, rows=rows))
+                                 runtime=runtime, stage_metadata=metadata, rows=rows))
         if (role, index) == ("collector", 0):
             variants[0]["torch_config"] = "BLAS fixture"
         return dict(role=role, index=index, seconds=1, worker_entries=1, source_sha256="source", variants=variants)
 
-    workers = [worker("l4", 1, "avx2 avx512f"), worker("collector", 0, "avx2"),
+    workers = [worker("l4", 1, "avx2 avx512f"), worker("collector", 0, "avx2"), worker("collector", 2, "avx2 avx512f"),
                worker("collector", 1, "avx2 avx512f"), worker("l4", 0, "avx2 avx512f")]
-    variants = probe.summarize(workers, expected, "source")["variants"]
-    assert [v["distinct_hash_classes"] for v in variants] == [2, 2, 1, 1, 1]
-    assert [v["l4_joins_single_class"] for v in variants] == [False, False, True, True, True]
+    report = probe.summarize(workers, expected, "source")
+    assert report["baseline_class_counts"] == {"A": 2, "B": 3}
+    variants = report["variants"]
+    first = variants[0]["first_divergence"]
+    assert (first["name"], first["module_type"], first["index"]) == (names[6], "TransformerEncoderLayer", probe.K - 1)
+    assert first["separates_classes"]
+    assert first["hashes_by_baseline_class"] == {"A": {"a" * 64: 2}, "B": {"b" * 64: 3}}
+    assert variants[1]["first_divergence"]["name"] == "raw.state"
+    assert not variants[1]["first_divergence"]["separates_classes"]
+    assert variants[2]["first_divergence"] is None
+    assert [v["distinct_hash_classes"] for v in variants] == [2, 2, 1]
+    assert [v["final_commands"]["distinct_hash_classes"] for v in variants] == [2, 1, 1]
+    assert [v["l4_joins_class_a"] for v in variants] == [False, True, True]
+    assert [v["l4_joins_single_class"] for v in variants] == [False, False, True]
     assert len(variants[1]["classes_by_flags"][sha256(b"avx2 avx512f").hexdigest()]) == 2
+    assert len(variants[1]["final_commands"]["classes_by_flags"][sha256(b"avx2 avx512f").hexdigest()]) == 1
+    assert probe.baseline_groups([workers[1], workers[3]]) == ["unclassified", "unclassified"]
     with pytest.raises(ValueError, match="one result"):
         probe.summarize(workers[:-1], expected, "source")
-    workers[0]["variants"][3]["rows"].reverse()
+    rows = workers[0]["variants"][2]["rows"]
+    rows.reverse()
+    with pytest.raises(ValueError, match="replay row"):
+        probe.summarize(workers, expected, "source")
+    rows.reverse()
+    rows[0]["stages"].pop(6)
     with pytest.raises(ValueError, match="replay row"):
         probe.summarize(workers, expected, "source")
 
