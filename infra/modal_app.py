@@ -390,16 +390,15 @@ def fit_charge_seconds(metrics, seconds, timeout):
 def submit_stage2_fit(worker, started, *args):
     from core.stage2_collection import archive_unsent_fit
     from infra import stage2_host
-    from infra.spend import SpendRefused, assert_no_failure
+    from infra.spend import assert_no_failure
 
     refused = False
     try:
         try:
             assert_no_failure()
-        except Exception as exc:
+        except Exception:
             refused = True
-            if isinstance(exc, SpendRefused):
-                archive_unsent_fit(started)
+            archive_unsent_fit(started)
             raise
         else:
             return worker.remote(*args)
@@ -538,7 +537,7 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                    exact=None, source_sha256=None):
     from core.rollout import job_key
     from infra import stage2_host
-    from infra.spend import MARGIN, SpendRefused, assert_no_failure, reserve, stage_app_name, stage_step
+    from infra.spend import MARGIN, assert_no_failure, reserve, stage_app_name, stage_step
 
     signature = _worker_signature(config)
     start = time.perf_counter()
@@ -571,9 +570,9 @@ def _collect_waves(results, shards, build, policies, config, quiet, spend_cap, m
                 try:
                     try:
                         assert_no_failure()
-                    except Exception as exc:
+                    except Exception:
                         refused = True
-                        if isinstance(exc, SpendRefused) and journaled:
+                        if journaled:
                             exact.unsent(journaled)
                         raise
                     else:

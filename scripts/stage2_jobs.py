@@ -92,20 +92,37 @@ def upload_saved(root):
             state = STATE / "steps" / f"{s.DENSE}-{metadata['config']['seed']}"
             events, config, label = dense_publication(state, metadata)
             p.write_manifest(path, telemetry_payload(out, events, config, label=label))
-    for started in fits.glob("*/round-*/started.json"):
+    # Only the canonical receipt can supply a training payload. Earlier hosts
+    # keep independent diagnostic streams, even after a later host publishes.
+    starts = sorted(fits.glob("*/round-*/started.json"))
+    starts.extend(sorted(fits.glob("*/round-*/host-*/started.json")))
+    for started in starts:
         out = started.parent
+        scoped = out.name.startswith("host-")
         path = out / "wandb-payload.json"
-        if path.exists():
+        result = out / "training.json"
+        if path.exists() or (scoped and result.exists()):
             continue
         start = s.read_sealed(started)
-        result = out / "training.json"
         if result.exists():
             receipt = s.read_sealed(result)
             config = start["inputs"]["config"] | dict(training_sha256=receipt["sha256"])
             metrics = receipt["metrics"]
             p.write_manifest(path, telemetry_payload(out, fit_events(metrics), config, axis="step"))
         else:
+            if (out / "returned.json").exists():
+                continue  # Waiting for verification of a known return, never search other entries.
             config = start["inputs"]["config"]
+            label = None
+            if scoped:
+                attempt = start.get("host_attempt")
+                key = start.get("worker_entry", [])
+                if (type(attempt) is not int or out.name != f"host-{attempt}"
+                        or len(key) != 3 or key[0] != "fit" or key[2] != attempt):
+                    incomplete.append(f"{out} — Stage 2 diagnostic attempt mismatch")
+                    continue
+                config = dict(config, host_attempt=attempt, interrupted=True)
+                label = f"{out.parent.parent.name}-{out.parent.name}-{out.name}-interrupted"
             try:
                 if config.get("round") == 0:
                     evidence = recover_zero_timing(out, start)
@@ -119,7 +136,7 @@ def upload_saved(root):
             except GateError as exc:
                 incomplete.append(f"{out} — {exc}")
                 continue
-            recovered = telemetry_payload(out, fit_events(metrics), config, axis="step")
+            recovered = telemetry_payload(out, fit_events(metrics), config, axis="step", label=label)
             marker = out / "wandb-recovery.done"
             if not marker.exists() or marker.read_text().strip() != recovered["sha256"]:
                 with atomic_write(out / "wandb-recovery.json", "wb") as file:
@@ -187,11 +204,13 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
         metrics = receipt["metrics"]
         failed = receipt["status"] != "admitted"
         if failed:
+            failure = GateError(receipt["failure"])
+            stage2_host.terminal(failure)
             record_failure(receipt["failure"])
         publish(out, fit_events(metrics), args["inputs"]["config"] | dict(training_sha256=receipt["sha256"]), cap,
                 failed=failed, axis="step")
         if failed:
-            raise GateError(receipt["failure"])
+            raise failure
     elif kind == "recap-dense":
         from types import SimpleNamespace
 
@@ -209,11 +228,12 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
                                    wandb="disabled", spend_cap=cap)
         try:
             metadata = run_modal_posttrain(settings, stage2_dense=args["expected"], source_files=source_files)
-        except SystemExit:
+        except SystemExit as exc:
             result = out / "training.json"
             if result.exists():
                 metadata = json.loads(result.read_bytes())
                 if metadata.get("gates", {}).get("passed") is False:
+                    stage2_host.terminal(exc)
                     events, config, label = dense_publication(stage_wandb.runner_state(), metadata)
                     publish(out, events, config, cap, failed=True, label=label)
             raise
@@ -228,6 +248,7 @@ def execute(kind, out, args, cap, concurrency, *, source_files=None):
                                     selection=args.get("selection"), practices=practices,
                                     starts_per_task=args["starts_per_task"], gate=args.get("gate"))
         if failure is not None:
+            stage2_host.terminal(failure)
             record_failure(failure)
         publish(out, [dict(flatten(summary))], dict(stage=2, summary_sha256=summary["sha256"],
                                                   arm_labels=[s.display_arm(arm["arm"]) for arm in args["arms"]]), cap,

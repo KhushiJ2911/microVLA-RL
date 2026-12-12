@@ -20,6 +20,7 @@ from infra.spend import HostInterrupted, MARGIN, reserve, stage_app_name
 ASSETS = Path("/opt/stage2")
 JOURNAL_ROOT = Path("/opt/stage2-journals")
 JOURNALS = modal.Volume.from_name("microvla-stage2-fit-journals", create_if_missing=True)
+JOURNAL_READS = 3
 RATE = GPU_RATES["L4"] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
 MODULES = (
     "infra.modal_stage2", "infra.modal_sft", "infra.spend", "infra.modal_app", "infra.stage2_host",
@@ -157,12 +158,30 @@ def approved_worker_sources(source_files):
             | {f"microvla/{name}": source_files[f"microvla/{name}"] for name in MICROVLA_REFERENCE_SOURCES})
 
 
-def _read_journal(started, entries):
+class JournalUnavailable(RuntimeError):
+    """The worker already returned. Only its journal download may be retried."""
+
+
+def _download_journal(path, *, returned):
+    for read in range(1, JOURNAL_READS + 1):
+        try:
+            return b"".join(JOURNALS.read_file(path))
+        except Exception as exc:
+            # A missing entry fails verification. Other SDK access errors cannot
+            # establish that the worker supplied bad evidence.
+            if not returned or isinstance(exc, (FileNotFoundError, KeyError)):
+                raise
+            if not stage2_host.transient(exc) or read == JOURNAL_READS:
+                raise JournalUnavailable(f"Cannot download returned Stage 2 journal {path}: {exc}") from exc
+            time.sleep(2 ** (read - 1))
+
+
+def _read_journal(started, entries, *, returned=False):
     from core import protocols as p, stage2_evidence as gates
 
     key = started["worker_entry"]
     try:
-        raw = b"".join(JOURNALS.read_file(f"/{journal_path(key, entries)}"))
+        raw = _download_journal(f"/{journal_path(key, entries)}", returned=returned)
         record = json.loads(raw)
         events = record["updates"]
         if (record["sha256"] != p.manifest_sha256(record) or record["worker_entry"] != key
@@ -171,6 +190,8 @@ def _read_journal(started, entries):
                 or len(events) > started["inputs"]["config"]["max_attempts"]
                 or any(event["step"] != step for step, event in enumerate(events, 1))):
             raise ValueError("invalid identity, digest or update sequence")
+    except JournalUnavailable:
+        raise
     except Exception as exc:
         raise gates.GateError(f"Incomplete Stage 2 update journal for {key}: {exc}") from exc
     if not record["complete"]:
@@ -183,7 +204,7 @@ def verify_returned_journal(started, metrics):
     """The sole remote return fixes both the entry and its last synchronous commit."""
     from core import protocols as p, stage2_evidence as gates
 
-    record = _read_journal(started, stage2_worker_entries(metrics))
+    record = _read_journal(started, stage2_worker_entries(metrics), returned=True)
     if (not record["complete"] or record["sha256"] != metrics.get("journal_sha256")
             or p.manifest_bytes(record["updates"]) != p.manifest_bytes(metrics.get("updates", []))
             or record.get("zero_progress") != metrics.get("zero_progress")):
@@ -232,6 +253,54 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                             inputs["recording"], parent)
     limit = inputs["config"]["round_seconds"]
     allocation = MAX_ENTRIES * limit
+    pending, saved_checkpoint = staging / "returned.json", staging / "returned.pt"
+    attempt = stage2_host.number()
+    entry = ("fit", p.manifest_sha256(dict(out=str(out), inputs=inputs, host_attempt=attempt)), attempt)
+
+    def finish(started, metrics, checkpoint, charge=None):
+        metrics["charged_seconds"] = fit_charge_seconds(metrics, metrics["gpu_seconds"], limit)
+        cost = metrics["charged_seconds"] * RATE
+        if charge is not None:
+            charge(cost)  # Preserve overruns even when admission fails.
+        metrics["cumulative_gpu_seconds"] = metrics["gpu_seconds"] + (
+            parent["metrics"]["gpu_seconds"] if parent else 0.)
+        fields = dict(inputs=inputs, metrics=metrics, status="admitted", host_attempt=attempt,
+                      started_sha256=started["sha256"],
+                      checkpoint_sha256=sha256(checkpoint).hexdigest() if checkpoint is not None else None)
+        result = p.seal_manifest(**fields)
+        try:
+            if checkpoint is None or "error" in metrics or "error_type" in metrics:
+                raise gates.GateError(metrics.get("error", "Stage 2 worker returned no checkpoint"))
+            if (metrics.get("worker_sources") != started["worker_sources"]
+                    or metrics.get("worker_source_sha256") != inputs["source_sha256"]):
+                raise gates.GateError("Stage 2 worker result has different source identity")
+            verify_returned_journal(started, metrics)
+            gates.admitted_round(result, inputs, parent=parent)
+        except JournalUnavailable:
+            # A return is evidence, even when verification must wait for a later resume.
+            # No new reservation, worker entry or host attempt may replace it.
+            if charge is not None:
+                atomic_bytes(saved_checkpoint, checkpoint)
+                p.write_manifest(pending, p.seal_manifest(started_sha256=started["sha256"], metrics=metrics,
+                                                         checkpoint_sha256=fields["checkpoint_sha256"]))
+            raise
+        except gates.GateError as exc:
+            fields.update(status="failed", checkpoint_sha256=None, failure=str(exc))
+            result = p.seal_manifest(**fields)
+        else:
+            if charge is None:
+                (staging / "latest.pt").hardlink_to(saved_checkpoint)
+            else:
+                atomic_bytes(staging / "latest.pt", checkpoint)
+        p.write_manifest(staging / "training.json", result)
+        names = ["started.json", "training.json"]
+        if result["status"] == "admitted":
+            names.insert(1, "latest.pt")
+        stage2_host.publish(out, names)
+        if charge is not None and result["status"] == "admitted":
+            charge.succeeded(cost)
+        return result
+
     with output_lock(out):
         if training_path.is_file():
             result = s.read_sealed(training_path)
@@ -243,6 +312,19 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                 if s.digest(checkpoint_path) != result["checkpoint_sha256"]:
                     raise gates.GateError("Stage 2 committed EMA hash changed")
             return result
+        if pending.exists():
+            started, saved = s.read_sealed(started_path), s.read_sealed(pending)
+            sources = approved_worker_sources(source_files)
+            checkpoint = saved_checkpoint.read_bytes()
+            if (started["inputs"] != inputs or started["host_attempt"] != attempt
+                    or started["worker_entry"] != list(entry) or started["allocation_seconds"] != allocation
+                    or started["worker_sources"] != sources or worker_sources() != sources
+                    or saved["started_sha256"] != started["sha256"]
+                    or saved["checkpoint_sha256"] != sha256(checkpoint).hexdigest()
+                    or checkpoint_path.exists() or staging != out and (out / "started.json").exists()):
+                raise gates.GateError("Stage 2 pending worker return changed on resume")
+            stage2_host.remember_app(started["app_id"], started["app"], started["reservation"])
+            return finish(started, saved["metrics"], checkpoint)
         if started_path.exists() or (out / "started.json").exists() or checkpoint_path.exists():
             raise gates.GateError("Unreconciled Stage 2 L4 attempt. Its full allowance stays charged",
                                   reserved_worker_seconds=allocation)
@@ -250,8 +332,6 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
         sources = approved_worker_sources(source_files)
         if worker_sources() != sources:
             raise gates.GateError("Stage 2 L4 source differs from preflight")
-        attempt = stage2_host.number()
-        entry = ("fit", p.manifest_sha256(dict(out=str(out), inputs=inputs, host_attempt=attempt)), attempt)
         worker = app.function(image=training_image_for(inputs, assets, source_files), gpu="L4", cpu=CPU, memory=MEMORY_MIB,
                               volumes={str(JOURNAL_ROOT): JOURNALS},
                               timeout=limit, max_containers=1, single_use_containers=True,
@@ -260,7 +340,7 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
             with modal.enable_output(), stage2_host.run(charge, app):
                 started = p.seal_manifest(inputs=inputs, allocation_seconds=allocation, app=app.name,
                                           worker_sources=sources, worker_entry=list(entry), host_attempt=attempt,
-                                          app_id=getattr(app, "app_id", None))
+                                          app_id=getattr(app, "app_id", None), reservation=getattr(charge, "key", None))
                 p.write_manifest(started_path, started)
                 try:
                     metrics, checkpoint = submit_stage2_fit(worker, started_path, inputs, limit, source_files, entry)
@@ -269,38 +349,9 @@ def fit(out, inputs, assets, *, parent, spend_cap, source_files):
                 except Exception:
                     if not inputs["config"]["round"] and started_path.is_file():
                         try:
-                            evidence = recover_zero_timing(out, s.read_sealed(started_path))
+                            evidence = recover_zero_timing(staging, s.read_sealed(started_path))
                             print(f"Interrupted zero-step worker: {evidence}", file=sys.stderr)
                         except Exception as exc:
                             print(f"Could not recover zero-step timing: {exc}", file=sys.stderr)
                     raise
-            metrics["charged_seconds"] = fit_charge_seconds(metrics, metrics["gpu_seconds"], limit)
-            cost = metrics["charged_seconds"] * RATE
-            charge(cost)  # Preserve overruns even when admission fails.
-            metrics["cumulative_gpu_seconds"] = metrics["gpu_seconds"] + (
-                parent["metrics"]["gpu_seconds"] if parent else 0.)
-            fields = dict(inputs=inputs, metrics=metrics, status="admitted", host_attempt=attempt,
-                          started_sha256=started["sha256"],
-                          checkpoint_sha256=sha256(checkpoint).hexdigest() if checkpoint is not None else None)
-            result = p.seal_manifest(**fields)
-            try:
-                if checkpoint is None or "error" in metrics or "error_type" in metrics:
-                    raise gates.GateError(metrics.get("error", "Stage 2 worker returned no checkpoint"))
-                if (metrics.get("worker_sources") != sources
-                        or metrics.get("worker_source_sha256") != inputs["source_sha256"]):
-                    raise gates.GateError("Stage 2 worker result has different source identity")
-                verify_returned_journal(started, metrics)
-                gates.admitted_round(result, inputs, parent=parent)
-            except gates.GateError as exc:
-                fields.update(status="failed", checkpoint_sha256=None, failure=str(exc))
-                result = p.seal_manifest(**fields)
-            else:
-                atomic_bytes(staging / "latest.pt", checkpoint)
-            p.write_manifest(staging / "training.json", result)
-            names = ["started.json", "training.json"]
-            if result["status"] == "admitted":
-                names.insert(1, "latest.pt")
-            stage2_host.publish(out, names)
-            if result["status"] == "admitted":
-                charge.succeeded(cost)
-            return result
+            return finish(started, metrics, checkpoint, charge)
