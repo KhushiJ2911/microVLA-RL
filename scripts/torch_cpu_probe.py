@@ -1,7 +1,7 @@
-"""Compare CPU dispatch pins on the first 16 v1-euler-100 smoke audit decisions.
+"""Locate CPU divergence on the first 16 v1-euler-100 smoke audit decisions.
 
 Use the smoke environment (MICROVLA_ROOT, V1, DEMOS) from the project root.
-    "$PY" -m scripts.torch_cpu_probe --spend-cap "$CAP" --out runs/torch-cpu-probe.json
+    "$PY" -m scripts.torch_cpu_probe --spend-cap "$CAP" --out runs/torch-cpu-probe-s4d.json
 """
 import argparse
 from collections import Counter, defaultdict
@@ -53,26 +53,92 @@ def expected_rows(episodes, config):
     return rows
 
 
-def variant_summary(workers, i):
-    # A class is one ordered vector of 16 x 3 digests. Keep flags and roles
-    # out of the class key so agreement across hardware is observable.
+def signature(sample, fields):
+    digest = sha256()
+    for row in sample["rows"]:
+        for key in fields:
+            digest.update(bytes.fromhex(row["sha256"][key]))
+    return digest.hexdigest()
+
+
+def baseline_groups(workers):
+    # Preserve the original probe's 16 x 3 signature. Follow the same hosts even
+    # if a pin changes their outputs, or the two groups converge downstream.
+    signatures = [signature(w["variants"][0], FIELDS) for w in workers]
+    cpu = Counter(key for w, key in zip(workers, signatures) if w["role"] == "collector")
+    majority, count = cpu.most_common(1)[0]
+    labels = {}
+    if count * 2 > sum(cpu.values()):
+        labels[majority] = "A"
+        others = set(signatures) - {majority}
+        if len(others) == 1:
+            labels[others.pop()] = "B"
+    return [labels.get(key, "unclassified") for key in signatures]
+
+
+def first_divergence(workers, i, groups):
+    if "B" not in groups:
+        return None
+    samples = [w["variants"][i] for w in workers]
+    # Stage takes precedence over audit rank. A later row can expose an earlier operation.
+    for position, stage in enumerate(samples[0]["stage_metadata"]):
+        for rank, row in enumerate(samples[0]["rows"]):
+            hashes = [s["rows"][rank]["stages"][position][1] for s in samples]
+            if len(set(hashes)) > 1:
+                by_group = defaultdict(Counter)
+                for group, digest in zip(groups, hashes):
+                    by_group[group][digest] += 1
+                # A shared set of outcomes is variation within both groups.
+                # A partial overlap can occur when only some B hosts join A.
+                a, b = by_group["A"].keys(), by_group["B"].keys()
+                if a == b:
+                    continue
+                return dict(stage, position=position, audit_rank=rank, index=row["index"],
+                            hashes_by_baseline_class=by_group, separates_classes=a.isdisjoint(b))
+    return None
+
+
+def class_summary(workers, i, groups, fields):
     by_flags = defaultdict(Counter)
     by_role = defaultdict(Counter)
-    capabilities = Counter()
-    for worker in workers:
+    by_group = defaultdict(Counter)
+    a_collectors = set()
+    for worker, group in zip(workers, groups, strict=True):
         sample = worker["variants"][i]
-        capabilities[sample["runtime"]["cpu_capability"]] += 1
-        digest = sha256()
-        for row in sample["rows"]:
-            for key in FIELDS:
-                digest.update(bytes.fromhex(row["sha256"][key]))
-        signature = digest.hexdigest()
-        by_flags[sample["host_cpu"]["flags_sha256"]][signature] += 1
-        by_role[worker["role"]][signature] += 1
+        key = signature(sample, fields)
+        by_flags[sample["host_cpu"]["flags_sha256"]][key] += 1
+        by_role[worker["role"]][key] += 1
+        by_group[group][key] += 1
+        if group == "A" and worker["role"] == "collector":
+            a_collectors.add(key)
     cpu, l4 = by_role["collector"], by_role["l4"]
+    return dict(distinct_hash_classes=len(cpu.keys() | l4.keys()), classes_by_flags=by_flags,
+                classes_by_role=by_role, classes_by_baseline_class=by_group,
+                l4_joins_class_a=l4.keys() == a_collectors if len(a_collectors) == 1 else None,
+                l4_joins_single_class=len(cpu) == 1 and cpu.keys() == l4.keys())
+
+
+def variant_summary(workers, i, groups):
+    capabilities = Counter(w["variants"][i]["runtime"]["cpu_capability"] for w in workers)
     return dict(variant=i, env=workers[0]["variants"][i]["runtime"]["env"], mkldnn=VARIANTS[i][1],
-                cpu_capabilities=capabilities, distinct_hash_classes=len(cpu.keys() | l4.keys()), classes_by_flags=by_flags,
-                classes_by_role=by_role, l4_joins_single_class=len(cpu) == 1 and cpu.keys() == l4.keys())
+                cpu_capabilities=capabilities, first_divergence=first_divergence(workers, i, groups),
+                final_commands=class_summary(workers, i, groups, ("commands",)),
+                **class_summary(workers, i, groups, FIELDS))
+
+
+def stage_order(metadata):
+    from core.stage2_euler_data import OBS
+
+    names = [stage["name"] for stage in metadata]
+    inputs = [f"{prefix}.{key}" for prefix in ("raw", "collated") for key in OBS]
+    modules = metadata[len(inputs):-len(FIELDS)]
+    if (names[:len(inputs)] != inputs or names[-len(FIELDS):] != list(FIELDS)
+            or len(set(names)) != len(names) or not all(stage["dtype"] for stage in metadata)
+            or not all(stage["module_type"] and stage["module_name"] for stage in modules)
+            or not all(any(stage["module_name"].startswith(prefix) for stage in modules)
+                       for prefix in ("vision.blocks.", "layers."))):
+        raise ValueError("Invalid Torch probe stage metadata")
+    return names
 
 
 def summarize(workers, expected, source):
@@ -87,6 +153,7 @@ def summarize(workers, expected, source):
     baseline = workers[0]["variants"][0]
     if not baseline.get("torch_config") or not baseline["runtime"]["torch"]:
         raise ValueError("Missing Torch build configuration")
+    names = stage_order(baseline["stage_metadata"])
     pins = dict(STAGE2_CPU_ENV, NPY_DISABLE_CPU_FEATURES=baseline["runtime"]["env"]["NPY_DISABLE_CPU_FEATURES"])
     restarts = Counter()
     for worker in workers:
@@ -107,18 +174,23 @@ def summarize(workers, expected, source):
                     or runtime["env"] != pins | overrides or runtime["mkldnn"] is not mkldnn
                     or runtime["threads"] != 2 or runtime["precision"] != "highest"
                     or runtime["torch"] != baseline["runtime"]["torch"] or not runtime["cpu_capability"]
-                    or len(sample["rows"]) != K):
+                    or sample["stage_metadata"] != baseline["stage_metadata"] or len(sample["rows"]) != K):
                 raise ValueError(f"Inconsistent Torch probe {role} {worker['index']}, variant {i}")
             for row, identity in zip(sample["rows"], expected, strict=True):
-                hashes = row["sha256"]
+                stages = row["stages"]
                 if (any(row[key] != value for key, value in identity.items())
-                        or hashes.keys() != set(FIELDS) or not all(is_digest(value) for value in hashes.values())):
+                        or [name for name, _ in stages] != names
+                        or not all(is_digest(value) for _, value in stages)
+                        or row["sha256"] != dict(stages[-len(FIELDS):])):
                     raise ValueError(f"Invalid Torch replay row for {role} {worker['index']}, variant {i}")
 
-    variants = [variant_summary(workers, i) for i in range(len(VARIANTS))]
+    groups = baseline_groups(workers)
+    variants = [variant_summary(workers, i, groups) for i in range(len(VARIANTS))]
     warnings = []
     if variants[0]["distinct_hash_classes"] == 1:
         warnings.append("Baseline did not reproduce the split. Agreement is inconclusive.")
+    elif "B" not in groups:
+        warnings.append("Baseline lacks a unique collector majority and second class. Cannot compare A and B.")
     if len({"avx512f" in w["variants"][0]["host_cpu"]["flags"] for w in workers}) < 2:
         warnings.append("Only one AVX-512 availability tier was sampled.")
     for variant in variants:
@@ -126,6 +198,7 @@ def summarize(workers, expected, source):
         if set(variant["cpu_capabilities"]) != {requested}:
             warnings.append(f"Variant {variant['variant']} reported a CPU capability other than {requested}.")
     return dict(variants=variants, workers=workers, audit=expected, hash_order=FIELDS,
+                baseline_class_counts=Counter(groups), stage_metadata=baseline["stage_metadata"],
                 restarts=restarts, warnings=warnings)
 
 
@@ -167,6 +240,10 @@ def main():
             workers = list(responses)
             workers.extend(call.get() for call in fits)
         report = summarize(workers, expected, source)
+        # All workers and variants use the same validated metadata. Store it once.
+        for worker in workers:
+            for sample in worker["variants"]:
+                del sample["stage_metadata"]
         report["torch_config"] = report["workers"][0]["variants"][0].pop("torch_config")
         rates = {"collector": config.hourly_cost / 3600, "l4": RATE}
         cost = sum(fit_charge_seconds(w, w["seconds"], TIMEOUT + STARTUP_ALLOWANCE) * rates[w["role"]]
@@ -175,12 +252,19 @@ def main():
                       recording_sha256=inputs["recording"]["recording_sha256"], timeout=TIMEOUT,
                       restart_limits=RESTARTS, reserved_usd=estimate, estimated_worker_usd=cost)
         with atomic_write(args.out, "w", overwrite=False) as output:
-            json.dump(report, output, allow_nan=False, sort_keys=True, indent=2)
+            json.dump(report, output, allow_nan=False, sort_keys=True, separators=(",", ":"))
             output.write("\n")
         receipt.succeeded(cost)
     for variant in report["variants"]:
-        print(f"Variant {variant['variant']}: {variant['distinct_hash_classes']} classes, "
-              f"L4 joins single class: {variant['l4_joins_single_class']}")
+        first = variant["first_divergence"]
+        location = "none observed" if "B" in report["baseline_class_counts"] else "inconclusive"
+        if first:
+            location = f"{first['name']} ({first['module_type'] or first['dtype']}), row {first['index']}"
+            if not first["separates_classes"]:
+                location += " (partial overlap)"
+        final = variant["final_commands"]
+        print(f"Variant {variant['variant']}: first A/B divergence: {location}, "
+              f"{final['distinct_hash_classes']} command classes, L4 joins A: {final['l4_joins_class_a']}")
     for warning in report["warnings"]:
         print(warning)
     print(f"Wrote {args.out} ({app_id})")
