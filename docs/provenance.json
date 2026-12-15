@@ -339,8 +339,8 @@
       "source": "phase2-stage2:experiments/05_comparison/PLAN.md",
       "bytes": 65065,
       "source_sha256": "40c65cfd7ad2ecb2c207c5579195349ada08a8c65349c5a859823c5561180f79",
-      "packaged_sha256": "f68d072e0e5fcb0921e8f42cab7b80899b1c3d1b4575638555b020e7107d62a4",
-      "editorial_change": "Workflow attribution removed; experimental settings and measurements retained."
+      "packaged_sha256": "4bcce744b59794eba41c7df971bed4ee3338828185366d8d60d79e627460e5e6",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "experiments/05_comparison/analysis.py",
@@ -592,7 +592,8 @@
       "source": "phase2-stage2:infra/modal_tests.py",
       "bytes": 12009,
       "source_sha256": "fe54dd36303b62a7a58d86ca4b9fbd9f3ea5edb04c17e0977cd37bd201ef598f",
-      "packaged_sha256": "fe54dd36303b62a7a58d86ca4b9fbd9f3ea5edb04c17e0977cd37bd201ef598f"
+      "packaged_sha256": "207b859506e39bededa0fc649a7d52ec1ae4fae338ddbaa9d488b52391707e23",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "infra/modal_torch_cpu_probe.py",
@@ -778,8 +779,8 @@
       "source": "phase2-stage2:notes/research_log.md",
       "bytes": 78589,
       "source_sha256": "0742f23d4084f266688f195375046af8eb6b3c6ca5b80f335266db06e70f7152",
-      "packaged_sha256": "51b464e6359f619c55007008edea148561f12bb629b81ba9226688978d4f8f6f",
-      "editorial_change": "Workflow attribution removed; experimental settings and measurements retained."
+      "packaged_sha256": "1f09e3f1cbd9bc66f3615e23b2041de8ad318c7b3b422c4429fa5e41c049fcde",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "pyproject.toml",
@@ -1080,28 +1081,32 @@
       "source": "phase2-stage2:runs/stage2/practice-smoke/summary.json",
       "bytes": 61312,
       "source_sha256": "a641c7872920334d4421b6703d955ae8caa5f36e91eb45973dd93f978982857a",
-      "packaged_sha256": "a641c7872920334d4421b6703d955ae8caa5f36e91eb45973dd93f978982857a"
+      "packaged_sha256": "e03f8a98dcc28919fcee8ada848cb0fa76cbe759c40f207ec3f2bf12e7b3c468",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "experiments/05_comparison/evidence/stage2/zero-parity/summary.json",
       "source": "phase2-stage2:runs/stage2/zero-parity/summary.json",
       "bytes": 59409,
       "source_sha256": "2edaa8aa4a988d17915aff093564225a071b4fd7d87ce060abf67f54065c6d35",
-      "packaged_sha256": "2edaa8aa4a988d17915aff093564225a071b4fd7d87ce060abf67f54065c6d35"
+      "packaged_sha256": "ccfc85361da48d2e53a92a13640f46ab78fd0931be765a6768c077e666b5b4f6",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "experiments/05_comparison/evidence/stage2/sampler-parity/summary.json",
       "source": "phase2-stage2:runs/stage2/sampler-parity/summary.json",
       "bytes": 9267,
       "source_sha256": "1491fd4f8e94e284959675a4c4a97575195f0cc15a00fb12382a5b9b106c4f19",
-      "packaged_sha256": "1491fd4f8e94e284959675a4c4a97575195f0cc15a00fb12382a5b9b106c4f19"
+      "packaged_sha256": "f946f4cacea580a805cb1ae4dfe15ca64076a23efd38ff409f805d9068c78478",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "experiments/05_comparison/evidence/stage2/failure.json",
       "source": "phase2-stage2:runs/stage2/failure.json",
       "bytes": 576813,
       "source_sha256": "e145577a09b1f3cfe3e53b1f94e2a4046ed881dd5473205c7bc2ae62d7906759",
-      "packaged_sha256": "e145577a09b1f3cfe3e53b1f94e2a4046ed881dd5473205c7bc2ae62d7906759"
+      "packaged_sha256": "bb6785727396d683773cbe7c0503904e5cf70dcbd38ea256718cee8c6eb6ea11",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "experiments/05_comparison/evidence/stage2-probe/summary-resumed.json",
@@ -1129,14 +1134,16 @@
       "source": "phase2-stage2:runs/probe-1213/A.json",
       "bytes": 5537,
       "source_sha256": "65fe1a52acc1b9a625e6b16613f3be23583aa7a2323aa76d04f9e73840956b42",
-      "packaged_sha256": "65fe1a52acc1b9a625e6b16613f3be23583aa7a2323aa76d04f9e73840956b42"
+      "packaged_sha256": "23a32bbdd0d0c55bd0360748e2da9cc7583d1b6e3ba6292da38836448cd60567",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "experiments/05_comparison/evidence/probe-1213/B.json",
       "source": "phase2-stage2:runs/probe-1213/B.json",
       "bytes": 16668,
       "source_sha256": "2d6172e4843b8c2dcbd01d710e6166a7093cc862ef42d788713f28f5c8ba1c52",
-      "packaged_sha256": "2d6172e4843b8c2dcbd01d710e6166a7093cc862ef42d788713f28f5c8ba1c52"
+      "packaged_sha256": "57c528c87e352d87f30251b02e5e9213c4837019f11cee0fb113dae7b9598d1c",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "experiments/05_comparison/evidence/stage2/fits/dsrl-100-1e-05/round-0/training.json",
@@ -1353,43 +1360,49 @@
       "source": "phase2-comparison:runs/stage1/pilot-practice/summary.json",
       "bytes": 179475,
       "source_sha256": "8b94c2371fcbfdd6d79703009e14b10cbeeda72bef08a92f0ab624b3db4283e8",
-      "packaged_sha256": "8b94c2371fcbfdd6d79703009e14b10cbeeda72bef08a92f0ab624b3db4283e8"
+      "packaged_sha256": "19c0f66f11d1998e39e37bf2bc9c32c64333d7460d80bf8f7ef93a5ecacb9c8c",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "experiments/05_comparison/evidence/stage1/pilot-recap-dense-1e-4/training.json",
       "source": "phase2-comparison:runs/stage1/pilot-recap-dense-1e-4/training.json",
       "bytes": 235369,
       "source_sha256": "1e75f03aa4896b93408fbf8823ba9a1bb73d6670317bda1cd90f0e551c9d89db",
-      "packaged_sha256": "1e75f03aa4896b93408fbf8823ba9a1bb73d6670317bda1cd90f0e551c9d89db"
+      "packaged_sha256": "73b6eaa7987643eb679dc76ee55d7f29b9ec478c847ff3a40afe1bbd68039a9f",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "scripts/diagnostics/probe_diagnostic.py",
       "source": "phase2-stage2:notes/briefs/probe_diagnostic.py",
       "bytes": 33105,
       "source_sha256": "2bb26c754c057fbb0fb4e9a0859582250a2b6f7f7dd9232692eb20f2f99995a8",
-      "packaged_sha256": "2bb26c754c057fbb0fb4e9a0859582250a2b6f7f7dd9232692eb20f2f99995a8"
+      "packaged_sha256": "8771642fee7e8d6a0e3559a94392dd536ec9e6857baaa730bc0fb3eaa299fb84",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "scripts/diagnostics/probe_sft.py",
       "source": "phase2-stage2:notes/briefs/probe_sft.py",
       "bytes": 19147,
       "source_sha256": "de0fb63c3a42c05b79442e226a48555bb63cce8e6e476ebd28f8a19f7a427a97",
-      "packaged_sha256": "de0fb63c3a42c05b79442e226a48555bb63cce8e6e476ebd28f8a19f7a427a97"
+      "packaged_sha256": "a75ce0f3b0c675af55c077dec407d0c2f44f1cc5d0b0e8467bd1c07bab8d9043",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "scripts/diagnostics/probe_transfer.py",
       "source": "phase2-stage2:notes/briefs/probe_transfer.py",
       "bytes": 16259,
       "source_sha256": "2e07bc20ead656578fc8a99f59c618960905e3587229e1cd681116b3963c6979",
-      "packaged_sha256": "2e07bc20ead656578fc8a99f59c618960905e3587229e1cd681116b3963c6979"
+      "packaged_sha256": "fd9493370332231b0771461d0713da787dc1253fa14e159f592e5c59d3c06e7c",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     },
     {
       "path": "scripts/diagnostics/probe_transfer_resume.py",
       "source": "phase2-stage2:notes/briefs/probe_transfer_resume.py",
       "bytes": 11827,
       "source_sha256": "095f488e20196565adf0ae1e075f8bb6d7ec9362c76af6ed26c934b4f1880e9a",
-      "packaged_sha256": "095f488e20196565adf0ae1e075f8bb6d7ec9362c76af6ed26c934b4f1880e9a"
+      "packaged_sha256": "310c7c51dd4485773f18a549198dd978ed8404af28231f18a75ab9aa86e20989",
+      "editorial_change": "Normalized diagnostic labels, paths or metadata."
     }
   ],
-  "presentation_note": "Documentation was edited for presentation. Historical result receipts, scientific measurements, and registered lock bytes remain unchanged."
+  "presentation_note": "Public paths and run labels have been normalized. Source hashes describe the original archive. Packaged hashes verify public files. Historical seals refer to the original records."
 }
