@@ -1,0 +1,387 @@
+{
+  "arm_labels": {
+    "v1-euler": "v1-euler",
+    "v1-flow-sde": "v1-flow-sde"
+  },
+  "arms": {
+    "v1-euler": {
+      "episodes": 200,
+      "modal_cost": 0.3017803903774053,
+      "rate": 0.695,
+      "successes": 139,
+      "wilson95": [
+        0.6280144790202163,
+        0.7546358436926496
+      ]
+    },
+    "v1-flow-sde": {
+      "episodes": 200,
+      "modal_cost": 0.3017803903774053,
+      "rate": 0.72,
+      "successes": 144,
+      "wilson95": [
+        0.6540769541334929,
+        0.7776311022605097
+      ]
+    }
+  },
+  "checkpoints": [
+    {
+      "arm": "v1-euler",
+      "sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+      "spec": "tiny:/workspace/Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt"
+    },
+    {
+      "arm": "v1-flow-sde",
+      "sampler": "flow-sde",
+      "sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+      "spec": "tiny:/workspace/Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt"
+    }
+  ],
+  "co_located_jobs": 200,
+  "deployment": {
+    "v1-euler": {
+      "allocated_worker_seconds": 11223.432130313777,
+      "edit_wins": 0,
+      "editor_calls": 0,
+      "expert_calls": 56960,
+      "mean_episode_wall_s": 40.439651551375,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.22764894300000194,
+      "p95_decision_s": 0.2872476267499984,
+      "prefix_passes": 5696,
+      "q_scores": 0
+    },
+    "v1-flow-sde": {
+      "allocated_worker_seconds": 4013.726430116223,
+      "edit_wins": 0,
+      "editor_calls": 0,
+      "expert_calls": 56520,
+      "mean_episode_wall_s": 18.491238056330005,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.22907494749999557,
+      "p95_decision_s": 0.28933848254999717,
+      "prefix_passes": 5652,
+      "q_scores": 0
+    }
+  },
+  "gates": {
+    "sampler": {
+      "complete_pairs": 200,
+      "euler_minus_flow_sde": -0.025,
+      "passed": true,
+      "table": {
+        "both_fail": 46,
+        "both_succeed": 129,
+        "only_a": 10,
+        "only_b": 15
+      }
+    }
+  },
+  "lock_sha256": "c132de0141c1d54a8c1547a71263409304d7868b26cbb39b3c966e241656d797",
+  "modal_cost": 0.6035607807548106,
+  "paired": {
+    "v1-euler vs v1-flow-sde": {
+      "arm_a": "v1-euler",
+      "arm_b": "v1-flow-sde",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.42435622215270996,
+      "paired_normal95": [
+        -0.07400000000000001,
+        0.024
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 8,
+          "both_succeed": 8,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 4,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 11,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 9,
+          "only_a": 2,
+          "only_b": 5
+        }
+      },
+      "rate_difference_a_minus_b": -0.025,
+      "table": {
+        "both_fail": 46,
+        "both_succeed": 129,
+        "only_a": 10,
+        "only_b": 15
+      }
+    }
+  },
+  "per_task": {
+    "0": {
+      "task_text": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+      "v1-euler": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "v1-flow-sde": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      }
+    },
+    "1": {
+      "task_text": "pick up the black bowl next to the ramekin and place it on the plate",
+      "v1-euler": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "v1-flow-sde": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      }
+    },
+    "2": {
+      "task_text": "pick up the black bowl from table center and place it on the plate",
+      "v1-euler": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "v1-flow-sde": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      }
+    },
+    "3": {
+      "task_text": "pick up the black bowl on the cookie box and place it on the plate",
+      "v1-euler": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "v1-flow-sde": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      }
+    },
+    "4": {
+      "task_text": "pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate",
+      "v1-euler": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      },
+      "v1-flow-sde": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      }
+    },
+    "5": {
+      "task_text": "pick up the black bowl on the ramekin and place it on the plate",
+      "v1-euler": {
+        "episodes": 20,
+        "successes": 6,
+        "wilson95": [
+          0.1454772448676043,
+          0.5189728183535235
+        ]
+      },
+      "v1-flow-sde": {
+        "episodes": 20,
+        "successes": 4,
+        "wilson95": [
+          0.08065766257979806,
+          0.41601743225189364
+        ]
+      }
+    },
+    "6": {
+      "task_text": "pick up the black bowl next to the cookie box and place it on the plate",
+      "v1-euler": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "v1-flow-sde": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      }
+    },
+    "7": {
+      "task_text": "pick up the black bowl on the stove and place it on the plate",
+      "v1-euler": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "v1-flow-sde": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      }
+    },
+    "8": {
+      "task_text": "pick up the black bowl next to the plate and place it on the plate",
+      "v1-euler": {
+        "episodes": 20,
+        "successes": 12,
+        "wilson95": [
+          0.3865815007622531,
+          0.781193467627183
+        ]
+      },
+      "v1-flow-sde": {
+        "episodes": 20,
+        "successes": 12,
+        "wilson95": [
+          0.3865815007622531,
+          0.781193467627183
+        ]
+      }
+    },
+    "9": {
+      "task_text": "pick up the black bowl on the wooden cabinet and place it on the plate",
+      "v1-euler": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "v1-flow-sde": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      }
+    }
+  },
+  "planned_starts": 200,
+  "results_sha256": "204590b940603afb0efc36eb99f5b04e77df313012027d7f455b9a5492666635",
+  "run_id": "0de972aa933a842f587304aec0fb08215c235b32adf6161097e50655c95597d4",
+  "settled_jobs_checked": 0,
+  "settled_mismatches": 0,
+  "sha256": "a8dd5878d13c9b9199d78571ea04d64d5464e50fb4d147a78bf188cae5ed7372",
+  "valid_starts": 200,
+  "voided_by_task": {
+    "0": 0,
+    "1": 0,
+    "2": 0,
+    "3": 0,
+    "4": 0,
+    "5": 0,
+    "6": 0,
+    "7": 0,
+    "8": 0,
+    "9": 0
+  },
+  "voided_starts": 0,
+  "worker": {
+    "cpu": 2.0,
+    "gpu": null,
+    "lp_threads": null,
+    "memory": 6144,
+    "mujoco_gl": "egl",
+    "num_envs": 1,
+    "render_on_demand": true
+  },
+  "worker_source_sha256": "a8d2f96ff8305c029d7695a8aae89ed8b0b9429ba409e8f4d060fc6b943c475d"
+}

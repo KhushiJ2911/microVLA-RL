@@ -1,0 +1,2633 @@
+{
+  "arm_labels": {
+    "dsrl-100-1e-05": "DSRL, fixed-variance noise PPO pilot 1e-05",
+    "expo-100-1e-06": "EXPO (frozen base) pilot 1e-06",
+    "expo-ft-100-1e-06": "EXPO-FT pilot 1e-06",
+    "grpo-100-1e-06": "grpo-100-1e-06",
+    "ppo-100-1e-06": "ppo-100-1e-06",
+    "ppo-dense-100-1e-06": "ppo-dense-100-1e-06",
+    "v1": "v1"
+  },
+  "arms": {
+    "dsrl-100-1e-05": {
+      "episodes": 200,
+      "modal_cost": 0.1847070572237239,
+      "rate": 0.7,
+      "successes": 140,
+      "wilson95": [
+        0.6332093162728074,
+        0.7592525531762859
+      ]
+    },
+    "expo-100-1e-06": {
+      "episodes": 200,
+      "modal_cost": 0.1847070572237239,
+      "rate": 0.705,
+      "successes": 141,
+      "wilson95": [
+        0.6384128547538122,
+        0.7638605614315084
+      ]
+    },
+    "expo-ft-100-1e-06": {
+      "episodes": 200,
+      "modal_cost": 0.1847070572237239,
+      "rate": 0.7,
+      "successes": 140,
+      "wilson95": [
+        0.6332093162728074,
+        0.7592525531762859
+      ]
+    },
+    "grpo-100-1e-06": {
+      "episodes": 200,
+      "modal_cost": 0.1847070572237239,
+      "rate": 0.715,
+      "successes": 143,
+      "wilson95": [
+        0.6488465397039482,
+        0.7730499699538271
+      ]
+    },
+    "ppo-100-1e-06": {
+      "episodes": 200,
+      "modal_cost": 0.1847070572237239,
+      "rate": 0.7,
+      "successes": 140,
+      "wilson95": [
+        0.6332093162728074,
+        0.7592525531762859
+      ]
+    },
+    "ppo-dense-100-1e-06": {
+      "episodes": 200,
+      "modal_cost": 0.1847070572237239,
+      "rate": 0.72,
+      "successes": 144,
+      "wilson95": [
+        0.6540769541334929,
+        0.7776311022605097
+      ]
+    },
+    "v1": {
+      "episodes": 200,
+      "modal_cost": 0.1847070572237239,
+      "rate": 0.705,
+      "successes": 141,
+      "wilson95": [
+        0.6384128547538122,
+        0.7638605614315084
+      ]
+    }
+  },
+  "checkpoints": [
+    {
+      "arm": "v1",
+      "sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+      "spec": "tiny:/workspace/Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt"
+    },
+    {
+      "arm": "grpo-100-1e-06",
+      "gpu_seconds": {
+        "round1": 1273.243422557,
+        "round2": 978.41952508,
+        "total": 2251.662947637
+      },
+      "method": "grpo",
+      "sha256": "28719878463faaddc4bbbc0fa36d584aff66bb65f3238c1a8c9009fe5d28fa38",
+      "spec": "tiny:/workspace/microVLA-RL-stage2/runs/stage2/fits/grpo-100-1e-06/round-2/latest.pt",
+      "training_sha256": "2e327928a22d2c9a3d8ef0fc8e7a5fd039177bd0267164a08014405c1fb5f184",
+      "worker_entries": {
+        "round1": 1,
+        "round2": 1
+      }
+    },
+    {
+      "arm": "ppo-100-1e-06",
+      "gpu_seconds": {
+        "round1": 1169.829424878,
+        "round2": 1144.3493286140001,
+        "total": 2314.1787534920004
+      },
+      "method": "ppo",
+      "sha256": "26c4e2ef5e69d845113bd500d5c3fd7829ffe4cc07e9dc2b87e7c84342c7a845",
+      "spec": "tiny:/workspace/microVLA-RL-stage2/runs/stage2/fits/ppo-100-1e-06/round-2/latest.pt",
+      "training_sha256": "0fdee1c0ebb31a5dd39351d6c5a6d18f456069aab6d07c824f2fd2f781a8d38b",
+      "worker_entries": {
+        "round1": 1,
+        "round2": 1
+      }
+    },
+    {
+      "arm": "ppo-dense-100-1e-06",
+      "gpu_seconds": {
+        "round1": 1172.788923574,
+        "round2": 1042.016443191,
+        "total": 2214.805366765
+      },
+      "method": "ppo-dense",
+      "sha256": "407983922d04db451847b6937f47a34124dc00eee4b6f05850e11ac6de28d360",
+      "spec": "tiny:/workspace/microVLA-RL-stage2/runs/stage2/fits/ppo-dense-100-1e-06/round-2/latest.pt",
+      "training_sha256": "6f448a31f08d3103015c2f5acb71f6e01ce6c53ff6e6752abc6440475172d7ca",
+      "worker_entries": {
+        "round1": 1,
+        "round2": 1
+      }
+    },
+    {
+      "arm": "dsrl-100-1e-05",
+      "bundle_components": {
+        "actor": "e27a3b9718fe7cffd9104e66f922cb15d3e164ca60ee05cbb9050361d3155ee4",
+        "base": "87da0fdd5d84ac8740d14f556bb18d5711838f5ad1191d53c8f4f0946821ab0a"
+      },
+      "gpu_seconds": {
+        "round1": 929.56820027,
+        "round2": 759.0580731949999,
+        "total": 1688.626273465
+      },
+      "method": "dsrl",
+      "sha256": "d372472cc9277c7ca892829472ca80054ef888261ccb42d5848a8a2f9c4d14d7",
+      "spec": "stage2-euler:/workspace/microVLA-RL-stage2/runs/stage2/fits/dsrl-100-1e-05/round-2/latest.pt",
+      "training_sha256": "f9c83fac14854084952ee14a9dd116cf8bea1c4a20ad64461988923f5c99b926",
+      "worker_entries": {
+        "round1": 1,
+        "round2": 1
+      }
+    },
+    {
+      "arm": "expo-100-1e-06",
+      "bundle_components": {
+        "actor": "4a95dbd8c6986e791e65290beec07ccdbcfe353b595c4fcd98a99b2e414223ce",
+        "base": "87da0fdd5d84ac8740d14f556bb18d5711838f5ad1191d53c8f4f0946821ab0a",
+        "target_q": "cd932a833bf5020d3d7169d8c653838d56ef5be08308db9c6ee1094a6a180298",
+        "twin_q": "4fc3ad87d9c3aabd931751d2f262fabdfe7391e65ef9dfe3762a89298bb25180"
+      },
+      "gpu_seconds": {
+        "round1": 770.840515908,
+        "round2": 770.1971220749999,
+        "total": 1541.037637983
+      },
+      "method": "expo",
+      "sha256": "fd2164ffd92a6e05479ab349c6f4c982dd670e24739017038a8a6599c629fc00",
+      "spec": "stage2-euler:/workspace/microVLA-RL-stage2/runs/stage2/fits/expo-100-1e-06/round-2/latest.pt",
+      "training_sha256": "1dd742dee6536be17bb31e09baaf886e9dbedcaad10f27604222eee54e214ac0",
+      "worker_entries": {
+        "round1": 1,
+        "round2": 1
+      }
+    },
+    {
+      "arm": "expo-ft-100-1e-06",
+      "bundle_components": {
+        "actor": "b5b1b0b768b468a2e9fb80eb4e3476715e01ea8233392328324cd079e8777d4b",
+        "base": "4131ea93b9e678c9dca4bee279cbfa156acd42a1e2b732b119bd1eb5a53161f9",
+        "target_q": "80ae88940b948b8b8f41c2e8e3f2c0871fc7bfcd18114ff76f6cc3bc38a9d91c",
+        "twin_q": "671ab7f101a0496fb7f3e068760c7f5226ca2d364542dbc94b213d8d6be9296a"
+      },
+      "gpu_seconds": {
+        "round1": 966.115464061,
+        "round2": 832.903031404,
+        "total": 1799.018495465
+      },
+      "method": "expo-ft",
+      "sha256": "9d7b20eb483e4465bf5eabd4a8764ea561e0f7717dc59360ae4a00dcd5fcbc84",
+      "spec": "stage2-euler:/workspace/microVLA-RL-stage2/runs/stage2/fits/expo-ft-100-1e-06/round-2/latest.pt",
+      "training_sha256": "f294c947c6b5e694c37b7e04d5e356f3a344d610264ab445a09e84f0d5aa5579",
+      "worker_entries": {
+        "round1": 1,
+        "round2": 1
+      }
+    }
+  ],
+  "co_located_jobs": 200,
+  "deployment": {
+    "DSRL, fixed-variance noise PPO pilot 1e-05": {
+      "allocated_worker_seconds": 3687.06303655548,
+      "edit_wins": 0,
+      "editor_calls": 0,
+      "expert_calls": 56940,
+      "mean_episode_wall_s": 17.752703688745,
+      "noise_head_calls": 5694,
+      "p50_decision_s": 0.2229925739999956,
+      "p95_decision_s": 0.26887163394999325,
+      "prefix_passes": 5694,
+      "q_scores": 0
+    },
+    "EXPO (frozen base) pilot 1e-06": {
+      "allocated_worker_seconds": 3686.1086020523585,
+      "edit_wins": 2864,
+      "editor_calls": 5723,
+      "expert_calls": 57230,
+      "mean_episode_wall_s": 17.751148140255,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.22248234700001035,
+      "p95_decision_s": 0.26362610869999786,
+      "prefix_passes": 5723,
+      "q_scores": 22892
+    },
+    "EXPO-FT pilot 1e-06": {
+      "allocated_worker_seconds": 3714.4513293073705,
+      "edit_wins": 2887,
+      "editor_calls": 5746,
+      "expert_calls": 57460,
+      "mean_episode_wall_s": 17.86314496074,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.2224414519999982,
+      "p95_decision_s": 0.26968981674999526,
+      "prefix_passes": 5746,
+      "q_scores": 22984
+    },
+    "grpo-100-1e-06": {
+      "allocated_worker_seconds": 3709.449222040146,
+      "edit_wins": 0,
+      "editor_calls": 0,
+      "expert_calls": 56080,
+      "mean_episode_wall_s": 17.844452326105003,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.2227365524999989,
+      "p95_decision_s": 0.26723393604999474,
+      "prefix_passes": 5608,
+      "q_scores": 0
+    },
+    "ppo-100-1e-06": {
+      "allocated_worker_seconds": 3714.6665385240062,
+      "edit_wins": 0,
+      "editor_calls": 0,
+      "expert_calls": 57450,
+      "mean_episode_wall_s": 17.9217847754,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.2211071039999979,
+      "p95_decision_s": 0.2672839372000027,
+      "prefix_passes": 5745,
+      "q_scores": 0
+    },
+    "ppo-dense-100-1e-06": {
+      "allocated_worker_seconds": 3671.1473436291362,
+      "edit_wins": 0,
+      "editor_calls": 0,
+      "expert_calls": 56880,
+      "mean_episode_wall_s": 17.714201463185,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.22079521549999725,
+      "p95_decision_s": 0.2658760236499937,
+      "prefix_passes": 5688,
+      "q_scores": 0
+    },
+    "v1": {
+      "allocated_worker_seconds": 10458.192764061503,
+      "edit_wins": 0,
+      "editor_calls": 0,
+      "expert_calls": 56610,
+      "mean_episode_wall_s": 38.905498204355,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.22378745200000338,
+      "p95_decision_s": 0.26860307800000527,
+      "prefix_passes": 5661,
+      "q_scores": 0
+    }
+  },
+  "gates": {
+    "dsrl-100-1e-05": {
+      "passed": true,
+      "starts": 200,
+      "successes": 140,
+      "v1_successes": 141
+    },
+    "expo-100-1e-06": {
+      "passed": true,
+      "starts": 200,
+      "successes": 141,
+      "v1_successes": 141
+    },
+    "expo-ft-100-1e-06": {
+      "passed": true,
+      "starts": 200,
+      "successes": 140,
+      "v1_successes": 141
+    },
+    "grpo-100-1e-06": {
+      "passed": true,
+      "starts": 200,
+      "successes": 143,
+      "v1_successes": 141
+    },
+    "ppo-100-1e-06": {
+      "passed": true,
+      "starts": 200,
+      "successes": 140,
+      "v1_successes": 141
+    },
+    "ppo-dense-100-1e-06": {
+      "passed": true,
+      "starts": 200,
+      "successes": 144,
+      "v1_successes": 141
+    }
+  },
+  "lock_sha256": "c132de0141c1d54a8c1547a71263409304d7868b26cbb39b3c966e241656d797",
+  "modal_cost": 1.2929494005660673,
+  "paired": {
+    "dsrl-100-1e-05 vs expo-100-1e-06": {
+      "arm_a": "dsrl-100-1e-05",
+      "arm_b": "expo-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.05969660311170885,
+        0.049696603111708856
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 12,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 9,
+          "both_succeed": 9,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 2,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 3
+        },
+        "8": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 2,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 2,
+          "both_succeed": 12,
+          "only_a": 2,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": -0.005,
+      "table": {
+        "both_fail": 44,
+        "both_succeed": 125,
+        "only_a": 15,
+        "only_b": 16
+      }
+    },
+    "dsrl-100-1e-05 vs expo-ft-100-1e-06": {
+      "arm_a": "dsrl-100-1e-05",
+      "arm_b": "expo-ft-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.050095787644257,
+        0.050095787644257
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 9,
+          "both_succeed": 8,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 2,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 3
+        },
+        "8": {
+          "both_fail": 4,
+          "both_succeed": 11,
+          "only_a": 1,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 5,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 1
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 47,
+        "both_succeed": 127,
+        "only_a": 13,
+        "only_b": 13
+      }
+    },
+    "expo-100-1e-06 vs expo-ft-100-1e-06": {
+      "arm_a": "expo-100-1e-06",
+      "arm_b": "expo-ft-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.049696603111708856,
+        0.05969660311170885
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 12,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 9,
+          "both_succeed": 8,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 17,
+          "both_succeed": 2,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 2,
+          "both_succeed": 11,
+          "only_a": 3,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 2,
+          "both_succeed": 12,
+          "only_a": 4,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.005,
+      "table": {
+        "both_fail": 44,
+        "both_succeed": 125,
+        "only_a": 16,
+        "only_b": 15
+      }
+    },
+    "grpo-100-1e-06 vs dsrl-100-1e-05": {
+      "arm_a": "grpo-100-1e-06",
+      "arm_b": "dsrl-100-1e-05",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.6776394844055176,
+      "paired_normal95": [
+        -0.03207097388959117,
+        0.062070973889591166
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "4": {
+          "both_fail": 9,
+          "both_succeed": 7,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 3,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 3,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 3,
+          "both_succeed": 11,
+          "only_a": 5,
+          "only_b": 1
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 2,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.015,
+      "table": {
+        "both_fail": 47,
+        "both_succeed": 130,
+        "only_a": 13,
+        "only_b": 10
+      }
+    },
+    "grpo-100-1e-06 vs expo-100-1e-06": {
+      "arm_a": "grpo-100-1e-06",
+      "arm_b": "expo-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.8450189828872681,
+      "paired_normal95": [
+        -0.04007651632688905,
+        0.060076516326889054
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "4": {
+          "both_fail": 10,
+          "both_succeed": 8,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 2,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 2,
+          "both_succeed": 12,
+          "only_a": 4,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 3,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 3
+        }
+      },
+      "rate_difference_a_minus_b": 0.01,
+      "table": {
+        "both_fail": 45,
+        "both_succeed": 129,
+        "only_a": 14,
+        "only_b": 12
+      }
+    },
+    "grpo-100-1e-06 vs expo-ft-100-1e-06": {
+      "arm_a": "grpo-100-1e-06",
+      "arm_b": "expo-ft-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.6776394844055176,
+      "paired_normal95": [
+        -0.03207097388959117,
+        0.062070973889591166
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 10,
+          "both_succeed": 7,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 2,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 2,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.015,
+      "table": {
+        "both_fail": 47,
+        "both_succeed": 130,
+        "only_a": 13,
+        "only_b": 10
+      }
+    },
+    "grpo-100-1e-06 vs ppo-100-1e-06": {
+      "arm_a": "grpo-100-1e-06",
+      "arm_b": "ppo-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.6636238098144531,
+      "paired_normal95": [
+        -0.029973674041420276,
+        0.059973674041420275
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 10,
+          "both_succeed": 6,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 5,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 4,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 2,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.015,
+      "table": {
+        "both_fail": 48,
+        "both_succeed": 131,
+        "only_a": 12,
+        "only_b": 9
+      }
+    },
+    "grpo-100-1e-06 vs ppo-dense-100-1e-06": {
+      "arm_a": "grpo-100-1e-06",
+      "arm_b": "ppo-dense-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.057902487331212935,
+        0.04790248733121294
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 5,
+          "both_succeed": 12,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 8,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 1,
+          "both_succeed": 10,
+          "only_a": 6,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 2,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": -0.005,
+      "table": {
+        "both_fail": 42,
+        "both_succeed": 129,
+        "only_a": 14,
+        "only_b": 15
+      }
+    },
+    "ppo-100-1e-06 vs dsrl-100-1e-05": {
+      "arm_a": "ppo-100-1e-06",
+      "arm_b": "dsrl-100-1e-05",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.048130475933319414,
+        0.048130475933319414
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 10,
+          "both_succeed": 8,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 5,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 10,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 2,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 48,
+        "both_succeed": 128,
+        "only_a": 12,
+        "only_b": 12
+      }
+    },
+    "ppo-100-1e-06 vs expo-100-1e-06": {
+      "arm_a": "ppo-100-1e-06",
+      "arm_b": "expo-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.05969660311170885,
+        0.049696603111708856
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 10,
+          "both_succeed": 8,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 2,
+          "only_a": 5,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 13,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 2,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 1,
+          "both_succeed": 11,
+          "only_a": 3,
+          "only_b": 5
+        }
+      },
+      "rate_difference_a_minus_b": -0.005,
+      "table": {
+        "both_fail": 44,
+        "both_succeed": 125,
+        "only_a": 15,
+        "only_b": 16
+      }
+    },
+    "ppo-100-1e-06 vs expo-ft-100-1e-06": {
+      "arm_a": "ppo-100-1e-06",
+      "arm_b": "expo-ft-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.053811507988159916,
+        0.053811507988159916
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 9,
+          "both_succeed": 6,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 3,
+          "only_a": 4,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 4,
+          "both_succeed": 11,
+          "only_a": 1,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 3,
+          "both_succeed": 11,
+          "only_a": 3,
+          "only_b": 3
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 45,
+        "both_succeed": 125,
+        "only_a": 15,
+        "only_b": 15
+      }
+    },
+    "ppo-100-1e-06 vs ppo-dense-100-1e-06": {
+      "arm_a": "ppo-100-1e-06",
+      "arm_b": "ppo-dense-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.5715881884098053,
+      "paired_normal95": [
+        -0.07191253564201926,
+        0.03191253564201926
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 10,
+          "both_succeed": 7,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 5,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 4,
+          "both_succeed": 9,
+          "only_a": 3,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 2,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": -0.02,
+      "table": {
+        "both_fail": 44,
+        "both_succeed": 128,
+        "only_a": 12,
+        "only_b": 16
+      }
+    },
+    "ppo-dense-100-1e-06 vs dsrl-100-1e-05": {
+      "arm_a": "ppo-dense-100-1e-06",
+      "arm_b": "dsrl-100-1e-05",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.617719317029696,
+      "paired_normal95": [
+        -0.03888201984737388,
+        0.07888201984737389
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 5,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 9,
+          "both_succeed": 8,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 3,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 3,
+          "both_succeed": 8,
+          "only_a": 5,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 1,
+          "both_succeed": 12,
+          "only_a": 5,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.02,
+      "table": {
+        "both_fail": 40,
+        "both_succeed": 124,
+        "only_a": 20,
+        "only_b": 16
+      }
+    },
+    "ppo-dense-100-1e-06 vs expo-100-1e-06": {
+      "arm_a": "ppo-dense-100-1e-06",
+      "arm_b": "expo-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.6900379657745361,
+      "paired_normal95": [
+        -0.03407873071958184,
+        0.06407873071958184
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 10,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 2,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 4,
+          "both_succeed": 11,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 1
+        }
+      },
+      "rate_difference_a_minus_b": 0.015,
+      "table": {
+        "both_fail": 45,
+        "both_succeed": 130,
+        "only_a": 14,
+        "only_b": 11
+      }
+    },
+    "ppo-dense-100-1e-06 vs expo-ft-100-1e-06": {
+      "arm_a": "ppo-dense-100-1e-06",
+      "arm_b": "expo-ft-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.5966148958541453,
+      "paired_normal95": [
+        -0.03550677264123024,
+        0.07550677264123024
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 12,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 10,
+          "both_succeed": 8,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 3,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 2,
+          "both_succeed": 10,
+          "only_a": 3,
+          "only_b": 5
+        },
+        "9": {
+          "both_fail": 1,
+          "both_succeed": 12,
+          "only_a": 5,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.02,
+      "table": {
+        "both_fail": 42,
+        "both_succeed": 126,
+        "only_a": 18,
+        "only_b": 14
+      }
+    },
+    "v1 vs dsrl-100-1e-05": {
+      "arm_a": "v1",
+      "arm_b": "dsrl-100-1e-05",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.04604535179326804,
+        0.056045351793268035
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 9,
+          "both_succeed": 8,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 4,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 4,
+          "both_succeed": 9,
+          "only_a": 4,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 9,
+          "only_a": 2,
+          "only_b": 5
+        }
+      },
+      "rate_difference_a_minus_b": 0.005,
+      "table": {
+        "both_fail": 46,
+        "both_succeed": 127,
+        "only_a": 14,
+        "only_b": 13
+      }
+    },
+    "v1 vs expo-100-1e-06": {
+      "arm_a": "v1",
+      "arm_b": "expo-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.05557628647265354,
+        0.05557628647265354
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 13,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 10,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 2,
+          "only_a": 4,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 13,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 4,
+          "both_succeed": 11,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 2,
+          "both_succeed": 9,
+          "only_a": 2,
+          "only_b": 7
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 43,
+        "both_succeed": 125,
+        "only_a": 16,
+        "only_b": 16
+      }
+    },
+    "v1 vs expo-ft-100-1e-06": {
+      "arm_a": "v1",
+      "arm_b": "expo-ft-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.05143370994441578,
+        0.06143370994441578
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 13,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 10,
+          "both_succeed": 8,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 3,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 13,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 3,
+          "both_succeed": 11,
+          "only_a": 2,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 3,
+          "both_succeed": 8,
+          "only_a": 3,
+          "only_b": 6
+        }
+      },
+      "rate_difference_a_minus_b": 0.005,
+      "table": {
+        "both_fail": 43,
+        "both_succeed": 124,
+        "only_a": 17,
+        "only_b": 16
+      }
+    },
+    "v1 vs grpo-100-1e-06": {
+      "arm_a": "v1",
+      "arm_b": "grpo-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.8388197422027588,
+      "paired_normal95": [
+        -0.05811041738861276,
+        0.038110417388612754
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 8,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 4,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 3,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 9,
+          "only_a": 2,
+          "only_b": 5
+        }
+      },
+      "rate_difference_a_minus_b": -0.01,
+      "table": {
+        "both_fail": 46,
+        "both_succeed": 130,
+        "only_a": 11,
+        "only_b": 13
+      }
+    },
+    "v1 vs ppo-100-1e-06": {
+      "arm_a": "v1",
+      "arm_b": "ppo-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.037818769659763454,
+        0.04781876965976345
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 10,
+          "both_succeed": 7,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 11,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 3
+        }
+      },
+      "rate_difference_a_minus_b": 0.005,
+      "table": {
+        "both_fail": 50,
+        "both_succeed": 131,
+        "only_a": 10,
+        "only_b": 9
+      }
+    },
+    "v1 vs ppo-dense-100-1e-06": {
+      "arm_a": "v1",
+      "arm_b": "ppo-dense-100-1e-06",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.6900379657745361,
+      "paired_normal95": [
+        -0.06407873071958184,
+        0.03407873071958184
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 5,
+          "both_succeed": 12,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 5,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 3,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 6
+        }
+      },
+      "rate_difference_a_minus_b": -0.015,
+      "table": {
+        "both_fail": 45,
+        "both_succeed": 130,
+        "only_a": 11,
+        "only_b": 14
+      }
+    }
+  },
+  "per_task": {
+    "0": {
+      "dsrl-100-1e-05": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "expo-100-1e-06": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "expo-ft-100-1e-06": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "grpo-100-1e-06": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "ppo-100-1e-06": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "ppo-dense-100-1e-06": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "task_text": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      }
+    },
+    "1": {
+      "dsrl-100-1e-05": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "expo-100-1e-06": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "expo-ft-100-1e-06": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "grpo-100-1e-06": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "ppo-100-1e-06": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "ppo-dense-100-1e-06": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "task_text": "pick up the black bowl next to the ramekin and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      }
+    },
+    "2": {
+      "dsrl-100-1e-05": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "expo-100-1e-06": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "expo-ft-100-1e-06": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "grpo-100-1e-06": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "ppo-100-1e-06": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "ppo-dense-100-1e-06": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "task_text": "pick up the black bowl from table center and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      }
+    },
+    "3": {
+      "dsrl-100-1e-05": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "expo-100-1e-06": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "expo-ft-100-1e-06": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "grpo-100-1e-06": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "ppo-100-1e-06": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "ppo-dense-100-1e-06": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "task_text": "pick up the black bowl on the cookie box and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      }
+    },
+    "4": {
+      "dsrl-100-1e-05": {
+        "episodes": 20,
+        "successes": 10,
+        "wilson95": [
+          0.2992980081982123,
+          0.7007019918017877
+        ]
+      },
+      "expo-100-1e-06": {
+        "episodes": 20,
+        "successes": 10,
+        "wilson95": [
+          0.2992980081982123,
+          0.7007019918017877
+        ]
+      },
+      "expo-ft-100-1e-06": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      },
+      "grpo-100-1e-06": {
+        "episodes": 20,
+        "successes": 8,
+        "wilson95": [
+          0.21880653237281705,
+          0.6134184992377469
+        ]
+      },
+      "ppo-100-1e-06": {
+        "episodes": 20,
+        "successes": 8,
+        "wilson95": [
+          0.21880653237281705,
+          0.6134184992377469
+        ]
+      },
+      "ppo-dense-100-1e-06": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      },
+      "task_text": "pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      }
+    },
+    "5": {
+      "dsrl-100-1e-05": {
+        "episodes": 20,
+        "successes": 5,
+        "wilson95": [
+          0.11186170140766569,
+          0.468700877618744
+        ]
+      },
+      "expo-100-1e-06": {
+        "episodes": 20,
+        "successes": 2,
+        "wilson95": [
+          0.027866481213768224,
+          0.3010336452284873
+        ]
+      },
+      "expo-ft-100-1e-06": {
+        "episodes": 20,
+        "successes": 3,
+        "wilson95": [
+          0.052368745896216595,
+          0.36041886474075696
+        ]
+      },
+      "grpo-100-1e-06": {
+        "episodes": 20,
+        "successes": 5,
+        "wilson95": [
+          0.11186170140766569,
+          0.468700877618744
+        ]
+      },
+      "ppo-100-1e-06": {
+        "episodes": 20,
+        "successes": 7,
+        "wilson95": [
+          0.18119182410108206,
+          0.5671457233147638
+        ]
+      },
+      "ppo-dense-100-1e-06": {
+        "episodes": 20,
+        "successes": 5,
+        "wilson95": [
+          0.11186170140766569,
+          0.468700877618744
+        ]
+      },
+      "task_text": "pick up the black bowl on the ramekin and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 6,
+        "wilson95": [
+          0.1454772448676043,
+          0.5189728183535235
+        ]
+      }
+    },
+    "6": {
+      "dsrl-100-1e-05": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "expo-100-1e-06": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "expo-ft-100-1e-06": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "grpo-100-1e-06": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "ppo-100-1e-06": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "ppo-dense-100-1e-06": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "task_text": "pick up the black bowl next to the cookie box and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      }
+    },
+    "7": {
+      "dsrl-100-1e-05": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "expo-100-1e-06": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "expo-ft-100-1e-06": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "grpo-100-1e-06": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "ppo-100-1e-06": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "ppo-dense-100-1e-06": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "task_text": "pick up the black bowl on the stove and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      }
+    },
+    "8": {
+      "dsrl-100-1e-05": {
+        "episodes": 20,
+        "successes": 12,
+        "wilson95": [
+          0.3865815007622531,
+          0.781193467627183
+        ]
+      },
+      "expo-100-1e-06": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "expo-ft-100-1e-06": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "grpo-100-1e-06": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "ppo-100-1e-06": {
+        "episodes": 20,
+        "successes": 12,
+        "wilson95": [
+          0.3865815007622531,
+          0.781193467627183
+        ]
+      },
+      "ppo-dense-100-1e-06": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "task_text": "pick up the black bowl next to the plate and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      }
+    },
+    "9": {
+      "dsrl-100-1e-05": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "expo-100-1e-06": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "expo-ft-100-1e-06": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "grpo-100-1e-06": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "ppo-100-1e-06": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "ppo-dense-100-1e-06": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "task_text": "pick up the black bowl on the wooden cabinet and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      }
+    }
+  },
+  "planned_starts": 200,
+  "results_sha256": "610784850d40af8461273fc199366d154bfa5267afd0bfb6ab885c23ac95fe02",
+  "run_id": "8f678ec861e770e3b7bfd5d650f918c4bf2d38a8f167e141ef982d83b5df0956",
+  "settled_jobs_checked": 0,
+  "settled_mismatches": 0,
+  "sha256": "5b52faf6655460d864bcc689eaf32bec4bd194f83f84d5122719e298ba36a9f6",
+  "valid_starts": 200,
+  "voided_by_task": {
+    "0": 0,
+    "1": 0,
+    "2": 0,
+    "3": 0,
+    "4": 0,
+    "5": 0,
+    "6": 0,
+    "7": 0,
+    "8": 0,
+    "9": 0
+  },
+  "voided_starts": 0,
+  "worker": {
+    "cpu": 2.0,
+    "gpu": null,
+    "lp_threads": null,
+    "memory": 6144,
+    "mujoco_gl": "egl",
+    "num_envs": 1,
+    "render_on_demand": true
+  },
+  "worker_source_sha256": "a8d2f96ff8305c029d7695a8aae89ed8b0b9429ba409e8f4d060fc6b943c475d"
+}

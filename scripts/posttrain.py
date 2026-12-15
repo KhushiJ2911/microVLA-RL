@@ -10,11 +10,27 @@ import time
 import numpy as np
 import torch
 
-from core.common import wandb_options
+from core.common import atomic_write, wandb_options
 from core.policies import TinyVLA, load_policy, read_tiny
+from core.protocols import RECAP_VARIANTS
 from core.replay import DemoReplay, RolloutReplay, demo_ids
 from core.rollout import setup_threads
 from methods import awr, rft
+
+
+def deployment(policy, ema, device):
+    with torch.random.fork_rng(devices=[]):
+        return type(policy)(dict(config=vars(policy.model_config), model=policy.model.state_dict(),
+                                 ema=ema, norm=policy.adapter.norm, tokenizer=policy.adapter.tok), device).eval()
+
+
+class GateFailure(RuntimeError):
+    def __init__(self, out, reason, metrics, steps):
+        self.receipt = dict(gates=dict(metrics, passed=False, reason=reason), completed_steps=steps, qualifying=False)
+        with atomic_write(out / "training.json", "w") as file:
+            json.dump(self.receipt, file, indent=2)
+            file.write("\n")
+        super().__init__(reason)
 
 
 def train(args):
@@ -24,33 +40,39 @@ def train(args):
     setup_threads(getattr(args, "threads", 2))
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
-    offline = args.mode in ("recap", "matched-rft")
-    conditioned = args.mode == "recap"
+    stage_pool = getattr(args, "stage_pool", False)
+    telemetry = getattr(args, "stage_metrics", None) if stage_pool else None
+    offline = stage_pool or args.mode in ("recap", "matched-rft")
+    conditioned = args.mode in RECAP_VARIANTS
+    demo_only = args.mode in ("demo", "sft-continue")
     if conditioned:
         from methods.recap_policy import RecapVLA
 
-        policy = RecapVLA.load(args.base.removeprefix("tiny:"), device, initialize=True)
+        policy = RecapVLA.load(args.base.removeprefix("tiny:"), device, initialize=True,
+                              label_dropout=args.label_dropout)
     else:
         policy = load_policy(args.base, device)
     tiny = isinstance(policy, TinyVLA)
     if not tiny and (args.demo_cache or args.ema is not None):
         raise ValueError("Mujuco demo replay and EMA currently require a tiny base")
-    if args.mode == "demo" and not args.demo_cache:
+    if demo_only and not args.demo_cache:
         raise ValueError("Demo-only training requires --demo-cache")
     if args.demo_episodes_from_base and not args.demo_cache:
         raise ValueError("--demo-episodes-from-base requires --demo-cache")
-    fraction = 1. if args.mode == "demo" else args.demo_frac if args.demo_cache else 0.
+    fraction = 1. if demo_only else args.demo_frac if args.demo_cache else 0.
     if args.mode == "awr" and fraction == 1.:
         raise ValueError("AWR requires rollout replay; use --demo-frac below 1")
-    recap_metrics = None
+    recap_metrics = {} if conditioned else None
     if offline:
         from methods.recap import RecapReplay
 
-        directory, = args.rollouts
-        rollout = RecapReplay(directory) if conditioned else rft.matched_replay(directory)
+        rollout = None
+        if not demo_only:
+            directory, = args.rollouts
+            rollout = RecapReplay(directory) if conditioned else rft.matched_replay(directory)
         demo_rng = np.random.default_rng(args.seed)
         if args.resume:
-            raise ValueError("Offline RECAP and matched RFT use a fresh Modal worker")
+            raise ValueError("Offline stage and matched training use a fresh Modal worker")
     else:
         rollout = RolloutReplay(args.rollouts, args.mode) if fraction < 1. else None
     if rollout is not None and not len(rollout.ends):
@@ -73,10 +95,10 @@ def train(args):
                     demo_fingerprint=demo.data.meta.get("fingerprint") if demo else None,
                     rollouts=sha256(json.dumps(layout).encode()).hexdigest())
     if offline:
-        settings["rollouts"] = rollout.fingerprint
+        settings["rollouts"] = rollout.fingerprint if rollout is not None else None
         settings["base_sha256"] = args.original_base_sha256
         if conditioned:
-            settings["value_steps"] = args.value_steps
+            settings.update(value_steps=args.value_steps, label_lr=args.label_lr, label_dropout=args.label_dropout)
     if args.mode == "awr":
         settings.update({key: getattr(args, key) for key in awr.DEFAULTS})
     if path.exists() and not args.resume:
@@ -94,20 +116,45 @@ def train(args):
         start_step = saved["step"]
         if args.steps < start_step:
             raise ValueError(f"Checkpoint already reached step {start_step}")
+    gates = None
+    if stage_pool:
+        from methods.recap import ActionGates, FLIP_THRESHOLD
+
+        frozen_cpu = load_policy(args.base, "cpu")
+        gates = ActionGates(args.gate_pack, frozen_cpu, deployment(policy, None, "cpu"))
+        del frozen_cpu
+        print(json.dumps(dict(zero_update_bit_identical=gates.zero_update)), flush=True)
+        if not gates.zero_update:
+            raise GateFailure(out, "zero-update actions are nonfinite or differ from v1",
+                              dict(zero_update_bit_identical=False), 0)
+    steps = args.steps
     awr_state = None
-    if conditioned:
+    if conditioned and steps:
         from methods.recap import prepare_recap
 
         frozen_v1 = load_policy(args.base, device).requires_grad_(False)
-        precision = nullcontext() if getattr(args, "fp32", False) else autocast(device)
-        recap_metrics = prepare_recap(frozen_v1, rollout, seed=args.seed, steps=args.value_steps, precision=precision)
+        if stage_pool and device.type == "cuda":
+            precision = torch.autocast(device.type, dtype=torch.bfloat16)
+        else:
+            precision = nullcontext() if getattr(args, "fp32", False) else autocast(device)
+        recap_metrics = prepare_recap(frozen_v1, rollout, seed=args.seed, steps=args.value_steps, precision=precision,
+                                      variant=args.mode if stage_pool else None,
+                                      **({"telemetry": telemetry} if telemetry is not None else {}))
+        if telemetry is not None:
+            telemetry.recap = recap_metrics
         print(json.dumps(recap_metrics, allow_nan=False), flush=True)
         del frozen_v1
     if args.mode == "awr":
         awr_state = saved["awr"] if saved is not None else awr.prepare_awr(policy, rollout, args)
         rollout.weights = awr_state["weights"].numpy()
         print(json.dumps(awr_state["metrics"], allow_nan=False), flush=True)
-    params = policy.trainable(args.freeze)
+    if conditioned:
+        from methods.recap_policy import update_recap_ema
+
+        params = policy.trainable(args.freeze, label_lr=args.label_lr)
+        update_ema = update_recap_ema
+    else:
+        params = policy.trainable(args.freeze)
     if not any(group["params"] for group in params):
         raise ValueError("No trainable parameters")
     optimizer = torch.optim.AdamW(params, lr=args.lr)
@@ -127,7 +174,7 @@ def train(args):
     counts.update({f"kept_demo/task_{k}": v for k, v in (demo.counts if demo else {}).items()})
     print(json.dumps(counts), flush=True)
     run = nullcontext()
-    if args.wandb != "disabled":
+    if not stage_pool and args.wandb != "disabled":
         import wandb
 
         run = wandb.init(**wandb_options(), group=args.group, name=out.name, mode=args.wandb,
@@ -135,6 +182,11 @@ def train(args):
     if offline:
         torch.manual_seed(args.seed)
     policy.train()
+    lineage = {}
+    try:
+        lineage["demo_episode_ids"] = demo_ids(policy.meta or {})
+    except ValueError:
+        pass
     start = time.perf_counter()
     with run as logger:
         if logger:
@@ -143,7 +195,14 @@ def train(args):
                 logger.summary.update(awr_state["metrics"])
             if recap_metrics is not None:
                 logger.summary["recap"] = recap_metrics
-        for step in range(start_step + 1, args.steps + 1):
+        if not steps:
+            state = dict(step=0, settings=settings, ema=ema, **lineage)
+            if conditioned:
+                state["recap"] = recap_metrics
+            if gates is not None:
+                state["gates"] = dict(gates.measure(deployment(policy, ema, "cpu"), conditioned=False), passed=True)
+            policy.save(path, state)
+        for step in range(start_step + 1, steps + 1):
             exact = args.batch_size * fraction
             n_demo = int(exact)
             if exact > n_demo:
@@ -159,7 +218,8 @@ def train(args):
             batch["actions"] = torch.from_numpy(np.stack(actions)).to(device)
             optimizer.zero_grad(set_to_none=True)
             with (nullcontext() if getattr(args, "fp32", False) else autocast(device)):
-                loss = policy.loss(batch, reduction="none")
+                per_example_loss = policy.loss(batch, reduction="none")
+                loss = per_example_loss
                 if awr_state is not None:
                     loss = awr.weighted_loss(loss, weights, len(samples))
                 loss = loss.mean()
@@ -169,44 +229,91 @@ def train(args):
             optimizer.step()
             if ema is not None:
                 update_ema(ema, policy.model, args.ema)
+            if telemetry is not None:
+                telemetry.capture(lambda: policy_step_metrics(
+                    step, loss, per_example_loss, n_demo, optimizer, policy, args, conditioned))
             metrics = dict(step=step, loss=loss.item(), lr=optimizer.param_groups[0]["lr"],
                            steps_per_s=(step - start_step) / (time.perf_counter() - start))
             if logger:
                 logger.log(metrics, step=step)
-            if step == 1 or step % args.save_every == 0 or step == args.steps:
+            if step == 1 or step % args.save_every == 0 or step == steps:
                 print(json.dumps(metrics), flush=True)
-            if step % args.save_every == 0 or step == args.steps:
+            if step % args.save_every == 0 or step == steps:
+                if gates is not None and step != steps:
+                    continue
                 state = dict(step=step, settings=settings, opt=optimizer.state_dict(),
                              numpy_rng=rng.bit_generator.state, torch_rng=torch.get_rng_state(),
-                             cuda_rng=torch.cuda.get_rng_state(device) if device.type == "cuda" else None)
+                             cuda_rng=torch.cuda.get_rng_state(device) if device.type == "cuda" else None,
+                             **lineage)
                 if ema is not None:
                     state["ema"] = ema
                 if awr_state is not None:
                     state["awr"] = awr_state
-                if conditioned and step == args.steps:
-                    from methods.recap import label_flip
+                if conditioned and step == steps:
+                    if gates is None:
+                        from methods.recap import label_flip
 
-                    deployment = RecapVLA(dict(config=vars(policy.model_config), model=policy.model.state_dict(),
-                                               ema=ema, norm=policy.adapter.norm, tokenizer=policy.adapter.tok),
-                                         device)
-                    recap_metrics["action_prefix_label_flip"] = label_flip(deployment, rollout, args.seed)
-                    print(json.dumps(recap_metrics["action_prefix_label_flip"], allow_nan=False), flush=True)
+                        recap_metrics["action_prefix_label_flip"] = label_flip(
+                            deployment(policy, ema, device), rollout, args.seed)
+                        print(json.dumps(recap_metrics["action_prefix_label_flip"], allow_nan=False), flush=True)
                     if logger:
                         logger.summary["recap"] = recap_metrics
                     state["recap"] = recap_metrics
-                # Preserve few-demo lineage for later post-training rounds.
-                try:
-                    state["demo_episode_ids"] = demo_ids(policy.meta or {})
-                except ValueError:
-                    pass
+                if gates is not None and step == steps:
+                    descriptive_dense = conditioned and getattr(args, "stage2_dense", False)
+                    gate_options = {"require_finite_commands": True} if descriptive_dense else {}
+                    try:
+                        state["gates"] = gates.measure(deployment(policy, ema, "cpu"), conditioned=conditioned,
+                                                       **gate_options)
+                    except ValueError as exc:
+                        if not descriptive_dense:
+                            raise
+                        raise GateFailure(out, str(exc), dict(zero_update_bit_identical=gates.zero_update), step) from exc
+                    if descriptive_dense:
+                        deltas = [state["gates"].get(key) for key in ("mean_abs_action_delta_vs_v1",
+                                  "mean_abs_good_bad_action_delta", "mean_abs_good_null_action_delta")]
+                        if any(value is None or not math.isfinite(value) for value in deltas):
+                            raise GateFailure(out, "Nonfinite Stage 2 RECAP-dense action gate", state["gates"], step)
+                    if conditioned and not state["gates"]["label_flip_passed"]:
+                        if not descriptive_dense:
+                            raise GateFailure(out, f"RECAP label flip is nonfinite or below {FLIP_THRESHOLD}",
+                                              state["gates"], step)
+                    state["gates"]["passed"] = True
+                    print(json.dumps(state["gates"], allow_nan=False), flush=True)
                 policy.save(path, state)
     return path
+
+
+@torch.no_grad()
+def policy_step_metrics(step, loss, per_example, n_demo, optimizer, policy, args, conditioned):
+    n_rollout = len(per_example) - n_demo
+    grad_norms = [p.grad.detach().float().norm() for group in optimizer.param_groups for p in group["params"]
+                  if p.grad is not None]
+    metrics = {
+        "policy/step": step,
+        "policy/flow_matching_loss": loss.item(),
+        "policy/demo_flow_matching_loss": per_example[n_rollout:].mean().item() if n_demo else None,
+        "policy/rollout_flow_matching_loss": per_example[:n_rollout].mean().item() if n_rollout else None,
+        "policy/grad_norm": torch.stack(grad_norms).norm().item() if grad_norms else 0.,
+        "policy/lr": optimizer.param_groups[0]["lr"],
+        "policy/ema_decay": args.ema,
+        "compute/gpu_seconds": time.perf_counter() - args.gpu_started,
+        "compute/gpu_seconds_cap": args.gpu_seconds_cap,
+    }
+    if conditioned:
+        metrics["policy/label_embed_norm"] = policy.model.label_embed.weight.float().norm().item()
+        metrics["policy/label_embed_lr"] = optimizer.param_groups[1]["lr"]
+    return metrics
 
 
 def add_training_args(parser, *, grpo=False, dsrl=False, offline=False):
     modes = ("demo", "all", "rft", "awr") + (("grpo",) if grpo else ()) + (("dsrl",) if dsrl else ())
     if offline:
-        modes += ("recap", "matched-rft")
+        from methods.recap_policy import LABEL_DROPOUT, LABEL_LR
+
+        modes += (*RECAP_VARIANTS, "matched-rft", "sft-continue")
+        parser.add_argument("--label-lr", type=float, default=LABEL_LR)
+        parser.add_argument("--label-dropout", type=float, default=LABEL_DROPOUT)
     parser.add_argument("--mode", choices=modes, required=True)
     parser.add_argument("--demo-frac", "--demo-weight", type=float, default=0.25)
     parser.add_argument("--steps", type=int, required=not grpo, default=500 if grpo else None)
@@ -225,8 +332,14 @@ def add_training_args(parser, *, grpo=False, dsrl=False, offline=False):
 def validate_training_args(parser, args):
     if not 0 <= args.demo_frac <= 1 or (args.ema is not None and not 0 <= args.ema < 1):
         parser.error("--demo-frac must be in [0, 1] and --ema in [0, 1)")
-    if min(args.steps, args.batch_size, args.save_every) <= 0 or not 0 < args.lr < math.inf or args.seed < 0:
-        parser.error("Use positive steps, batch size, learning rate and save interval, and a nonnegative seed")
+    can_zero = hasattr(args, "label_lr") and (
+        getattr(args, "pool", None) is not None or args.mode in ("recap", "matched-rft"))
+    if (args.steps < (0 if can_zero else 1) or min(args.batch_size, args.save_every) <= 0
+            or not 0 < args.lr < math.inf or args.seed < 0):
+        parser.error("Use a valid step count, positive batch size, learning rate and save interval, and nonnegative seed")
+    if args.mode in RECAP_VARIANTS and not (0 < args.label_lr < math.inf and 0 <= args.label_dropout <= 1
+                                     and args.value_steps > 0):
+        parser.error("RECAP requires positive label LR and critic steps, and label dropout in [0, 1]")
     if args.mode == "awr":
         awr.validate_args(parser, args)
 
@@ -245,8 +358,17 @@ def main(argv=None):
                         default="disabled")
     parser.add_argument("--group", default="posttrain")
     args = parser.parse_args(argv)
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
     validate_training_args(parser, args)
-    return train(args)
+    from core import stage_exclusions
+    from methods.sft import output_lock
+
+    with output_lock(args.out):
+        if stage_exclusions.registered_output(args.out):
+            return
+        return train(args)
 
 
 if __name__ == "__main__":

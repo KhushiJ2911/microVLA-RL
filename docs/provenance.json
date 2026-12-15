@@ -1,0 +1,1394 @@
+{
+  "packaged_at": "2026-12-15",
+  "source_branch": "phase2-stage2",
+  "source_commit": "3782fdc8ee1c094d32ddd567d64a4ebcf1f905d7",
+  "note": "Curated export from existing local work. Source research_log.md includes uncommitted diagnostic notes. Receipt hashes verify copied bytes, not rerun validity. Earlier public history retained. No new training or simulation. Final outcomes were not read.",
+  "files": [
+    {
+      "path": ".gitignore",
+      "source": "phase2-stage2:.gitignore",
+      "bytes": 160,
+      "source_sha256": "5ad7882fe016f4d5370e32f4958a9e3b490f51f26d94d73f4660532f533f5d13",
+      "packaged_sha256": "5ad7882fe016f4d5370e32f4958a9e3b490f51f26d94d73f4660532f533f5d13"
+    },
+    {
+      "path": "LICENSE",
+      "source": "phase2-stage2:LICENSE",
+      "bytes": 1068,
+      "source_sha256": "63df460a55f47188082fa5ef441a3b8fe6ad2a7eaf73368e0b86c5569dca70a6",
+      "packaged_sha256": "63df460a55f47188082fa5ef441a3b8fe6ad2a7eaf73368e0b86c5569dca70a6"
+    },
+    {
+      "path": "core/__init__.py",
+      "source": "phase2-stage2:core/__init__.py",
+      "bytes": 0,
+      "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "packaged_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "core/bench_rollout.py",
+      "source": "phase2-stage2:core/bench_rollout.py",
+      "bytes": 7890,
+      "source_sha256": "8926a686792c1fb16d5c4173c3ba6cf85df9ea147f5baeda01ebb9ef1c0feba6",
+      "packaged_sha256": "8926a686792c1fb16d5c4173c3ba6cf85df9ea147f5baeda01ebb9ef1c0feba6"
+    },
+    {
+      "path": "core/common.py",
+      "source": "phase2-stage2:core/common.py",
+      "bytes": 5508,
+      "source_sha256": "31f8ade5c6b47d4d69782b6215ed12551f350238b9a8f33dedbeb3669813bfd6",
+      "packaged_sha256": "31f8ade5c6b47d4d69782b6215ed12551f350238b9a8f33dedbeb3669813bfd6"
+    },
+    {
+      "path": "core/envs.py",
+      "source": "phase2-stage2:core/envs.py",
+      "bytes": 10259,
+      "source_sha256": "1f326de0980a6f22399ce55d24576b5d81305d94caefc8beda3931d0a1be2c81",
+      "packaged_sha256": "1f326de0980a6f22399ce55d24576b5d81305d94caefc8beda3931d0a1be2c81"
+    },
+    {
+      "path": "core/evaluate.py",
+      "source": "phase2-stage2:core/evaluate.py",
+      "bytes": 44912,
+      "source_sha256": "910c031feda2683ae3b3adb4800ac380489ecbae252c00744ded3f4c7e0bec7f",
+      "packaged_sha256": "910c031feda2683ae3b3adb4800ac380489ecbae252c00744ded3f4c7e0bec7f"
+    },
+    {
+      "path": "core/policies.py",
+      "source": "phase2-stage2:core/policies.py",
+      "bytes": 31324,
+      "source_sha256": "378b228a2e91561fdac363816237d321f0489b64d4edf11c4d650db5d03b92d9",
+      "packaged_sha256": "378b228a2e91561fdac363816237d321f0489b64d4edf11c4d650db5d03b92d9"
+    },
+    {
+      "path": "core/protocols.py",
+      "source": "phase2-stage2:core/protocols.py",
+      "bytes": 21843,
+      "source_sha256": "4bb562068c3bf46166fc07dea7e81dae308a5969ab8817082bd41fb8e2745893",
+      "packaged_sha256": "4bb562068c3bf46166fc07dea7e81dae308a5969ab8817082bd41fb8e2745893"
+    },
+    {
+      "path": "core/replay.py",
+      "source": "phase2-stage2:core/replay.py",
+      "bytes": 7272,
+      "source_sha256": "50465fa7cfda1820f467c075aefd7bf7f2f7512209dc411852450b09ce281fe3",
+      "packaged_sha256": "50465fa7cfda1820f467c075aefd7bf7f2f7512209dc411852450b09ce281fe3"
+    },
+    {
+      "path": "core/rollout.py",
+      "source": "phase2-stage2:core/rollout.py",
+      "bytes": 48839,
+      "source_sha256": "c730c066f4115bf7f09e00e202f12aa497d27ece3b6f945589f9e7f427b7f3d2",
+      "packaged_sha256": "c730c066f4115bf7f09e00e202f12aa497d27ece3b6f945589f9e7f427b7f3d2"
+    },
+    {
+      "path": "core/stage2_collection.py",
+      "source": "phase2-stage2:core/stage2_collection.py",
+      "bytes": 11555,
+      "source_sha256": "1ee4778423a3b5869d54529ccd85ea3d22bfb0abe51144f70977952c67eaa70d",
+      "packaged_sha256": "1ee4778423a3b5869d54529ccd85ea3d22bfb0abe51144f70977952c67eaa70d"
+    },
+    {
+      "path": "core/stage2_data.py",
+      "source": "phase2-stage2:core/stage2_data.py",
+      "bytes": 22703,
+      "source_sha256": "7e1155e48389c28476267361ffb1b776c7af900b6f9f0877516fbe7fc646e823",
+      "packaged_sha256": "7e1155e48389c28476267361ffb1b776c7af900b6f9f0877516fbe7fc646e823"
+    },
+    {
+      "path": "core/stage2_diagnostic.py",
+      "source": "phase2-stage2:core/stage2_diagnostic.py",
+      "bytes": 4355,
+      "source_sha256": "28bdd4f162d9b48ba240e6f40943cb0a3254bd46a31525ae596acd3a38006558",
+      "packaged_sha256": "28bdd4f162d9b48ba240e6f40943cb0a3254bd46a31525ae596acd3a38006558"
+    },
+    {
+      "path": "core/stage2_euler_data.py",
+      "source": "phase2-stage2:core/stage2_euler_data.py",
+      "bytes": 4878,
+      "source_sha256": "7b2b8dd7436460a46032f7e828d677c2a0c54e5b55d3260519be3dd59f36245e",
+      "packaged_sha256": "7b2b8dd7436460a46032f7e828d677c2a0c54e5b55d3260519be3dd59f36245e"
+    },
+    {
+      "path": "core/stage2_evaluate.py",
+      "source": "phase2-stage2:core/stage2_evaluate.py",
+      "bytes": 20680,
+      "source_sha256": "59c2e0fc94c317fa3aac267d111bbb71e5922a688066398feff246613677070f",
+      "packaged_sha256": "59c2e0fc94c317fa3aac267d111bbb71e5922a688066398feff246613677070f"
+    },
+    {
+      "path": "core/stage2_evidence.py",
+      "source": "phase2-stage2:core/stage2_evidence.py",
+      "bytes": 30168,
+      "source_sha256": "44c2b4a79efb5e8595adf2b98e6303c4ac449938923d1f5f613f0a8d03e7f42c",
+      "packaged_sha256": "44c2b4a79efb5e8595adf2b98e6303c4ac449938923d1f5f613f0a8d03e7f42c"
+    },
+    {
+      "path": "core/stage2_layout.py",
+      "source": "phase2-stage2:core/stage2_layout.py",
+      "bytes": 1200,
+      "source_sha256": "9b5ea830e696bccd8172494a5489d9ef53e8b95b946cb27173ad383cc3107239",
+      "packaged_sha256": "9b5ea830e696bccd8172494a5489d9ef53e8b95b946cb27173ad383cc3107239"
+    },
+    {
+      "path": "core/stage2_protocol.py",
+      "source": "phase2-stage2:core/stage2_protocol.py",
+      "bytes": 11574,
+      "source_sha256": "a4b079ddb7c2cab418cb02077a31a8021c3f3830169bcfcae9eca2278b74dcfa",
+      "packaged_sha256": "a4b079ddb7c2cab418cb02077a31a8021c3f3830169bcfcae9eca2278b74dcfa"
+    },
+    {
+      "path": "core/stage2_resources.py",
+      "source": "phase2-stage2:core/stage2_resources.py",
+      "bytes": 3059,
+      "source_sha256": "13b540a5092715926562edb4556955da8a8e6dcafcee19dfcc6d535f012c0350",
+      "packaged_sha256": "13b540a5092715926562edb4556955da8a8e6dcafcee19dfcc6d535f012c0350"
+    },
+    {
+      "path": "core/stage_audit.py",
+      "source": "phase2-stage2:core/stage_audit.py",
+      "bytes": 6124,
+      "source_sha256": "50ec9cae01890dfaead8da0324379be3e4303402ccaca54186162aa657796ca3",
+      "packaged_sha256": "50ec9cae01890dfaead8da0324379be3e4303402ccaca54186162aa657796ca3"
+    },
+    {
+      "path": "core/stage_evidence.py",
+      "source": "phase2-stage2:core/stage_evidence.py",
+      "bytes": 31096,
+      "source_sha256": "d9bcbdd472c5a3fa918941ac3062e815b151eeec60b8c6efaebc82b3f0752420",
+      "packaged_sha256": "d9bcbdd472c5a3fa918941ac3062e815b151eeec60b8c6efaebc82b3f0752420"
+    },
+    {
+      "path": "core/stage_exclusions.py",
+      "source": "phase2-stage2:core/stage_exclusions.py",
+      "bytes": 7590,
+      "source_sha256": "3f8f51c175dbb9aab54498f22d4f88b0cd11c74bbd2fc1d181e6b411707dd848",
+      "packaged_sha256": "3f8f51c175dbb9aab54498f22d4f88b0cd11c74bbd2fc1d181e6b411707dd848"
+    },
+    {
+      "path": "core/stage_layout.py",
+      "source": "phase2-stage2:core/stage_layout.py",
+      "bytes": 869,
+      "source_sha256": "01e4c87ee9a4f24eeed06cb5bdc65cae9641898a9f5f87ed9e208b53db1c2f5a",
+      "packaged_sha256": "01e4c87ee9a4f24eeed06cb5bdc65cae9641898a9f5f87ed9e208b53db1c2f5a"
+    },
+    {
+      "path": "core/stage_preflight.py",
+      "source": "phase2-stage2:core/stage_preflight.py",
+      "bytes": 2250,
+      "source_sha256": "3f211fdd823e83983c65c9cfaaa6348700c61ced20db621b29536c489e9974a1",
+      "packaged_sha256": "3f211fdd823e83983c65c9cfaaa6348700c61ced20db621b29536c489e9974a1"
+    },
+    {
+      "path": "core/stage_reporting.py",
+      "source": "phase2-stage2:core/stage_reporting.py",
+      "bytes": 10905,
+      "source_sha256": "193761b538e8cf811f1318c392cee8c318f51f0c71aa766b7737330761838195",
+      "packaged_sha256": "193761b538e8cf811f1318c392cee8c318f51f0c71aa766b7737330761838195"
+    },
+    {
+      "path": "core/stage_test_evidence.py",
+      "source": "phase2-stage2:core/stage_test_evidence.py",
+      "bytes": 8194,
+      "source_sha256": "35401a6a5dba7760fbfda089053695424890113a52ce1377a4d24c715f70ec08",
+      "packaged_sha256": "35401a6a5dba7760fbfda089053695424890113a52ce1377a4d24c715f70ec08"
+    },
+    {
+      "path": "core/stage_wandb.py",
+      "source": "phase2-stage2:core/stage_wandb.py",
+      "bytes": 7622,
+      "source_sha256": "339288fba2e2cc72dadfdc007eef0929c35db2cabd60109e6d21ef2ebd749e80",
+      "packaged_sha256": "339288fba2e2cc72dadfdc007eef0929c35db2cabd60109e6d21ef2ebd749e80"
+    },
+    {
+      "path": "core/update_audit.py",
+      "source": "phase2-stage2:core/update_audit.py",
+      "bytes": 2757,
+      "source_sha256": "9ce24bf5b1485a1e670a3b33515ea4a3b7f6f6c3302cc576e1a61b87ad48fac1",
+      "packaged_sha256": "9ce24bf5b1485a1e670a3b33515ea4a3b7f6f6c3302cc576e1a61b87ad48fac1"
+    },
+    {
+      "path": "core/value.py",
+      "source": "phase2-stage2:core/value.py",
+      "bytes": 4060,
+      "source_sha256": "7697ff680d7e5ed47744d0aefcc61dd5f44b2632f0b40361452e2f7454c6d631",
+      "packaged_sha256": "7697ff680d7e5ed47744d0aefcc61dd5f44b2632f0b40361452e2f7454c6d631"
+    },
+    {
+      "path": "docs/usage.md",
+      "source": "phase2-stage2:docs/usage.md",
+      "bytes": 59073,
+      "source_sha256": "c67311ed061f4700a66a3782a89360c33229ef400539173cf495d35d67d2af24",
+      "packaged_sha256": "c67311ed061f4700a66a3782a89360c33229ef400539173cf495d35d67d2af24"
+    },
+    {
+      "path": "experiments/01_sft_demo_curve/README.md",
+      "source": "phase2-stage2:experiments/01_sft_demo_curve/README.md",
+      "bytes": 1574,
+      "source_sha256": "931d6175df9edd5c18f9e1d6ebfbde8b592b7ab99507c08e062dfc2c50be7116",
+      "packaged_sha256": "931d6175df9edd5c18f9e1d6ebfbde8b592b7ab99507c08e062dfc2c50be7116"
+    },
+    {
+      "path": "experiments/01_sft_demo_curve/results/dev_k20.json",
+      "source": "phase2-stage2:experiments/01_sft_demo_curve/results/dev_k20.json",
+      "bytes": 3182,
+      "source_sha256": "1d34ac5bea38c0a4126ba58cb1554aacc3385fbf0a676780a22400e5800d9da2",
+      "packaged_sha256": "1d34ac5bea38c0a4126ba58cb1554aacc3385fbf0a676780a22400e5800d9da2"
+    },
+    {
+      "path": "experiments/01_sft_demo_curve/results/dev_k2_k10.json",
+      "source": "phase2-stage2:experiments/01_sft_demo_curve/results/dev_k2_k10.json",
+      "bytes": 5335,
+      "source_sha256": "a4c15e2f6439296ca5ce06ac30256b15f02b66f0e5bfc469d213751f8938176f",
+      "packaged_sha256": "a4c15e2f6439296ca5ce06ac30256b15f02b66f0e5bfc469d213751f8938176f"
+    },
+    {
+      "path": "experiments/01_sft_demo_curve/results/dev_v1_k5.json",
+      "source": "phase2-stage2:experiments/01_sft_demo_curve/results/dev_v1_k5.json",
+      "bytes": 5300,
+      "source_sha256": "1d58e5c67cf00a07a1a27f64bd5c4935e723101b3ac7954454e783b7da1fa88f",
+      "packaged_sha256": "1d58e5c67cf00a07a1a27f64bd5c4935e723101b3ac7954454e783b7da1fa88f"
+    },
+    {
+      "path": "experiments/02_first_rft_awr/README.md",
+      "source": "phase2-stage2:experiments/02_first_rft_awr/README.md",
+      "bytes": 1774,
+      "source_sha256": "50acad6d85bb0d5f324d53e04a5f2455a918a3cbe91a283dec68233321d0b596",
+      "packaged_sha256": "50acad6d85bb0d5f324d53e04a5f2455a918a3cbe91a283dec68233321d0b596"
+    },
+    {
+      "path": "experiments/03_grpo_vs_online_rft/README.md",
+      "source": "phase2-stage2:experiments/03_grpo_vs_online_rft/README.md",
+      "bytes": 4554,
+      "source_sha256": "1539148220b3abcdd5d08827184894bd523f44dbaebaa47ddcf13d8d1714525e",
+      "packaged_sha256": "1539148220b3abcdd5d08827184894bd523f44dbaebaa47ddcf13d8d1714525e"
+    },
+    {
+      "path": "experiments/03_grpo_vs_online_rft/results/dev_round1.json",
+      "source": "phase2-stage2:experiments/03_grpo_vs_online_rft/results/dev_round1.json",
+      "bytes": 41732,
+      "source_sha256": "2cfe36ee6fa921658fd0bd33ec92118d5ab75b21b73eb0e29c26a9d355bd623e",
+      "packaged_sha256": "2cfe36ee6fa921658fd0bd33ec92118d5ab75b21b73eb0e29c26a9d355bd623e"
+    },
+    {
+      "path": "experiments/03_grpo_vs_online_rft/results/dev_round2.json",
+      "source": "phase2-stage2:experiments/03_grpo_vs_online_rft/results/dev_round2.json",
+      "bytes": 92485,
+      "source_sha256": "baefe96b0d5a28842b433fda333e73bd369677c010e58f81b1efe022019f5ea3",
+      "packaged_sha256": "baefe96b0d5a28842b433fda333e73bd369677c010e58f81b1efe022019f5ea3"
+    },
+    {
+      "path": "experiments/03_grpo_vs_online_rft/results/gate2_zero_update.json",
+      "source": "phase2-stage2:experiments/03_grpo_vs_online_rft/results/gate2_zero_update.json",
+      "bytes": 23309,
+      "source_sha256": "ed0eccbbcc4dd13fe3781af6b632dfab53ac6d3330dc0f89de5d52dd2e472740",
+      "packaged_sha256": "ed0eccbbcc4dd13fe3781af6b632dfab53ac6d3330dc0f89de5d52dd2e472740"
+    },
+    {
+      "path": "experiments/03_grpo_vs_online_rft/results/test_bench20-49.json",
+      "source": "phase2-stage2:experiments/03_grpo_vs_online_rft/results/test_bench20-49.json",
+      "bytes": 60943,
+      "source_sha256": "e9fcf2d16de4d5541ad747264d3dae3a908021e0a82ba6cf5e5cc564192c4998",
+      "packaged_sha256": "e9fcf2d16de4d5541ad747264d3dae3a908021e0a82ba6cf5e5cc564192c4998"
+    },
+    {
+      "path": "experiments/04_offline_recap_vs_rft/README.md",
+      "source": "phase2-stage2:experiments/04_offline_recap_vs_rft/README.md",
+      "bytes": 5782,
+      "source_sha256": "af849765fc897bc1b1594a2bb022e83b6d14fc9d148c9bc2566f6ad70e0e4f45",
+      "packaged_sha256": "af849765fc897bc1b1594a2bb022e83b6d14fc9d148c9bc2566f6ad70e0e4f45"
+    },
+    {
+      "path": "experiments/04_offline_recap_vs_rft/results/dev_hard_tasks.json",
+      "source": "phase2-stage2:experiments/04_offline_recap_vs_rft/results/dev_hard_tasks.json",
+      "bytes": 3780,
+      "source_sha256": "8aea2da3c9c985cfad18889d6c7d33292ee7fd39aaa351103a4b9822b5e9a598",
+      "packaged_sha256": "8aea2da3c9c985cfad18889d6c7d33292ee7fd39aaa351103a4b9822b5e9a598"
+    },
+    {
+      "path": "experiments/04_offline_recap_vs_rft/results/fresh_lock_600.json",
+      "source": "phase2-stage2:experiments/04_offline_recap_vs_rft/results/fresh_lock_600.json",
+      "bytes": 134362,
+      "source_sha256": "c75300aae26465a41a3ecf59a7627d2d133a47287fc6d8b6167f743d1cb0f8dc",
+      "packaged_sha256": "c75300aae26465a41a3ecf59a7627d2d133a47287fc6d8b6167f743d1cb0f8dc"
+    },
+    {
+      "path": "experiments/04_offline_recap_vs_rft/results/recap_training.json",
+      "source": "phase2-stage2:experiments/04_offline_recap_vs_rft/results/recap_training.json",
+      "bytes": 3062,
+      "source_sha256": "9ff519dd941938f02799a396631507fd37843a2a050139c245ee38b4d4ea30cd",
+      "packaged_sha256": "9ff519dd941938f02799a396631507fd37843a2a050139c245ee38b4d4ea30cd"
+    },
+    {
+      "path": "experiments/04_offline_recap_vs_rft/results/test_fresh600.json",
+      "source": "phase2-stage2:experiments/04_offline_recap_vs_rft/results/test_fresh600.json",
+      "bytes": 19939,
+      "source_sha256": "bcec021958af8bac2e3bfc35a36ce1ca147d1caaad3fb72af81636a811bfc127",
+      "packaged_sha256": "bcec021958af8bac2e3bfc35a36ce1ca147d1caaad3fb72af81636a811bfc127"
+    },
+    {
+      "path": "experiments/05_comparison/EXPERIMENTS.md",
+      "source": "phase2-stage2:experiments/05_comparison/EXPERIMENTS.md",
+      "bytes": 6379,
+      "source_sha256": "d944d2219df615fe9c1c58253af556239ee826b007081463396370de414cbf96",
+      "packaged_sha256": "d944d2219df615fe9c1c58253af556239ee826b007081463396370de414cbf96"
+    },
+    {
+      "path": "experiments/05_comparison/PLAN.md",
+      "source": "phase2-stage2:experiments/05_comparison/PLAN.md",
+      "bytes": 65065,
+      "source_sha256": "40c65cfd7ad2ecb2c207c5579195349ada08a8c65349c5a859823c5561180f79",
+      "packaged_sha256": "40c65cfd7ad2ecb2c207c5579195349ada08a8c65349c5a859823c5561180f79"
+    },
+    {
+      "path": "experiments/05_comparison/analysis.py",
+      "source": "phase2-stage2:experiments/05_comparison/analysis.py",
+      "bytes": 16581,
+      "source_sha256": "44e1cf4ec7e222b7a8ba2b1c808f5a06e90642d4287609df750592a84f5e2a3f",
+      "packaged_sha256": "44e1cf4ec7e222b7a8ba2b1c808f5a06e90642d4287609df750592a84f5e2a3f"
+    },
+    {
+      "path": "experiments/05_comparison/libero_spatial_hdf5.sha256.txt",
+      "source": "phase2-stage2:experiments/05_comparison/libero_spatial_hdf5.sha256.txt",
+      "bytes": 1561,
+      "source_sha256": "88ef85ea093c3867da484842828e808d9270a09cb17a85e4b9100bfa06b85f36",
+      "packaged_sha256": "88ef85ea093c3867da484842828e808d9270a09cb17a85e4b9100bfa06b85f36"
+    },
+    {
+      "path": "experiments/05_comparison/power.py",
+      "source": "phase2-stage2:experiments/05_comparison/power.py",
+      "bytes": 4578,
+      "source_sha256": "91602cd5d3b51031a71eb2d48aaf42a4f615d12d7ec2f0d880c97d37f87bb9b3",
+      "packaged_sha256": "91602cd5d3b51031a71eb2d48aaf42a4f615d12d7ec2f0d880c97d37f87bb9b3"
+    },
+    {
+      "path": "experiments/05_comparison/stage1/exclusions.json",
+      "source": "phase2-stage2:experiments/05_comparison/stage1/exclusions.json",
+      "bytes": 6250,
+      "source_sha256": "a799fb0f91e07096b17f714e67613bb4639b23fb99224a1cf500d26350198405",
+      "packaged_sha256": "a799fb0f91e07096b17f714e67613bb4639b23fb99224a1cf500d26350198405"
+    },
+    {
+      "path": "experiments/05_comparison/stage1/exclusions.sha256",
+      "source": "phase2-stage2:experiments/05_comparison/stage1/exclusions.sha256",
+      "bytes": 65,
+      "source_sha256": "51e74157bb61bdc307dec6384a8cbc710c9afeee31f7453a31e668f2157bf088",
+      "packaged_sha256": "51e74157bb61bdc307dec6384a8cbc710c9afeee31f7453a31e668f2157bf088"
+    },
+    {
+      "path": "experiments/05_comparison/stage1/locks/final.json",
+      "source": "phase2-stage2:experiments/05_comparison/stage1/locks/final.json",
+      "bytes": 113697,
+      "source_sha256": "3439c98f9c6454c4dfe64051502162efa2f8251abfb026d08c2a455f0a4e323b",
+      "packaged_sha256": "3439c98f9c6454c4dfe64051502162efa2f8251abfb026d08c2a455f0a4e323b"
+    },
+    {
+      "path": "experiments/05_comparison/stage1/locks/locks.sha256",
+      "source": "phase2-stage2:experiments/05_comparison/stage1/locks/locks.sha256",
+      "bytes": 234,
+      "source_sha256": "0d2cc9a5bd83f5dce12751d1b98efc94034d0a3bb337effe2735ab70cb1ddb9b",
+      "packaged_sha256": "0d2cc9a5bd83f5dce12751d1b98efc94034d0a3bb337effe2735ab70cb1ddb9b"
+    },
+    {
+      "path": "experiments/05_comparison/stage1/locks/pools.json",
+      "source": "phase2-stage2:experiments/05_comparison/stage1/locks/pools.json",
+      "bytes": 4875358,
+      "source_sha256": "837f9804db64f3165f5d25eeb3996df4ce813868065b587f78ac74b8ab161afe",
+      "packaged_sha256": "837f9804db64f3165f5d25eeb3996df4ce813868065b587f78ac74b8ab161afe"
+    },
+    {
+      "path": "experiments/05_comparison/stage1/locks/practice.json",
+      "source": "phase2-stage2:experiments/05_comparison/stage1/locks/practice.json",
+      "bytes": 68020,
+      "source_sha256": "e4614a7063d025d1e595650d2119d7d66a3c70930a000499a6238a93e0766840",
+      "packaged_sha256": "e4614a7063d025d1e595650d2119d7d66a3c70930a000499a6238a93e0766840"
+    },
+    {
+      "path": "experiments/05_comparison/stage1/selection.json",
+      "source": "phase2-stage2:experiments/05_comparison/stage1/selection.json",
+      "bytes": 1904,
+      "source_sha256": "849b7c00a7f80090189e418f019f3ff0badeb842e342fedf07d83b1f4d45562a",
+      "packaged_sha256": "849b7c00a7f80090189e418f019f3ff0badeb842e342fedf07d83b1f4d45562a"
+    },
+    {
+      "path": "experiments/05_comparison/stage1/selection.sha256",
+      "source": "phase2-stage2:experiments/05_comparison/stage1/selection.sha256",
+      "bytes": 65,
+      "source_sha256": "2e870bb83701a3a7c69bc01c85c139441c386a58596874318b9dd3724c985229",
+      "packaged_sha256": "2e870bb83701a3a7c69bc01c85c139441c386a58596874318b9dd3724c985229"
+    },
+    {
+      "path": "experiments/05_comparison/stage2/exclusions.json",
+      "source": "phase2-stage2:experiments/05_comparison/stage2/exclusions.json",
+      "bytes": 105541,
+      "source_sha256": "ae377d3d513fd252104c6cebd7777a13cefcfa0d4c9a104a262df3ab00da4c0e",
+      "packaged_sha256": "ae377d3d513fd252104c6cebd7777a13cefcfa0d4c9a104a262df3ab00da4c0e"
+    },
+    {
+      "path": "experiments/05_comparison/stage2/exclusions.sha256",
+      "source": "phase2-stage2:experiments/05_comparison/stage2/exclusions.sha256",
+      "bytes": 65,
+      "source_sha256": "2cd10be03f36fc2b70269a3173eb98ba05c22e354ab28658b9e9d129827d56cd",
+      "packaged_sha256": "2cd10be03f36fc2b70269a3173eb98ba05c22e354ab28658b9e9d129827d56cd"
+    },
+    {
+      "path": "experiments/05_comparison/stage2/locks/final.json",
+      "source": "phase2-stage2:experiments/05_comparison/stage2/locks/final.json",
+      "bytes": 282513,
+      "source_sha256": "b315a64f9bc0605bcc25a468827c2bdf23b3b2cb01ff17e045a10fcf331e5475",
+      "packaged_sha256": "b315a64f9bc0605bcc25a468827c2bdf23b3b2cb01ff17e045a10fcf331e5475"
+    },
+    {
+      "path": "experiments/05_comparison/stage2/locks/locks.sha256",
+      "source": "phase2-stage2:experiments/05_comparison/stage2/locks/locks.sha256",
+      "bytes": 235,
+      "source_sha256": "394c0ea20148066063f7d45d99e2db87ab302fe909de34aff161352b5ec998a2",
+      "packaged_sha256": "394c0ea20148066063f7d45d99e2db87ab302fe909de34aff161352b5ec998a2"
+    },
+    {
+      "path": "experiments/05_comparison/stage2/locks/practice.json",
+      "source": "phase2-stage2:experiments/05_comparison/stage2/locks/practice.json",
+      "bytes": 44528,
+      "source_sha256": "428f2c5d14d5b2a5245298306ff64e884daf4e652547288c4f712813ab61ff41",
+      "packaged_sha256": "428f2c5d14d5b2a5245298306ff64e884daf4e652547288c4f712813ab61ff41"
+    },
+    {
+      "path": "experiments/05_comparison/stage2/locks/round2.json",
+      "source": "phase2-stage2:experiments/05_comparison/stage2/locks/round2.json",
+      "bytes": 1801972,
+      "source_sha256": "fa51ea317f7f479ce3391750cde7f6f34d10cf077332704459ef92d4bd52ed2e",
+      "packaged_sha256": "fa51ea317f7f479ce3391750cde7f6f34d10cf077332704459ef92d4bd52ed2e"
+    },
+    {
+      "path": "experiments/05_comparison/stage2_analysis.py",
+      "source": "phase2-stage2:experiments/05_comparison/stage2_analysis.py",
+      "bytes": 9162,
+      "source_sha256": "e4d4747275d59d65ba621c7002b6ac5d1ea82d6b843d6c33c3a44bea3150fdf9",
+      "packaged_sha256": "e4d4747275d59d65ba621c7002b6ac5d1ea82d6b843d6c33c3a44bea3150fdf9"
+    },
+    {
+      "path": "experiments/05_comparison/stage2_power.py",
+      "source": "phase2-stage2:experiments/05_comparison/stage2_power.py",
+      "bytes": 5038,
+      "source_sha256": "8b00ae16539913a016c5d7568f888727a98bc05cd5938023e53fc00b47e67657",
+      "packaged_sha256": "8b00ae16539913a016c5d7568f888727a98bc05cd5938023e53fc00b47e67657"
+    },
+    {
+      "path": "infra/__init__.py",
+      "source": "phase2-stage2:infra/__init__.py",
+      "bytes": 0,
+      "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "packaged_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "infra/modal_app.py",
+      "source": "phase2-stage2:infra/modal_app.py",
+      "bytes": 43269,
+      "source_sha256": "b833a39b03e919439a6ae12d8562723e38038130b92899f8dfe9c78f4e28528f",
+      "packaged_sha256": "b833a39b03e919439a6ae12d8562723e38038130b92899f8dfe9c78f4e28528f"
+    },
+    {
+      "path": "infra/modal_cache_check.py",
+      "source": "phase2-stage2:infra/modal_cache_check.py",
+      "bytes": 12070,
+      "source_sha256": "92418089d35563bef38e04238092f636192f47163343056d824191e415bfc6b2",
+      "packaged_sha256": "92418089d35563bef38e04238092f636192f47163343056d824191e415bfc6b2"
+    },
+    {
+      "path": "infra/modal_ckpt_compare.py",
+      "source": "phase2-stage2:infra/modal_ckpt_compare.py",
+      "bytes": 11986,
+      "source_sha256": "89e4176668a0c085ea7fe2b90f091c9289760a3897ee0cc8304a315a07e1d298",
+      "packaged_sha256": "89e4176668a0c085ea7fe2b90f091c9289760a3897ee0cc8304a315a07e1d298"
+    },
+    {
+      "path": "infra/modal_demo_cache.py",
+      "source": "phase2-stage2:infra/modal_demo_cache.py",
+      "bytes": 13338,
+      "source_sha256": "a5ff082b6285f50e99b66d4dd757133e0f03c88e66da5a3b029cadb082ec2dc8",
+      "packaged_sha256": "a5ff082b6285f50e99b66d4dd757133e0f03c88e66da5a3b029cadb082ec2dc8"
+    },
+    {
+      "path": "infra/modal_flip_diagnostic.py",
+      "source": "phase2-stage2:infra/modal_flip_diagnostic.py",
+      "bytes": 13204,
+      "source_sha256": "a5f8c6ec1c2903b51b573b7e2bb70daab78618c2663dc694c44fbbebd094a538",
+      "packaged_sha256": "a5f8c6ec1c2903b51b573b7e2bb70daab78618c2663dc694c44fbbebd094a538"
+    },
+    {
+      "path": "infra/modal_phi_diagnostic.py",
+      "source": "phase2-stage2:infra/modal_phi_diagnostic.py",
+      "bytes": 10113,
+      "source_sha256": "4c4a879d0c5fe604fd0142487783ca7859557089dc00f1825cb5b3b2ba7640ee",
+      "packaged_sha256": "4c4a879d0c5fe604fd0142487783ca7859557089dc00f1825cb5b3b2ba7640ee"
+    },
+    {
+      "path": "infra/modal_posttrain.py",
+      "source": "phase2-stage2:infra/modal_posttrain.py",
+      "bytes": 49275,
+      "source_sha256": "f9447d3197dfb89eafa97d77f07f45a17052db8703d0d7971584ffbd409f4d57",
+      "packaged_sha256": "f9447d3197dfb89eafa97d77f07f45a17052db8703d0d7971584ffbd409f4d57"
+    },
+    {
+      "path": "infra/modal_power.py",
+      "source": "phase2-stage2:infra/modal_power.py",
+      "bytes": 2279,
+      "source_sha256": "478b2a15151eceb6cf02976538f866f7400b6b3ce57034a59137f3f4975f6b24",
+      "packaged_sha256": "478b2a15151eceb6cf02976538f866f7400b6b3ce57034a59137f3f4975f6b24"
+    },
+    {
+      "path": "infra/modal_progress.py",
+      "source": "phase2-stage2:infra/modal_progress.py",
+      "bytes": 8334,
+      "source_sha256": "537813af42a211ee3a12ed8d9b265bbca9e613564c86203e3433aa030cb18b69",
+      "packaged_sha256": "537813af42a211ee3a12ed8d9b265bbca9e613564c86203e3433aa030cb18b69"
+    },
+    {
+      "path": "infra/modal_render_probe.py",
+      "source": "phase2-stage2:infra/modal_render_probe.py",
+      "bytes": 7528,
+      "source_sha256": "f82da84c3f2cf339a59dee67a9166752a8b787f24afb207ab3e0542454b286d6",
+      "packaged_sha256": "f82da84c3f2cf339a59dee67a9166752a8b787f24afb207ab3e0542454b286d6"
+    },
+    {
+      "path": "infra/modal_sft.py",
+      "source": "phase2-stage2:infra/modal_sft.py",
+      "bytes": 11028,
+      "source_sha256": "191ba677155cdbc96d0e0ddfd5c5cb74f9114b49b4893a4e27ae4163ef42e551",
+      "packaged_sha256": "191ba677155cdbc96d0e0ddfd5c5cb74f9114b49b4893a4e27ae4163ef42e551"
+    },
+    {
+      "path": "infra/modal_stage2.py",
+      "source": "phase2-stage2:infra/modal_stage2.py",
+      "bytes": 18329,
+      "source_sha256": "73c9108a8f1274777d4850651bcd4935abf7833fe9544a7c63c24d870ef559ba",
+      "packaged_sha256": "73c9108a8f1274777d4850651bcd4935abf7833fe9544a7c63c24d870ef559ba"
+    },
+    {
+      "path": "infra/modal_stage2_power.py",
+      "source": "phase2-stage2:infra/modal_stage2_power.py",
+      "bytes": 3511,
+      "source_sha256": "ae598110eb6d7907edcf5bfb8bb53b4adc47d7a245cfa75c7569ba9d4d10fcc3",
+      "packaged_sha256": "ae598110eb6d7907edcf5bfb8bb53b4adc47d7a245cfa75c7569ba9d4d10fcc3"
+    },
+    {
+      "path": "infra/modal_stage2_probe.py",
+      "source": "phase2-stage2:infra/modal_stage2_probe.py",
+      "bytes": 7476,
+      "source_sha256": "9332364c4329982c321273beb61f986d383c2badc6cd0984d58fe22657e12192",
+      "packaged_sha256": "9332364c4329982c321273beb61f986d383c2badc6cd0984d58fe22657e12192"
+    },
+    {
+      "path": "infra/modal_stage2_replay.py",
+      "source": "phase2-stage2:infra/modal_stage2_replay.py",
+      "bytes": 8748,
+      "source_sha256": "08bd23ffe64ceb2ac912f6a57f7de5258bfb6106eeaa8ce074f00f753afeafd1",
+      "packaged_sha256": "08bd23ffe64ceb2ac912f6a57f7de5258bfb6106eeaa8ce074f00f753afeafd1"
+    },
+    {
+      "path": "infra/modal_tests.py",
+      "source": "phase2-stage2:infra/modal_tests.py",
+      "bytes": 12009,
+      "source_sha256": "fe54dd36303b62a7a58d86ca4b9fbd9f3ea5edb04c17e0977cd37bd201ef598f",
+      "packaged_sha256": "fe54dd36303b62a7a58d86ca4b9fbd9f3ea5edb04c17e0977cd37bd201ef598f"
+    },
+    {
+      "path": "infra/modal_torch_cpu_probe.py",
+      "source": "phase2-stage2:infra/modal_torch_cpu_probe.py",
+      "bytes": 8347,
+      "source_sha256": "1c53936cca45fdcd3c9ed995be3e505a5d90be883559a41c01575c8696e2f14b",
+      "packaged_sha256": "1c53936cca45fdcd3c9ed995be3e505a5d90be883559a41c01575c8696e2f14b"
+    },
+    {
+      "path": "infra/modal_wandb.py",
+      "source": "phase2-stage2:infra/modal_wandb.py",
+      "bytes": 3124,
+      "source_sha256": "9345fe94b37e4a57307ab2e4d9f0a9945ef4e20298ccb9ea48652f8700214dbd",
+      "packaged_sha256": "9345fe94b37e4a57307ab2e4d9f0a9945ef4e20298ccb9ea48652f8700214dbd"
+    },
+    {
+      "path": "infra/spend.py",
+      "source": "phase2-stage2:infra/spend.py",
+      "bytes": 27128,
+      "source_sha256": "59a00eb9dd37d2b06844e87629e3b305467dd20b967de560b00dbcadadda929a",
+      "packaged_sha256": "59a00eb9dd37d2b06844e87629e3b305467dd20b967de560b00dbcadadda929a"
+    },
+    {
+      "path": "infra/stage2_host.py",
+      "source": "phase2-stage2:infra/stage2_host.py",
+      "bytes": 11431,
+      "source_sha256": "fbd9aa51c8248f99727d61d72602d88a7852bf06e4308ab0a96342409a78e0e3",
+      "packaged_sha256": "fbd9aa51c8248f99727d61d72602d88a7852bf06e4308ab0a96342409a78e0e3"
+    },
+    {
+      "path": "methods/__init__.py",
+      "source": "phase2-stage2:methods/__init__.py",
+      "bytes": 0,
+      "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "packaged_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "methods/awr.py",
+      "source": "phase2-stage2:methods/awr.py",
+      "bytes": 2968,
+      "source_sha256": "3c144320f796f7a5aad9958021e622fa302eba0bebf351699d5223e1c3565555",
+      "packaged_sha256": "3c144320f796f7a5aad9958021e622fa302eba0bebf351699d5223e1c3565555"
+    },
+    {
+      "path": "methods/dsrl.py",
+      "source": "phase2-stage2:methods/dsrl.py",
+      "bytes": 14726,
+      "source_sha256": "7a9b2e448dc7ce6835042af191fb50e1d4781c3d82494e57f5c74956963244f8",
+      "packaged_sha256": "7a9b2e448dc7ce6835042af191fb50e1d4781c3d82494e57f5c74956963244f8"
+    },
+    {
+      "path": "methods/expo.py",
+      "source": "phase2-stage2:methods/expo.py",
+      "bytes": 3337,
+      "source_sha256": "e0f247c24c7880d26dbcc96ba6d0fae920134449707cce8d61d104210a956cbf",
+      "packaged_sha256": "e0f247c24c7880d26dbcc96ba6d0fae920134449707cce8d61d104210a956cbf"
+    },
+    {
+      "path": "methods/grpo.py",
+      "source": "phase2-stage2:methods/grpo.py",
+      "bytes": 20764,
+      "source_sha256": "36e4b91262001b0ece7022821e42392abca7c6e00d667300c42fc47ee6c4da5a",
+      "packaged_sha256": "36e4b91262001b0ece7022821e42392abca7c6e00d667300c42fc47ee6c4da5a"
+    },
+    {
+      "path": "methods/ppo.py",
+      "source": "phase2-stage2:methods/ppo.py",
+      "bytes": 7533,
+      "source_sha256": "e891a03c1a97b7850a3bbedc5d7947afa8b18d7cf4f2dc766943b94711a1ac94",
+      "packaged_sha256": "e891a03c1a97b7850a3bbedc5d7947afa8b18d7cf4f2dc766943b94711a1ac94"
+    },
+    {
+      "path": "methods/ppo_dense.py",
+      "source": "phase2-stage2:methods/ppo_dense.py",
+      "bytes": 2620,
+      "source_sha256": "03d84ca586128926fcc4de937e6b0e33594725b941bb8ab036c1f7a48371a37b",
+      "packaged_sha256": "03d84ca586128926fcc4de937e6b0e33594725b941bb8ab036c1f7a48371a37b"
+    },
+    {
+      "path": "methods/progress.py",
+      "source": "phase2-stage2:methods/progress.py",
+      "bytes": 4652,
+      "source_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f",
+      "packaged_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f"
+    },
+    {
+      "path": "methods/recap.py",
+      "source": "phase2-stage2:methods/recap.py",
+      "bytes": 41944,
+      "source_sha256": "7f83111676ca2b7563ebf2a674a5c2df0284ffcca002e196b9d63de0c091f4c0",
+      "packaged_sha256": "7f83111676ca2b7563ebf2a674a5c2df0284ffcca002e196b9d63de0c091f4c0"
+    },
+    {
+      "path": "methods/recap_policy.py",
+      "source": "phase2-stage2:methods/recap_policy.py",
+      "bytes": 5547,
+      "source_sha256": "4f9063b2e77893c8e1d9e7d688fcc5f1377166288e39af0ea73125833eb3475f",
+      "packaged_sha256": "4f9063b2e77893c8e1d9e7d688fcc5f1377166288e39af0ea73125833eb3475f"
+    },
+    {
+      "path": "methods/rft.py",
+      "source": "phase2-stage2:methods/rft.py",
+      "bytes": 827,
+      "source_sha256": "6541af2a400ef3a3c4a78ad939965dfdba96e7b174c63a42260ebab797a0e2c3",
+      "packaged_sha256": "6541af2a400ef3a3c4a78ad939965dfdba96e7b174c63a42260ebab797a0e2c3"
+    },
+    {
+      "path": "methods/sft.py",
+      "source": "phase2-stage2:methods/sft.py",
+      "bytes": 19250,
+      "source_sha256": "d3bac08fb13e1c56b7bc369356874de1b824838c4c66be162d6157b3ca5320f2",
+      "packaged_sha256": "d3bac08fb13e1c56b7bc369356874de1b824838c4c66be162d6157b3ca5320f2"
+    },
+    {
+      "path": "methods/stage2_euler_policy.py",
+      "source": "phase2-stage2:methods/stage2_euler_policy.py",
+      "bytes": 8149,
+      "source_sha256": "fe49ca5ace7ce4c808facc5105b8c23dc73832d53481fab14b4ac287ab35c647",
+      "packaged_sha256": "fe49ca5ace7ce4c808facc5105b8c23dc73832d53481fab14b4ac287ab35c647"
+    },
+    {
+      "path": "methods/stage2_euler_train.py",
+      "source": "phase2-stage2:methods/stage2_euler_train.py",
+      "bytes": 38841,
+      "source_sha256": "0505634b381d8a79870761f94bc6f9ce2f187f6647efe020b46d307f72419855",
+      "packaged_sha256": "0505634b381d8a79870761f94bc6f9ce2f187f6647efe020b46d307f72419855"
+    },
+    {
+      "path": "methods/stage2_online.py",
+      "source": "phase2-stage2:methods/stage2_online.py",
+      "bytes": 14990,
+      "source_sha256": "a61340c559c2029993de7e63bd9aa15500f2f8e986ca26d84d9a28a641662ea9",
+      "packaged_sha256": "a61340c559c2029993de7e63bd9aa15500f2f8e986ca26d84d9a28a641662ea9"
+    },
+    {
+      "path": "notes/audit.md",
+      "source": "phase2-stage2:notes/audit.md",
+      "bytes": 27380,
+      "source_sha256": "ba7297f854bf1f4db10b60d42285917f39089f53c8f897879b75a974443b2329",
+      "packaged_sha256": "ba7297f854bf1f4db10b60d42285917f39089f53c8f897879b75a974443b2329"
+    },
+    {
+      "path": "notes/audit_plan.md",
+      "source": "phase2-stage2:notes/audit_plan.md",
+      "bytes": 16899,
+      "source_sha256": "c85cb05fc352d78ae6c40a13e6ebae212a52f2f7cf6fbf792192f10d9286739d",
+      "packaged_sha256": "c85cb05fc352d78ae6c40a13e6ebae212a52f2f7cf6fbf792192f10d9286739d"
+    },
+    {
+      "path": "notes/audit_context.md",
+      "source": "phase2-stage2:notes/audit_context.md",
+      "bytes": 6157,
+      "source_sha256": "da1fd26a22c1d3c986d99945d624caca578a1b0f194da996260fa67dcce67fd8",
+      "packaged_sha256": "da1fd26a22c1d3c986d99945d624caca578a1b0f194da996260fa67dcce67fd8"
+    },
+    {
+      "path": "notes/INTEGRITY.md",
+      "source": "phase2-stage2:notes/INTEGRITY.md",
+      "bytes": 2873,
+      "source_sha256": "879c4dcc207ac7c4b4d61a343a1666264ca2b873caaa0c441c63a3976a12bd20",
+      "packaged_sha256": "879c4dcc207ac7c4b4d61a343a1666264ca2b873caaa0c441c63a3976a12bd20"
+    },
+    {
+      "path": "notes/design/2026-12-03_method_brainstorm.md",
+      "source": "phase2-stage2:notes/design/2026-12-03_method_brainstorm.md",
+      "bytes": 19395,
+      "source_sha256": "00bd1babf5531d68c5c9a2963ca31f4f3e0e59b89f78c540dfb3da58ddba52d9",
+      "packaged_sha256": "00bd1babf5531d68c5c9a2963ca31f4f3e0e59b89f78c540dfb3da58ddba52d9"
+    },
+    {
+      "path": "notes/design/2026-12-04_rl_design.md",
+      "source": "phase2-stage2:notes/design/2026-12-04_rl_design.md",
+      "bytes": 8857,
+      "source_sha256": "8a912dae0270dace8abc62632382aaf82a8ee70552557c0723c153e318ebebe0",
+      "packaged_sha256": "8a912dae0270dace8abc62632382aaf82a8ee70552557c0723c153e318ebebe0"
+    },
+    {
+      "path": "notes/phase2_spec.md",
+      "source": "phase2-stage2:notes/phase2_spec.md",
+      "bytes": 11513,
+      "source_sha256": "b3cbf59f027c886155933c9fe1bb076a98c216348f7483da0c79543ce37fbca8",
+      "packaged_sha256": "b3cbf59f027c886155933c9fe1bb076a98c216348f7483da0c79543ce37fbca8"
+    },
+    {
+      "path": "notes/research_log.md",
+      "source": "phase2-stage2:notes/research_log.md",
+      "bytes": 78589,
+      "source_sha256": "0742f23d4084f266688f195375046af8eb6b3c6ca5b80f335266db06e70f7152",
+      "packaged_sha256": "0742f23d4084f266688f195375046af8eb6b3c6ca5b80f335266db06e70f7152"
+    },
+    {
+      "path": "pyproject.toml",
+      "source": "phase2-stage2:pyproject.toml",
+      "bytes": 811,
+      "source_sha256": "2e9e3a51dc5c8f7fd67ca483071af0eb99f3b7a6b5e30c4ff4294e808d0ac2c1",
+      "packaged_sha256": "2e9e3a51dc5c8f7fd67ca483071af0eb99f3b7a6b5e30c4ff4294e808d0ac2c1"
+    },
+    {
+      "path": "scripts/__init__.py",
+      "source": "phase2-stage2:scripts/__init__.py",
+      "bytes": 0,
+      "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "packaged_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "scripts/collect_pool.py",
+      "source": "phase2-stage2:scripts/collect_pool.py",
+      "bytes": 4057,
+      "source_sha256": "27964d8d4348f2903150993e4823b1023b6bcf01e4cbbd38c132ebee31582535",
+      "packaged_sha256": "27964d8d4348f2903150993e4823b1023b6bcf01e4cbbd38c132ebee31582535"
+    },
+    {
+      "path": "scripts/euler_replay_probe.py",
+      "source": "phase2-stage2:scripts/euler_replay_probe.py",
+      "bytes": 13051,
+      "source_sha256": "a8958daf94b004a34318ff724110fe9d93050748600310e13d9deced42f880ad",
+      "packaged_sha256": "a8958daf94b004a34318ff724110fe9d93050748600310e13d9deced42f880ad"
+    },
+    {
+      "path": "scripts/posttrain.py",
+      "source": "phase2-stage2:scripts/posttrain.py",
+      "bytes": 19382,
+      "source_sha256": "fcf6b10beba3f0b9feca7a4b2864547b73747e7a7d4851dd63f94904fd5b29d5",
+      "packaged_sha256": "fcf6b10beba3f0b9feca7a4b2864547b73747e7a7d4851dd63f94904fd5b29d5"
+    },
+    {
+      "path": "scripts/render_probe.py",
+      "source": "phase2-stage2:scripts/render_probe.py",
+      "bytes": 10896,
+      "source_sha256": "6d54921964756cd03259eb799a5cdb901bdd712d61150f06a8fd36aa60ac8223",
+      "packaged_sha256": "6d54921964756cd03259eb799a5cdb901bdd712d61150f06a8fd36aa60ac8223"
+    },
+    {
+      "path": "scripts/rl_loop.py",
+      "source": "phase2-stage2:scripts/rl_loop.py",
+      "bytes": 34095,
+      "source_sha256": "71ad806b30f9f488acf6c71d37e417e33fa62ffb681c263b33961b7a68d26982",
+      "packaged_sha256": "71ad806b30f9f488acf6c71d37e417e33fa62ffb681c263b33961b7a68d26982"
+    },
+    {
+      "path": "scripts/stage1_run.sh",
+      "source": "phase2-stage2:scripts/stage1_run.sh",
+      "bytes": 328,
+      "source_sha256": "7cbd7f113e9b6c0a67ddfc5a8fdff7fba3f7ecb3ee560d43508e489b6635f0ab",
+      "packaged_sha256": "7cbd7f113e9b6c0a67ddfc5a8fdff7fba3f7ecb3ee560d43508e489b6635f0ab"
+    },
+    {
+      "path": "scripts/stage1_runner.py",
+      "source": "phase2-stage2:scripts/stage1_runner.py",
+      "bytes": 27823,
+      "source_sha256": "d3c45a1bdca88a9d28a1b4316734fe19f1b1ac25eb337ec036ad0c9907f33553",
+      "packaged_sha256": "d3c45a1bdca88a9d28a1b4316734fe19f1b1ac25eb337ec036ad0c9907f33553"
+    },
+    {
+      "path": "scripts/stage2_jobs.py",
+      "source": "phase2-stage2:scripts/stage2_jobs.py",
+      "bytes": 17148,
+      "source_sha256": "45c9c1f554bc4968ab69abe00e51c7e2a42cdbaea74e813fd361f49b07059707",
+      "packaged_sha256": "45c9c1f554bc4968ab69abe00e51c7e2a42cdbaea74e813fd361f49b07059707"
+    },
+    {
+      "path": "scripts/stage2_probe.py",
+      "source": "phase2-stage2:scripts/stage2_probe.py",
+      "bytes": 17112,
+      "source_sha256": "1a2b0f56955997a32db54d81a536e7eee4b1ebab354783494848eee1db25f54e",
+      "packaged_sha256": "1a2b0f56955997a32db54d81a536e7eee4b1ebab354783494848eee1db25f54e"
+    },
+    {
+      "path": "scripts/stage2_run.sh",
+      "source": "phase2-stage2:scripts/stage2_run.sh",
+      "bytes": 792,
+      "source_sha256": "970014e962608b2fbaf292f5e1964298a155bf68bcca276df7a2b946877a4756",
+      "packaged_sha256": "970014e962608b2fbaf292f5e1964298a155bf68bcca276df7a2b946877a4756"
+    },
+    {
+      "path": "scripts/stage2_runner.py",
+      "source": "phase2-stage2:scripts/stage2_runner.py",
+      "bytes": 51574,
+      "source_sha256": "1843677456969b79f553646a773c429ec280457818a0561ae86b4284cde9992d",
+      "packaged_sha256": "1843677456969b79f553646a773c429ec280457818a0561ae86b4284cde9992d"
+    },
+    {
+      "path": "scripts/torch_cpu_probe.py",
+      "source": "phase2-stage2:scripts/torch_cpu_probe.py",
+      "bytes": 14443,
+      "source_sha256": "b56a15fbc8dda0dc0876e644eb42acb7e896297887b6ce46c6768e999cbf62c1",
+      "packaged_sha256": "b56a15fbc8dda0dc0876e644eb42acb7e896297887b6ce46c6768e999cbf62c1"
+    },
+    {
+      "path": "tests/conftest.py",
+      "source": "phase2-stage2:tests/conftest.py",
+      "bytes": 522,
+      "source_sha256": "8a617097ed443c84df4b8e0515ea976d649c685cfae0e0fc80ebfe12ef435521",
+      "packaged_sha256": "8a617097ed443c84df4b8e0515ea976d649c685cfae0e0fc80ebfe12ef435521"
+    },
+    {
+      "path": "tests/test_dsrl.py",
+      "source": "phase2-stage2:tests/test_dsrl.py",
+      "bytes": 12974,
+      "source_sha256": "5e74a24d489616b7feba87d7458e8e43328281bc0e199f8c9ff96fab8256a424",
+      "packaged_sha256": "5e74a24d489616b7feba87d7458e8e43328281bc0e199f8c9ff96fab8256a424"
+    },
+    {
+      "path": "tests/test_evaluate.py",
+      "source": "phase2-stage2:tests/test_evaluate.py",
+      "bytes": 83831,
+      "source_sha256": "01169856df0cd19ec7abac1c932fa2faf010fe5893ea3a22ddc20cdc1cb4a25a",
+      "packaged_sha256": "01169856df0cd19ec7abac1c932fa2faf010fe5893ea3a22ddc20cdc1cb4a25a"
+    },
+    {
+      "path": "tests/test_expo.py",
+      "source": "phase2-stage2:tests/test_expo.py",
+      "bytes": 42183,
+      "source_sha256": "0ffbab36e9f132d5b2ad9b30197e303ae10f516ade0d62c23d9f463fa4dfa5e9",
+      "packaged_sha256": "0ffbab36e9f132d5b2ad9b30197e303ae10f516ade0d62c23d9f463fa4dfa5e9"
+    },
+    {
+      "path": "tests/test_grpo.py",
+      "source": "phase2-stage2:tests/test_grpo.py",
+      "bytes": 18720,
+      "source_sha256": "b8ca4b9bd44445f3a35822b04405eb7ef398c1ae97ef50c3ca1176648d532a14",
+      "packaged_sha256": "b8ca4b9bd44445f3a35822b04405eb7ef398c1ae97ef50c3ca1176648d532a14"
+    },
+    {
+      "path": "tests/test_modal_ckpt_compare.py",
+      "source": "phase2-stage2:tests/test_modal_ckpt_compare.py",
+      "bytes": 1907,
+      "source_sha256": "42cd692a98d6e92797c3cadd4e17b38e5d59fec663d86b89fa1a071705b25673",
+      "packaged_sha256": "42cd692a98d6e92797c3cadd4e17b38e5d59fec663d86b89fa1a071705b25673"
+    },
+    {
+      "path": "tests/test_modal_flip_diagnostic.py",
+      "source": "phase2-stage2:tests/test_modal_flip_diagnostic.py",
+      "bytes": 4361,
+      "source_sha256": "fe02f795cfa5aa8e14eb59b97d6d1727fbb2452bec7a4ca3c1ccdb72153b5bfc",
+      "packaged_sha256": "fe02f795cfa5aa8e14eb59b97d6d1727fbb2452bec7a4ca3c1ccdb72153b5bfc"
+    },
+    {
+      "path": "tests/test_modal_progress.py",
+      "source": "phase2-stage2:tests/test_modal_progress.py",
+      "bytes": 7265,
+      "source_sha256": "5ab67fe66523a1d0b3485400d75e335951b9e52866070df194b16625a1a45b7b",
+      "packaged_sha256": "5ab67fe66523a1d0b3485400d75e335951b9e52866070df194b16625a1a45b7b"
+    },
+    {
+      "path": "tests/test_modal_sft.py",
+      "source": "phase2-stage2:tests/test_modal_sft.py",
+      "bytes": 7108,
+      "source_sha256": "c3bc35bd20791f11eb45cda6c4b9c697f8cb88c9106fe4e1e477c1d2235134d4",
+      "packaged_sha256": "c3bc35bd20791f11eb45cda6c4b9c697f8cb88c9106fe4e1e477c1d2235134d4"
+    },
+    {
+      "path": "tests/test_modal_sources.py",
+      "source": "phase2-stage2:tests/test_modal_sources.py",
+      "bytes": 4561,
+      "source_sha256": "de4c0fe7cdf290511b17f711efbdb06a85f6861ce6c2cc2c24718ad30bfa4a5e",
+      "packaged_sha256": "de4c0fe7cdf290511b17f711efbdb06a85f6861ce6c2cc2c24718ad30bfa4a5e"
+    },
+    {
+      "path": "tests/test_modal_submission_guards.py",
+      "source": "phase2-stage2:tests/test_modal_submission_guards.py",
+      "bytes": 7067,
+      "source_sha256": "d921bd60cc346cbad98f96a33a508d72539afc440fd9f1c6ef6fe3c819e1ece4",
+      "packaged_sha256": "d921bd60cc346cbad98f96a33a508d72539afc440fd9f1c6ef6fe3c819e1ece4"
+    },
+    {
+      "path": "tests/test_policies.py",
+      "source": "phase2-stage2:tests/test_policies.py",
+      "bytes": 3257,
+      "source_sha256": "e6f6db505065ac4f823c9bb41962e342ea671888430120cf8ef1fbec226822e7",
+      "packaged_sha256": "e6f6db505065ac4f823c9bb41962e342ea671888430120cf8ef1fbec226822e7"
+    },
+    {
+      "path": "tests/test_posttrain.py",
+      "source": "phase2-stage2:tests/test_posttrain.py",
+      "bytes": 5680,
+      "source_sha256": "db3319ceddd8bbced512d605a21d007584f4381fbeea1b103c40ffd5cad4b402",
+      "packaged_sha256": "db3319ceddd8bbced512d605a21d007584f4381fbeea1b103c40ffd5cad4b402"
+    },
+    {
+      "path": "tests/test_ppo_dense_rewards.py",
+      "source": "phase2-stage2:tests/test_ppo_dense_rewards.py",
+      "bytes": 10795,
+      "source_sha256": "e8c75b3febcbb0eb1aa05709ddcb8a46c644600866b05efc2981a6493a6f5374",
+      "packaged_sha256": "e8c75b3febcbb0eb1aa05709ddcb8a46c644600866b05efc2981a6493a6f5374"
+    },
+    {
+      "path": "tests/test_progress.py",
+      "source": "phase2-stage2:tests/test_progress.py",
+      "bytes": 4756,
+      "source_sha256": "d3e349835193c87e9bcff1bd6a42e18ba746000c263e98a1768ed8de776eb029",
+      "packaged_sha256": "d3e349835193c87e9bcff1bd6a42e18ba746000c263e98a1768ed8de776eb029"
+    },
+    {
+      "path": "tests/test_project_billing.py",
+      "source": "phase2-stage2:tests/test_project_billing.py",
+      "bytes": 31024,
+      "source_sha256": "7e06041a74d9935b6f805e48084a08f96ff90215f1f3feb588432bff21ddb072",
+      "packaged_sha256": "7e06041a74d9935b6f805e48084a08f96ff90215f1f3feb588432bff21ddb072"
+    },
+    {
+      "path": "tests/test_recap.py",
+      "source": "phase2-stage2:tests/test_recap.py",
+      "bytes": 50710,
+      "source_sha256": "1e779dafdadc1dfbb2daa15cdca10a2e5eaea76c7fe47432329bd9fe7d484696",
+      "packaged_sha256": "1e779dafdadc1dfbb2daa15cdca10a2e5eaea76c7fe47432329bd9fe7d484696"
+    },
+    {
+      "path": "tests/test_rl_loop.py",
+      "source": "phase2-stage2:tests/test_rl_loop.py",
+      "bytes": 24212,
+      "source_sha256": "878d341164829d061ef94863bc55f74c5433cf544007afdacc6f334a75bfee81",
+      "packaged_sha256": "878d341164829d061ef94863bc55f74c5433cf544007afdacc6f334a75bfee81"
+    },
+    {
+      "path": "tests/test_rollout.py",
+      "source": "phase2-stage2:tests/test_rollout.py",
+      "bytes": 25279,
+      "source_sha256": "0e70930dc5de2a291c9dea5afd6d12258817cd3c9715703a91da09f012cbffcc",
+      "packaged_sha256": "0e70930dc5de2a291c9dea5afd6d12258817cd3c9715703a91da09f012cbffcc"
+    },
+    {
+      "path": "tests/test_sft.py",
+      "source": "phase2-stage2:tests/test_sft.py",
+      "bytes": 6635,
+      "source_sha256": "ebe8538ccc0b62916580d18d37d5c753136e107f14619221dc68e16bf374e50b",
+      "packaged_sha256": "ebe8538ccc0b62916580d18d37d5c753136e107f14619221dc68e16bf374e50b"
+    },
+    {
+      "path": "tests/test_spend.py",
+      "source": "phase2-stage2:tests/test_spend.py",
+      "bytes": 32501,
+      "source_sha256": "7e7cb89c6debc3bffb31c54a4611b95bf3b0ebdbebe3a63590989e1d6649dbc4",
+      "packaged_sha256": "7e7cb89c6debc3bffb31c54a4611b95bf3b0ebdbebe3a63590989e1d6649dbc4"
+    },
+    {
+      "path": "tests/test_stage1_runner.py",
+      "source": "phase2-stage2:tests/test_stage1_runner.py",
+      "bytes": 42150,
+      "source_sha256": "b7cfa54b2bf46f3d15267c03be24740c5081e5b47af55afd957fff51fcdfd3e3",
+      "packaged_sha256": "b7cfa54b2bf46f3d15267c03be24740c5081e5b47af55afd957fff51fcdfd3e3"
+    },
+    {
+      "path": "tests/test_stage2.py",
+      "source": "phase2-stage2:tests/test_stage2.py",
+      "bytes": 198987,
+      "source_sha256": "e4c5497d6b4169b5a71f5c1573c6e224836cfc7b2d2e4b01cba0dc7d06f1a1dd",
+      "packaged_sha256": "e4c5497d6b4169b5a71f5c1573c6e224836cfc7b2d2e4b01cba0dc7d06f1a1dd"
+    },
+    {
+      "path": "tests/test_stage_analysis.py",
+      "source": "phase2-stage2:tests/test_stage_analysis.py",
+      "bytes": 7711,
+      "source_sha256": "c69700be7a31cc40e8cc1d13bef5a89c68e56fba005252ded3990d9b85ed3161",
+      "packaged_sha256": "c69700be7a31cc40e8cc1d13bef5a89c68e56fba005252ded3990d9b85ed3161"
+    },
+    {
+      "path": "tests/test_stage_power.py",
+      "source": "phase2-stage2:tests/test_stage_power.py",
+      "bytes": 4649,
+      "source_sha256": "b28657183c077fc40b20be504ffe9b0f1f5e03920add8eadf3a80f63c7c0bf33",
+      "packaged_sha256": "b28657183c077fc40b20be504ffe9b0f1f5e03920add8eadf3a80f63c7c0bf33"
+    },
+    {
+      "path": "tests/test_stage_protocols.py",
+      "source": "phase2-stage2:tests/test_stage_protocols.py",
+      "bytes": 7663,
+      "source_sha256": "382aad934d517eae093490b387b2734b9268de701f2a0762cf907e250b95dfed",
+      "packaged_sha256": "382aad934d517eae093490b387b2734b9268de701f2a0762cf907e250b95dfed"
+    },
+    {
+      "path": "tests/test_stage_wandb.py",
+      "source": "phase2-stage2:tests/test_stage_wandb.py",
+      "bytes": 28230,
+      "source_sha256": "44bcfe395014add7b81e60b0603aeda887b645f9c6568e4e51644e869b1a52c0",
+      "packaged_sha256": "44bcfe395014add7b81e60b0603aeda887b645f9c6568e4e51644e869b1a52c0"
+    },
+    {
+      "path": "tests/test_value.py",
+      "source": "phase2-stage2:tests/test_value.py",
+      "bytes": 1869,
+      "source_sha256": "e32da01aca68b1a48c9d8f60b44d07f9f9cbf70e66cb885f88fdc8bb075a020a",
+      "packaged_sha256": "e32da01aca68b1a48c9d8f60b44d07f9f9cbf70e66cb885f88fdc8bb075a020a"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/practice-smoke/summary.json",
+      "source": "phase2-stage2:runs/stage2/practice-smoke/summary.json",
+      "bytes": 61312,
+      "source_sha256": "a641c7872920334d4421b6703d955ae8caa5f36e91eb45973dd93f978982857a",
+      "packaged_sha256": "a641c7872920334d4421b6703d955ae8caa5f36e91eb45973dd93f978982857a"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/zero-parity/summary.json",
+      "source": "phase2-stage2:runs/stage2/zero-parity/summary.json",
+      "bytes": 59409,
+      "source_sha256": "2edaa8aa4a988d17915aff093564225a071b4fd7d87ce060abf67f54065c6d35",
+      "packaged_sha256": "2edaa8aa4a988d17915aff093564225a071b4fd7d87ce060abf67f54065c6d35"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/sampler-parity/summary.json",
+      "source": "phase2-stage2:runs/stage2/sampler-parity/summary.json",
+      "bytes": 9267,
+      "source_sha256": "1491fd4f8e94e284959675a4c4a97575195f0cc15a00fb12382a5b9b106c4f19",
+      "packaged_sha256": "1491fd4f8e94e284959675a4c4a97575195f0cc15a00fb12382a5b9b106c4f19"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/failure.json",
+      "source": "phase2-stage2:runs/stage2/failure.json",
+      "bytes": 576813,
+      "source_sha256": "e145577a09b1f3cfe3e53b1f94e2a4046ed881dd5473205c7bc2ae62d7906759",
+      "packaged_sha256": "e145577a09b1f3cfe3e53b1f94e2a4046ed881dd5473205c7bc2ae62d7906759"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2-probe/summary-resumed.json",
+      "source": "phase2-stage2:runs/stage2-probe/summary-resumed.json",
+      "bytes": 17561,
+      "source_sha256": "7e8fd7182295961e8485121e22f1b82eec260390fcbf15a51d6306a25aa0a36f",
+      "packaged_sha256": "7e8fd7182295961e8485121e22f1b82eec260390fcbf15a51d6306a25aa0a36f"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/probe-sft-1213/summary.json",
+      "source": "phase2-stage2:runs/probe-sft-1213/summary.json",
+      "bytes": 9457,
+      "source_sha256": "95bb0146b8fa793c15866fd08806f5689ce365791924c67326b3f365dc98cb2a",
+      "packaged_sha256": "95bb0146b8fa793c15866fd08806f5689ce365791924c67326b3f365dc98cb2a"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/probe-transfer-1213/summary.json",
+      "source": "phase2-stage2:runs/probe-transfer-1213/summary.json",
+      "bytes": 22990,
+      "source_sha256": "9c613169086c63484f670a1a247cf961e9063b157f6f14c7fb248e9ba1da54f9",
+      "packaged_sha256": "9c613169086c63484f670a1a247cf961e9063b157f6f14c7fb248e9ba1da54f9"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/probe-1213/A.json",
+      "source": "phase2-stage2:runs/probe-1213/A.json",
+      "bytes": 5537,
+      "source_sha256": "65fe1a52acc1b9a625e6b16613f3be23583aa7a2323aa76d04f9e73840956b42",
+      "packaged_sha256": "65fe1a52acc1b9a625e6b16613f3be23583aa7a2323aa76d04f9e73840956b42"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/probe-1213/B.json",
+      "source": "phase2-stage2:runs/probe-1213/B.json",
+      "bytes": 16668,
+      "source_sha256": "2d6172e4843b8c2dcbd01d710e6166a7093cc862ef42d788713f28f5c8ba1c52",
+      "packaged_sha256": "2d6172e4843b8c2dcbd01d710e6166a7093cc862ef42d788713f28f5c8ba1c52"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/dsrl-100-1e-05/round-0/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/dsrl-100-1e-05/round-0/training.json",
+      "bytes": 184429,
+      "source_sha256": "4ba5252f9387e0a50d1e952860a4dcd63f6b74d3f90adc7a4aac02070d185450",
+      "packaged_sha256": "4ba5252f9387e0a50d1e952860a4dcd63f6b74d3f90adc7a4aac02070d185450"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/dsrl-100-1e-05/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/dsrl-100-1e-05/round-1/training.json",
+      "bytes": 522992,
+      "source_sha256": "9456748aa1b3ecd63d31393a3d15986fb8ab4b71cd2f4a97479779fa194076c6",
+      "packaged_sha256": "9456748aa1b3ecd63d31393a3d15986fb8ab4b71cd2f4a97479779fa194076c6"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/dsrl-100-1e-05/round-2/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/dsrl-100-1e-05/round-2/training.json",
+      "bytes": 523207,
+      "source_sha256": "eec2ce6047bb94f43c12a8ea03bfab51801175349dd882d2804b0f2d8cb3f0fb",
+      "packaged_sha256": "eec2ce6047bb94f43c12a8ea03bfab51801175349dd882d2804b0f2d8cb3f0fb"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/dsrl-100-3e-05/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/dsrl-100-3e-05/round-1/training.json",
+      "bytes": 523683,
+      "source_sha256": "99dc000259513a9fe076aa379ad1d9dddcc27f5cf538b96c12182149de8ded50",
+      "packaged_sha256": "99dc000259513a9fe076aa379ad1d9dddcc27f5cf538b96c12182149de8ded50"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/dsrl-100-3e-06/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/dsrl-100-3e-06/round-1/training.json",
+      "bytes": 523005,
+      "source_sha256": "b13916fd2196e902577c22e6497f5ea38a3425df09e6995156cab4793a57af87",
+      "packaged_sha256": "b13916fd2196e902577c22e6497f5ea38a3425df09e6995156cab4793a57af87"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/expo-100-1e-06/round-0/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/expo-100-1e-06/round-0/training.json",
+      "bytes": 185199,
+      "source_sha256": "a49f9979c1bb5de554ffa3da8c71c250eaddb1216ca0643d2886afbb7b5b9fcc",
+      "packaged_sha256": "a49f9979c1bb5de554ffa3da8c71c250eaddb1216ca0643d2886afbb7b5b9fcc"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/expo-100-1e-06/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/expo-100-1e-06/round-1/training.json",
+      "bytes": 512325,
+      "source_sha256": "84e4f45889addda2a069c19432396941b688f1b6873dc4eb8fe1b1da000abd53",
+      "packaged_sha256": "84e4f45889addda2a069c19432396941b688f1b6873dc4eb8fe1b1da000abd53"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/expo-100-1e-06/round-2/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/expo-100-1e-06/round-2/training.json",
+      "bytes": 512298,
+      "source_sha256": "78645a75ebdf2e9043f70060d02e1f124e021171b229599ed269453f6322ea7a",
+      "packaged_sha256": "78645a75ebdf2e9043f70060d02e1f124e021171b229599ed269453f6322ea7a"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/expo-100-3e-06/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/expo-100-3e-06/round-1/training.json",
+      "bytes": 370750,
+      "source_sha256": "a61bf0606ff0677ece57ad4fe1ff7ef08e049d044eacf99e5190ad0ee272a119",
+      "packaged_sha256": "a61bf0606ff0677ece57ad4fe1ff7ef08e049d044eacf99e5190ad0ee272a119"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/expo-100-3e-07/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/expo-100-3e-07/round-1/training.json",
+      "bytes": 513240,
+      "source_sha256": "351db67dd23e2f13cdf65d8592539353b502cf527f13dec26955e18e8b2194d8",
+      "packaged_sha256": "351db67dd23e2f13cdf65d8592539353b502cf527f13dec26955e18e8b2194d8"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/expo-ft-100-1e-06/round-0/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/expo-ft-100-1e-06/round-0/training.json",
+      "bytes": 185222,
+      "source_sha256": "4e226438638e257525038184757a12959566c6f991d34f4a3ee1d41ec2a20e39",
+      "packaged_sha256": "4e226438638e257525038184757a12959566c6f991d34f4a3ee1d41ec2a20e39"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/expo-ft-100-1e-06/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/expo-ft-100-1e-06/round-1/training.json",
+      "bytes": 544938,
+      "source_sha256": "f9888c6b1e23a4d8f357fb1b2a9e2b8ac4e51267bcbc26ea714b3dee3b2d98ff",
+      "packaged_sha256": "f9888c6b1e23a4d8f357fb1b2a9e2b8ac4e51267bcbc26ea714b3dee3b2d98ff"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/expo-ft-100-1e-06/round-2/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/expo-ft-100-1e-06/round-2/training.json",
+      "bytes": 544686,
+      "source_sha256": "cac33bf688d4abcec83d1a3dda73ada53ab19a080753fc0360f2a95963629fcb",
+      "packaged_sha256": "cac33bf688d4abcec83d1a3dda73ada53ab19a080753fc0360f2a95963629fcb"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/expo-ft-100-3e-06/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/expo-ft-100-3e-06/round-1/training.json",
+      "bytes": 389499,
+      "source_sha256": "f85c25cd64d0e5bc51e0a2f2da7a29ba4803498df049806818d585c293e26430",
+      "packaged_sha256": "f85c25cd64d0e5bc51e0a2f2da7a29ba4803498df049806818d585c293e26430"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/expo-ft-100-3e-07/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/expo-ft-100-3e-07/round-1/training.json",
+      "bytes": 545609,
+      "source_sha256": "1eecf56e8c02501db7d645c68d16d6e51ca6286c926986e28aa8d2c639022f56",
+      "packaged_sha256": "1eecf56e8c02501db7d645c68d16d6e51ca6286c926986e28aa8d2c639022f56"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/grpo-100-1e-06/round-0/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/grpo-100-1e-06/round-0/training.json",
+      "bytes": 186664,
+      "source_sha256": "24bcec0def442a9493d18c6beb4e2832a4fcf3f05ebfada9e124849bf780cf9b",
+      "packaged_sha256": "24bcec0def442a9493d18c6beb4e2832a4fcf3f05ebfada9e124849bf780cf9b"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/grpo-100-1e-06/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/grpo-100-1e-06/round-1/training.json",
+      "bytes": 591674,
+      "source_sha256": "fcf542a783ed4e2e7dfcaeb94bea3df87fa402350f5145cd4f9b19ab26ec3fb7",
+      "packaged_sha256": "fcf542a783ed4e2e7dfcaeb94bea3df87fa402350f5145cd4f9b19ab26ec3fb7"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/grpo-100-1e-06/round-2/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/grpo-100-1e-06/round-2/training.json",
+      "bytes": 591704,
+      "source_sha256": "5799dd918afa7fa7f6119211218d6e6df25ff0c90dcadd34557e497bcafff1b6",
+      "packaged_sha256": "5799dd918afa7fa7f6119211218d6e6df25ff0c90dcadd34557e497bcafff1b6"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/grpo-100-3e-06/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/grpo-100-3e-06/round-1/training.json",
+      "bytes": 412939,
+      "source_sha256": "83e459c4bd93a290d366179f0e48d8530020fef886f39080a083ce2562a41c04",
+      "packaged_sha256": "83e459c4bd93a290d366179f0e48d8530020fef886f39080a083ce2562a41c04"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/grpo-100-3e-07/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/grpo-100-3e-07/round-1/training.json",
+      "bytes": 592024,
+      "source_sha256": "c0f74d18c83d60e51d1b49c442661c487dcb28846b202c72ce6cdc7b4a0bffc8",
+      "packaged_sha256": "c0f74d18c83d60e51d1b49c442661c487dcb28846b202c72ce6cdc7b4a0bffc8"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/ppo-100-1e-06/round-0/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/ppo-100-1e-06/round-0/training.json",
+      "bytes": 285384,
+      "source_sha256": "42815e9aa4f38070753a36d5c15b84e24574c9469765f63417dc47d1adc34a67",
+      "packaged_sha256": "42815e9aa4f38070753a36d5c15b84e24574c9469765f63417dc47d1adc34a67"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/ppo-100-1e-06/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/ppo-100-1e-06/round-1/training.json",
+      "bytes": 688640,
+      "source_sha256": "adeb8b3302d7442986f4972de0d25c27b92d19626670a8a51b023e58539e6bea",
+      "packaged_sha256": "adeb8b3302d7442986f4972de0d25c27b92d19626670a8a51b023e58539e6bea"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/ppo-100-1e-06/round-2/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/ppo-100-1e-06/round-2/training.json",
+      "bytes": 690358,
+      "source_sha256": "55131bf6babaa5a295e740c1a83c758170143c4e191d67048d8b4594875c8798",
+      "packaged_sha256": "55131bf6babaa5a295e740c1a83c758170143c4e191d67048d8b4594875c8798"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/ppo-100-3e-06/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/ppo-100-3e-06/round-1/training.json",
+      "bytes": 571576,
+      "source_sha256": "36ac5f001d2066095a997006af3ad07e32459b33ec51787aa3ccf26747626c65",
+      "packaged_sha256": "36ac5f001d2066095a997006af3ad07e32459b33ec51787aa3ccf26747626c65"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/ppo-100-3e-07/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/ppo-100-3e-07/round-1/training.json",
+      "bytes": 689533,
+      "source_sha256": "b8d5dec34f63478888dcb951597fa5f502130b8b2ffc2ca70db021ae523836ee",
+      "packaged_sha256": "b8d5dec34f63478888dcb951597fa5f502130b8b2ffc2ca70db021ae523836ee"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/ppo-dense-100-1e-06/round-0/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/ppo-dense-100-1e-06/round-0/training.json",
+      "bytes": 381832,
+      "source_sha256": "6e00094a679475cc05dd0215def7e70437a6e3d93a6f423a7afe6672e468a108",
+      "packaged_sha256": "6e00094a679475cc05dd0215def7e70437a6e3d93a6f423a7afe6672e468a108"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/ppo-dense-100-1e-06/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/ppo-dense-100-1e-06/round-1/training.json",
+      "bytes": 786550,
+      "source_sha256": "147edaff008a8fca5e2eda2f49dac909e46a739e5601b4ae5052e090177cadd3",
+      "packaged_sha256": "147edaff008a8fca5e2eda2f49dac909e46a739e5601b4ae5052e090177cadd3"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/ppo-dense-100-1e-06/round-2/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/ppo-dense-100-1e-06/round-2/training.json",
+      "bytes": 787048,
+      "source_sha256": "632c1bdb45ca18c9c083dae16073a28ba198f6a1c53ddd78feaacba6ee11c1ba",
+      "packaged_sha256": "632c1bdb45ca18c9c083dae16073a28ba198f6a1c53ddd78feaacba6ee11c1ba"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/ppo-dense-100-3e-06/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/ppo-dense-100-3e-06/round-1/training.json",
+      "bytes": 542405,
+      "source_sha256": "15b5d1affa87050addf1df199e3900854d014ac5e9fd59192f6d955eb84f70a6",
+      "packaged_sha256": "15b5d1affa87050addf1df199e3900854d014ac5e9fd59192f6d955eb84f70a6"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage2/fits/ppo-dense-100-3e-07/round-1/training.json",
+      "source": "phase2-stage2:runs/stage2/fits/ppo-dense-100-3e-07/round-1/training.json",
+      "bytes": 786578,
+      "source_sha256": "6b0763c93349674f14d5c902c14627125cf663c9bea4b389e32261186ef6b838",
+      "packaged_sha256": "6b0763c93349674f14d5c902c14627125cf663c9bea4b389e32261186ef6b838"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage1/pilot-practice/summary.json",
+      "source": "phase2-comparison:runs/stage1/pilot-practice/summary.json",
+      "bytes": 179475,
+      "source_sha256": "8b94c2371fcbfdd6d79703009e14b10cbeeda72bef08a92f0ab624b3db4283e8",
+      "packaged_sha256": "8b94c2371fcbfdd6d79703009e14b10cbeeda72bef08a92f0ab624b3db4283e8"
+    },
+    {
+      "path": "experiments/05_comparison/evidence/stage1/pilot-recap-dense-1e-4/training.json",
+      "source": "phase2-comparison:runs/stage1/pilot-recap-dense-1e-4/training.json",
+      "bytes": 235369,
+      "source_sha256": "1e75f03aa4896b93408fbf8823ba9a1bb73d6670317bda1cd90f0e551c9d89db",
+      "packaged_sha256": "1e75f03aa4896b93408fbf8823ba9a1bb73d6670317bda1cd90f0e551c9d89db"
+    },
+    {
+      "path": "scripts/diagnostics/probe_diagnostic.py",
+      "source": "phase2-stage2:notes/briefs/probe_diagnostic.py",
+      "bytes": 33105,
+      "source_sha256": "2bb26c754c057fbb0fb4e9a0859582250a2b6f7f7dd9232692eb20f2f99995a8",
+      "packaged_sha256": "2bb26c754c057fbb0fb4e9a0859582250a2b6f7f7dd9232692eb20f2f99995a8"
+    },
+    {
+      "path": "scripts/diagnostics/probe_sft.py",
+      "source": "phase2-stage2:notes/briefs/probe_sft.py",
+      "bytes": 19147,
+      "source_sha256": "de0fb63c3a42c05b79442e226a48555bb63cce8e6e476ebd28f8a19f7a427a97",
+      "packaged_sha256": "de0fb63c3a42c05b79442e226a48555bb63cce8e6e476ebd28f8a19f7a427a97"
+    },
+    {
+      "path": "scripts/diagnostics/probe_transfer.py",
+      "source": "phase2-stage2:notes/briefs/probe_transfer.py",
+      "bytes": 16259,
+      "source_sha256": "2e07bc20ead656578fc8a99f59c618960905e3587229e1cd681116b3963c6979",
+      "packaged_sha256": "2e07bc20ead656578fc8a99f59c618960905e3587229e1cd681116b3963c6979"
+    },
+    {
+      "path": "scripts/diagnostics/probe_transfer_resume.py",
+      "source": "phase2-stage2:notes/briefs/probe_transfer_resume.py",
+      "bytes": 11827,
+      "source_sha256": "095f488e20196565adf0ae1e075f8bb6d7ec9362c76af6ed26c934b4f1880e9a",
+      "packaged_sha256": "095f488e20196565adf0ae1e075f8bb6d7ec9362c76af6ed26c934b4f1880e9a"
+    }
+  ]
+}

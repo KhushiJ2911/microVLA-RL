@@ -13,12 +13,11 @@ import site
 import sys
 from tempfile import TemporaryDirectory
 import time
-import tomllib
 from types import SimpleNamespace
 
-from core.common import DEMO_CACHE, atomic_write, microvla_root
-from infra.modal_app import modal
-from infra.spend import DEFAULT_CAP, MARGIN, reserve
+from core.common import DEMO_CACHE, atomic_write, dependency_versions, microvla_root
+from infra.modal_app import RENDER_ENV, STAGE2_CPU_ENV, modal
+from infra.spend import DEFAULT_CAP, MARGIN, SpendRefused, assert_no_failure, reserve
 
 
 app = modal.App("microvla-sft-cli")
@@ -30,16 +29,16 @@ REMOTE_PACK = "/opt/sft-data/subset.npz"
 TEACHER = "google/siglip-base-patch16-224"
 
 
-def training_image(root, extra_packages=()):
-    lock = tomllib.loads((root / "uv.lock").read_text())
-    versions = {package["name"]: package["version"] for package in lock["package"]}
+def training_image(root, extra_packages=(), *, source_files=None):
+    versions = dependency_versions(root, source_files)
+    env = STAGE2_CPU_ENV | RENDER_ENV if source_files is not None else {}
     packages = ("torch", "numpy", "pillow", "transformers", "huggingface-hub", "safetensors", "wandb",
                 *extra_packages)
     return (modal.Image.debian_slim(python_version="3.12")
             .apt_install("build-essential", "libgomp1")
             .pip_install(*(f"{name}=={versions[name]}" for name in packages),
                          index_url="https://pypi.org/simple")
-            .env({"MICROVLA_ROOT": REMOTE_ROOT, "HF_HUB_CACHE": "/opt/hf-hub", "WANDB_CONSOLE": "off"}))
+            .env({"MICROVLA_ROOT": REMOTE_ROOT, "HF_HUB_CACHE": "/opt/hf-hub", "WANDB_CONSOLE": "off", **env}))
 
 
 def image_for(root):
@@ -124,16 +123,19 @@ def main(demos_per_task: str, out: str, cache: str | None = None, gpu: str = "L4
         raise ValueError("--compile requires L4 or A10G because the T4 is outside Triton's GPU support")
     if wandb not in ("disabled", "online"):
         raise ValueError("--wandb must be disabled or online")
-    secrets = wandb_secrets(wandb)
 
     # A standalone Modal CLI can use microVLA's local NumPy and Torch installation.
     root = microvla_root()
     if find_spec("torch") is None:
         site.addsitedir(str(root / ".venv/lib/python3.12/site-packages"))
+    from core import stage_layout
+
+    out_path = Path(out).expanduser().resolve()
+    stage_layout.require_runner_output(out_path)
+    secrets = wandb_secrets(wandb)
     from methods.sft import output_lock, pack_subset
 
     cache_path = Path(cache).expanduser() if cache else DEMO_CACHE
-    out_path = Path(out).expanduser().resolve()
     settings = dict(steps=steps, distill_steps=distill_steps, batch_size=batch_size,
                     distill_batch_size=distill_batch_size, lr=lr, ema=ema,
                     color_jitter=color_jitter, seed=seed, compile=compile, wandb=wandb)
@@ -159,11 +161,16 @@ def main(demos_per_task: str, out: str, cache: str | None = None, gpu: str = "L4
 
         rate = GPU_RATES[gpu] / 3600 + CPU * CPU_RATE + MEMORY_MIB / 1024 * MEMORY_RATE
         with reserve(spend_cap, len(calls) * 3600 * rate * MARGIN, app_name=remote_app.name) as receipt:
-            with modal.enable_output(), remote_app.run(), ThreadPoolExecutor(max_workers=len(calls)) as pool:
+            blocked = None
+            with modal.enable_output(), receipt.run(remote_app), ThreadPoolExecutor(max_workers=len(calls)) as pool:
                 pending = {}
                 for k, function in calls.items():
                     try:
+                        assert_no_failure()
                         call = function.spawn(dict(settings, demos_per_task=k), destinations[k].name, gpu)
+                    except SpendRefused as exc:
+                        blocked = exc
+                        break
                     except Exception as exc:
                         failures.append((k, exc))
                         continue
@@ -185,10 +192,12 @@ def main(demos_per_task: str, out: str, cache: str | None = None, gpu: str = "L4
                           f"estimated compute ${estimate:.4f} ({gpu} + CPU/memory)", flush=True)
                     seconds += duration
                     cost += estimate
+            if blocked is not None:
+                raise blocked
             if failures:
                 failed = ", ".join(f"K={k} ({type(exc).__name__})" for k, exc in failures)
                 raise RuntimeError(f"Modal training failed for {failed}") from failures[0][1]
-            receipt(cost)
+            receipt.succeeded(cost)
     if len(counts) > 1:
         print(f"Completed sweep jobs: {seconds:.1f} GPU seconds, estimated compute ${cost:.4f}", flush=True)
 

@@ -1,0 +1,2633 @@
+{
+  "arm_labels": {
+    "dsrl:zero": "DSRL, fixed-variance noise PPO:zero",
+    "expo-ft:zero": "EXPO-FT:zero",
+    "expo:zero": "EXPO (frozen base):zero",
+    "grpo:zero": "grpo:zero",
+    "ppo-dense:zero": "ppo-dense:zero",
+    "ppo:zero": "ppo:zero",
+    "v1": "v1"
+  },
+  "arms": {
+    "dsrl:zero": {
+      "episodes": 200,
+      "modal_cost": 0.1826310765804986,
+      "rate": 0.705,
+      "successes": 141,
+      "wilson95": [
+        0.6384128547538122,
+        0.7638605614315084
+      ]
+    },
+    "expo-ft:zero": {
+      "episodes": 200,
+      "modal_cost": 0.1826310765804986,
+      "rate": 0.705,
+      "successes": 141,
+      "wilson95": [
+        0.6384128547538122,
+        0.7638605614315084
+      ]
+    },
+    "expo:zero": {
+      "episodes": 200,
+      "modal_cost": 0.1826310765804986,
+      "rate": 0.705,
+      "successes": 141,
+      "wilson95": [
+        0.6384128547538122,
+        0.7638605614315084
+      ]
+    },
+    "grpo:zero": {
+      "episodes": 200,
+      "modal_cost": 0.1826310765804986,
+      "rate": 0.705,
+      "successes": 141,
+      "wilson95": [
+        0.6384128547538122,
+        0.7638605614315084
+      ]
+    },
+    "ppo-dense:zero": {
+      "episodes": 200,
+      "modal_cost": 0.1826310765804986,
+      "rate": 0.705,
+      "successes": 141,
+      "wilson95": [
+        0.6384128547538122,
+        0.7638605614315084
+      ]
+    },
+    "ppo:zero": {
+      "episodes": 200,
+      "modal_cost": 0.1826310765804986,
+      "rate": 0.705,
+      "successes": 141,
+      "wilson95": [
+        0.6384128547538122,
+        0.7638605614315084
+      ]
+    },
+    "v1": {
+      "episodes": 200,
+      "modal_cost": 0.1826310765804986,
+      "rate": 0.705,
+      "successes": 141,
+      "wilson95": [
+        0.6384128547538122,
+        0.7638605614315084
+      ]
+    }
+  },
+  "checkpoints": [
+    {
+      "arm": "v1",
+      "sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+      "spec": "tiny:/workspace/Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt"
+    },
+    {
+      "arm": "grpo:zero",
+      "method": "grpo",
+      "sha256": "6296318456820ce2d90926efa2376eab0551b26bff2e18c85c6db070cef2f55c",
+      "spec": "tiny:/workspace/microVLA-RL-stage2/runs/stage2/fits/grpo-100-1e-06/round-0/latest.pt",
+      "training_sha256": "35032704b96d95f1ffa2f6bbb86fe652ef727960f435dffeef69202b61828067",
+      "worker_entries": {
+        "round0": 1
+      }
+    },
+    {
+      "arm": "ppo:zero",
+      "method": "ppo",
+      "sha256": "8f83debb1f5ce20b5a0ae3a43c5e6073453ecbbaa88d9c89f4f11adfd3ebe06a",
+      "spec": "tiny:/workspace/microVLA-RL-stage2/runs/stage2/fits/ppo-100-1e-06/round-0/latest.pt",
+      "training_sha256": "c230c08e0d0ac7a6f17ac02e00023e4d5482f573b9c7b56c3d8aae59e916765a",
+      "worker_entries": {
+        "round0": 1
+      }
+    },
+    {
+      "arm": "ppo-dense:zero",
+      "method": "ppo-dense",
+      "sha256": "a4af7b69de862ddd7a2c025b8cdd6e60586ba109878b9ce1c85b7d5a7f419a67",
+      "spec": "tiny:/workspace/microVLA-RL-stage2/runs/stage2/fits/ppo-dense-100-1e-06/round-0/latest.pt",
+      "training_sha256": "9ef73f5e4a5a2175716539a1a5e92dd9a30ae2fd09e90c1135c29428ce62b95a",
+      "worker_entries": {
+        "round0": 1
+      }
+    },
+    {
+      "arm": "dsrl:zero",
+      "bundle_components": {
+        "actor": "846c0a2e08a80f1275c453d3c6bb738a7b0d337b17d7bc8cb19f21dd1b600fa3",
+        "base": "87da0fdd5d84ac8740d14f556bb18d5711838f5ad1191d53c8f4f0946821ab0a"
+      },
+      "method": "dsrl",
+      "sha256": "a7202257e6a9e26604d50293e47c7e52241d6951cb66c7d8269d3d8fd2ae780c",
+      "spec": "stage2-euler:/workspace/microVLA-RL-stage2/runs/stage2/fits/dsrl-100-1e-05/round-0/latest.pt",
+      "training_sha256": "5af1310c657f8fac2f5d4d5e954f2cae14f5cf26dd95588d67b243cf3664a49b",
+      "worker_entries": {
+        "round0": 1
+      }
+    },
+    {
+      "arm": "expo:zero",
+      "bundle_components": {
+        "actor": "454566c987b5f37f7334a9fc203c8244a6153d0ffbd42bd3e0fcfb53a5cd6c70",
+        "base": "87da0fdd5d84ac8740d14f556bb18d5711838f5ad1191d53c8f4f0946821ab0a",
+        "target_q": "e981b56d8551b02d30920311b4672cfa897dffdbec8c9e4d91b58ed3206970ab",
+        "twin_q": "e981b56d8551b02d30920311b4672cfa897dffdbec8c9e4d91b58ed3206970ab"
+      },
+      "method": "expo",
+      "sha256": "0c56e49a6b83dd9302b247bae51d6f8c239b6a06480f8a7cdf78ecc530214794",
+      "spec": "stage2-euler:/workspace/microVLA-RL-stage2/runs/stage2/fits/expo-100-1e-06/round-0/latest.pt",
+      "training_sha256": "20ca0bbe65d12c7caa5120d9d1c8c06d4ebb991eb2bdd73479bbe59da21b31f4",
+      "worker_entries": {
+        "round0": 1
+      }
+    },
+    {
+      "arm": "expo-ft:zero",
+      "bundle_components": {
+        "actor": "454566c987b5f37f7334a9fc203c8244a6153d0ffbd42bd3e0fcfb53a5cd6c70",
+        "base": "87da0fdd5d84ac8740d14f556bb18d5711838f5ad1191d53c8f4f0946821ab0a",
+        "target_q": "e981b56d8551b02d30920311b4672cfa897dffdbec8c9e4d91b58ed3206970ab",
+        "twin_q": "e981b56d8551b02d30920311b4672cfa897dffdbec8c9e4d91b58ed3206970ab"
+      },
+      "method": "expo-ft",
+      "sha256": "c998cff92f92e73b88fa78080b6b343b2622a7271ed445e8149d7978dcb083c5",
+      "spec": "stage2-euler:/workspace/microVLA-RL-stage2/runs/stage2/fits/expo-ft-100-1e-06/round-0/latest.pt",
+      "training_sha256": "5ac154a87ec8a1f0be2e6993978df31d4a1c9de0d867a6c2b031ec39cc1dce11",
+      "worker_entries": {
+        "round0": 1
+      }
+    }
+  ],
+  "co_located_jobs": 200,
+  "deployment": {
+    "DSRL, fixed-variance noise PPO:zero": {
+      "allocated_worker_seconds": 3615.8513751123555,
+      "edit_wins": 0,
+      "editor_calls": 0,
+      "expert_calls": 56550,
+      "mean_episode_wall_s": 17.405925624484997,
+      "noise_head_calls": 5655,
+      "p50_decision_s": 0.22293969700000105,
+      "p95_decision_s": 0.28454292890000515,
+      "prefix_passes": 5655,
+      "q_scores": 0
+    },
+    "EXPO (frozen base):zero": {
+      "allocated_worker_seconds": 3618.409357663488,
+      "edit_wins": 0,
+      "editor_calls": 5655,
+      "expert_calls": 56550,
+      "mean_episode_wall_s": 17.41210637999,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.22443354799999327,
+      "p95_decision_s": 0.28164297749999606,
+      "prefix_passes": 5655,
+      "q_scores": 22620
+    },
+    "EXPO-FT:zero": {
+      "allocated_worker_seconds": 3616.88505875359,
+      "edit_wins": 0,
+      "editor_calls": 5655,
+      "expert_calls": 56550,
+      "mean_episode_wall_s": 17.38340399567,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.2234544249999999,
+      "p95_decision_s": 0.2808633381000022,
+      "prefix_passes": 5655,
+      "q_scores": 22620
+    },
+    "grpo:zero": {
+      "allocated_worker_seconds": 3703.4433265501243,
+      "edit_wins": 0,
+      "editor_calls": 0,
+      "expert_calls": 56550,
+      "mean_episode_wall_s": 17.80058264048,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.2256305469999944,
+      "p95_decision_s": 0.282248244900002,
+      "prefix_passes": 5655,
+      "q_scores": 0
+    },
+    "ppo-dense:zero": {
+      "allocated_worker_seconds": 3624.928559053751,
+      "edit_wins": 0,
+      "editor_calls": 0,
+      "expert_calls": 56550,
+      "mean_episode_wall_s": 17.475954011785,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.22399583499999665,
+      "p95_decision_s": 0.2813188833999903,
+      "prefix_passes": 5655,
+      "q_scores": 0
+    },
+    "ppo:zero": {
+      "allocated_worker_seconds": 3631.8755879343007,
+      "edit_wins": 0,
+      "editor_calls": 0,
+      "expert_calls": 56550,
+      "mean_episode_wall_s": 17.50367414049,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.22264688799999988,
+      "p95_decision_s": 0.2802793843999908,
+      "prefix_passes": 5655,
+      "q_scores": 0
+    },
+    "v1": {
+      "allocated_worker_seconds": 10462.82223162639,
+      "edit_wins": 0,
+      "editor_calls": 0,
+      "expert_calls": 56550,
+      "mean_episode_wall_s": 38.716703389370004,
+      "noise_head_calls": 0,
+      "p50_decision_s": 0.22375157699999448,
+      "p95_decision_s": 0.28894364589999666,
+      "prefix_passes": 5655,
+      "q_scores": 0
+    }
+  },
+  "gates": {
+    "dsrl:zero": {
+      "complete_pairs": 200,
+      "discordant_starts": 0,
+      "passed": true,
+      "successes": 141,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "expo-ft:zero": {
+      "complete_pairs": 200,
+      "discordant_starts": 0,
+      "passed": true,
+      "successes": 141,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "expo:zero": {
+      "complete_pairs": 200,
+      "discordant_starts": 0,
+      "passed": true,
+      "successes": 141,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "grpo:zero": {
+      "complete_pairs": 200,
+      "discordant_starts": 0,
+      "passed": true,
+      "successes": 141,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "ppo-dense:zero": {
+      "complete_pairs": 200,
+      "discordant_starts": 0,
+      "passed": true,
+      "successes": 141,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "ppo:zero": {
+      "complete_pairs": 200,
+      "discordant_starts": 0,
+      "passed": true,
+      "successes": 141,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    }
+  },
+  "lock_sha256": "c132de0141c1d54a8c1547a71263409304d7868b26cbb39b3c966e241656d797",
+  "modal_cost": 1.2784175360634902,
+  "paired": {
+    "dsrl:zero vs expo-ft:zero": {
+      "arm_a": "dsrl:zero",
+      "arm_b": "expo-ft:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "dsrl:zero vs expo:zero": {
+      "arm_a": "dsrl:zero",
+      "arm_b": "expo:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "expo:zero vs expo-ft:zero": {
+      "arm_a": "expo:zero",
+      "arm_b": "expo-ft:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "grpo:zero vs dsrl:zero": {
+      "arm_a": "grpo:zero",
+      "arm_b": "dsrl:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "grpo:zero vs expo-ft:zero": {
+      "arm_a": "grpo:zero",
+      "arm_b": "expo-ft:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "grpo:zero vs expo:zero": {
+      "arm_a": "grpo:zero",
+      "arm_b": "expo:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "grpo:zero vs ppo-dense:zero": {
+      "arm_a": "grpo:zero",
+      "arm_b": "ppo-dense:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "grpo:zero vs ppo:zero": {
+      "arm_a": "grpo:zero",
+      "arm_b": "ppo:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "ppo-dense:zero vs dsrl:zero": {
+      "arm_a": "ppo-dense:zero",
+      "arm_b": "dsrl:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "ppo-dense:zero vs expo-ft:zero": {
+      "arm_a": "ppo-dense:zero",
+      "arm_b": "expo-ft:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "ppo-dense:zero vs expo:zero": {
+      "arm_a": "ppo-dense:zero",
+      "arm_b": "expo:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "ppo:zero vs dsrl:zero": {
+      "arm_a": "ppo:zero",
+      "arm_b": "dsrl:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "ppo:zero vs expo-ft:zero": {
+      "arm_a": "ppo:zero",
+      "arm_b": "expo-ft:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "ppo:zero vs expo:zero": {
+      "arm_a": "ppo:zero",
+      "arm_b": "expo:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "ppo:zero vs ppo-dense:zero": {
+      "arm_a": "ppo:zero",
+      "arm_b": "ppo-dense:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "v1 vs dsrl:zero": {
+      "arm_a": "v1",
+      "arm_b": "dsrl:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "v1 vs expo-ft:zero": {
+      "arm_a": "v1",
+      "arm_b": "expo-ft:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "v1 vs expo:zero": {
+      "arm_a": "v1",
+      "arm_b": "expo:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "v1 vs grpo:zero": {
+      "arm_a": "v1",
+      "arm_b": "grpo:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "v1 vs ppo-dense:zero": {
+      "arm_a": "v1",
+      "arm_b": "ppo-dense:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "v1 vs ppo:zero": {
+      "arm_a": "v1",
+      "arm_b": "ppo:zero",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 6,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 11,
+          "both_succeed": 9,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 6,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 4,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 9,
+          "both_succeed": 11,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 59,
+        "both_succeed": 141,
+        "only_a": 0,
+        "only_b": 0
+      }
+    }
+  },
+  "per_task": {
+    "0": {
+      "dsrl:zero": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "expo-ft:zero": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "expo:zero": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "grpo:zero": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "ppo-dense:zero": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "ppo:zero": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "task_text": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      }
+    },
+    "1": {
+      "dsrl:zero": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "expo-ft:zero": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "expo:zero": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "grpo:zero": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "ppo-dense:zero": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "ppo:zero": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "task_text": "pick up the black bowl next to the ramekin and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      }
+    },
+    "2": {
+      "dsrl:zero": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "expo-ft:zero": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "expo:zero": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "grpo:zero": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "ppo-dense:zero": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "ppo:zero": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "task_text": "pick up the black bowl from table center and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      }
+    },
+    "3": {
+      "dsrl:zero": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "expo-ft:zero": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "expo:zero": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "grpo:zero": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "ppo-dense:zero": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "ppo:zero": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "task_text": "pick up the black bowl on the cookie box and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      }
+    },
+    "4": {
+      "dsrl:zero": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      },
+      "expo-ft:zero": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      },
+      "expo:zero": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      },
+      "grpo:zero": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      },
+      "ppo-dense:zero": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      },
+      "ppo:zero": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      },
+      "task_text": "pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      }
+    },
+    "5": {
+      "dsrl:zero": {
+        "episodes": 20,
+        "successes": 6,
+        "wilson95": [
+          0.1454772448676043,
+          0.5189728183535235
+        ]
+      },
+      "expo-ft:zero": {
+        "episodes": 20,
+        "successes": 6,
+        "wilson95": [
+          0.1454772448676043,
+          0.5189728183535235
+        ]
+      },
+      "expo:zero": {
+        "episodes": 20,
+        "successes": 6,
+        "wilson95": [
+          0.1454772448676043,
+          0.5189728183535235
+        ]
+      },
+      "grpo:zero": {
+        "episodes": 20,
+        "successes": 6,
+        "wilson95": [
+          0.1454772448676043,
+          0.5189728183535235
+        ]
+      },
+      "ppo-dense:zero": {
+        "episodes": 20,
+        "successes": 6,
+        "wilson95": [
+          0.1454772448676043,
+          0.5189728183535235
+        ]
+      },
+      "ppo:zero": {
+        "episodes": 20,
+        "successes": 6,
+        "wilson95": [
+          0.1454772448676043,
+          0.5189728183535235
+        ]
+      },
+      "task_text": "pick up the black bowl on the ramekin and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 6,
+        "wilson95": [
+          0.1454772448676043,
+          0.5189728183535235
+        ]
+      }
+    },
+    "6": {
+      "dsrl:zero": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "expo-ft:zero": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "expo:zero": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "grpo:zero": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "ppo-dense:zero": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "ppo:zero": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "task_text": "pick up the black bowl next to the cookie box and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      }
+    },
+    "7": {
+      "dsrl:zero": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "expo-ft:zero": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "expo:zero": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "grpo:zero": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "ppo-dense:zero": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "ppo:zero": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "task_text": "pick up the black bowl on the stove and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      }
+    },
+    "8": {
+      "dsrl:zero": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "expo-ft:zero": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "expo:zero": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "grpo:zero": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "ppo-dense:zero": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "ppo:zero": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "task_text": "pick up the black bowl next to the plate and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      }
+    },
+    "9": {
+      "dsrl:zero": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "expo-ft:zero": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "expo:zero": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "grpo:zero": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "ppo-dense:zero": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "ppo:zero": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "task_text": "pick up the black bowl on the wooden cabinet and place it on the plate",
+      "v1": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      }
+    }
+  },
+  "planned_starts": 200,
+  "results_sha256": "073908a31ad0ee61a8f83c6421121e7ade56e928454f418ea3a4400af2520dc2",
+  "run_id": "9ca38520dc993698e8da1be4eb84d387fbf46696e0d6842aff4d680bc9f6a005",
+  "settled_jobs_checked": 0,
+  "settled_mismatches": 0,
+  "sha256": "169b65afe9b9ed0f64f59ef855116c2dfcc0d88695d48d1661c202a9e93baa47",
+  "valid_starts": 200,
+  "voided_by_task": {
+    "0": 0,
+    "1": 0,
+    "2": 0,
+    "3": 0,
+    "4": 0,
+    "5": 0,
+    "6": 0,
+    "7": 0,
+    "8": 0,
+    "9": 0
+  },
+  "voided_starts": 0,
+  "worker": {
+    "cpu": 2.0,
+    "gpu": null,
+    "lp_threads": null,
+    "memory": 6144,
+    "mujoco_gl": "egl",
+    "num_envs": 1,
+    "render_on_demand": true
+  },
+  "worker_source_sha256": "a8d2f96ff8305c029d7695a8aae89ed8b0b9429ba409e8f4d060fc6b943c475d"
+}

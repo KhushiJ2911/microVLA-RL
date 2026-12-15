@@ -10,7 +10,7 @@ from core.common import MICROVLA_ROOT, V1_CHECKPOINT
 from core.rollout import index_range, job_key, make_jobs
 from infra.modal_app import (MOUNTED_CHECKPOINT, RolloutConfig, modal, rollout_function,
                              rollout_reservation, slim_checkpoint)
-from infra.spend import DEFAULT_CAP, reserve
+from infra.spend import DEFAULT_CAP, assert_no_failure, reserve
 
 
 ARMS = ("cpu2-old", "cpu2-on-demand", "cpu8-vector", "gpu-vector")
@@ -26,7 +26,9 @@ def run_arm(config, spec, checkpoint, jobs, shard_size, max_containers, spend_ca
         remote = rollout_function(app, MICROVLA_ROOT, checkpoint, config, max_containers=max_containers)
         with reserve(spend_cap, rollout_reservation(config, len(group)), app_name=app.name) as receipt:
             durations = []
-            with modal.enable_output(), app.run():
+            pending = {job_key(spec, job) for call in group for job in call[1]}
+            with modal.enable_output(), receipt.run(app):
+                assert_no_failure()
                 for outputs, seconds, renderer in remote.starmap(group, order_outputs=False):
                     durations.append(seconds)
                     worker_seconds += seconds
@@ -35,10 +37,13 @@ def run_arm(config, spec, checkpoint, jobs, shard_size, max_containers, spend_ca
                         key = job_key(spec, row)
                         if key in rows:
                             raise RuntimeError(f"Duplicate rollout result for {key}")
+                        if key not in pending:
+                            raise RuntimeError(f"Unexpected rollout result for {key}")
+                        pending.remove(key)
                         rows[key] = row
-            if len(durations) != len(group):
+            if pending or len(durations) != len(group):
                 raise RuntimeError("Modal returned an incomplete benchmark wave")
-            receipt(sum(durations) * config.hourly_cost / 3600)
+            receipt.succeeded(sum(durations) * config.hourly_cost / 3600)
     if rows.keys() != {job_key(spec, job) for job in jobs}:
         raise RuntimeError("Modal returned an incomplete benchmark workload")
     return rows, time.perf_counter() - start, worker_seconds, sorted(renderers)

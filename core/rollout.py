@@ -21,18 +21,21 @@ import numpy as np
 import torch
 
 from core import envs
-from core.policies import DSRLPolicy, TinyVLA, checkpoint_digest, dsrl_digest, dsrl_paths, load_policy
+from core.policies import (DSRLPolicy, RECAP_SPECS, TINY_SPECS, TinyVLA, checkpoint_digest, dsrl_digest, dsrl_paths,
+                           load_policy, tiny_policy_spec, tiny_spec_parts)
 
 GROUP_FIELDS = ("group_id", "reset_seed", "replica_id")
 SETTLED_FIELDS = ("settled_pose_sha256", "settled_obs_sha256")
+STAGE2_PAIRING_FIELDS = (*SETTLED_FIELDS, "settled_obs_components", "host_cpu")
 SHARD_IDENTITY_FIELDS = (*GROUP_FIELDS, *SETTLED_FIELDS, "behavior_sha256")
+FIRST_FRAME_FIELD = "first_frame_sha256"
 
 
 def verify_reset(job):
     return "group_id" in job or job.get("verify_reset", False)
 
 
-def host_cpu():
+def host_cpu(*, include_flags=False):
     try:
         first_cpu = Path("/proc/cpuinfo").read_text().split("\n\n", 1)[0]
     except OSError:
@@ -40,8 +43,12 @@ def host_cpu():
     fields = dict(tuple(part.strip() for part in line.split(":", 1))
                   for line in first_cpu.splitlines() if ":" in line)
     flags = fields.get("flags", fields.get("Features"))
-    return dict(model_name=fields.get("model name"),
-                flags_sha256=hashlib.sha256(" ".join(sorted(flags.split())).encode()).hexdigest() if flags else None)
+    names = sorted(flags.split()) if flags else []
+    result = dict(model_name=fields.get("model name"),
+                  flags_sha256=hashlib.sha256(" ".join(names).encode()).hexdigest() if names else None)
+    if include_flags:
+        result["flags"] = names
+    return result
 
 
 def shard_metadata():
@@ -77,6 +84,20 @@ def chunk_seed(job, chunk):
     return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "little")
 
 
+def edit_seed(base_seed):
+    key = f"stage2-edit-v1:{base_seed}:gaussian-edit:0"
+    return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "little")
+
+
+def edit_draw(seed):
+    return torch.randn(1, 35, generator=torch.Generator().manual_seed(seed))
+
+
+def score_success_hold(env, action, cameras, frames, progress):
+    trace = envs.success_hold(env, action, cameras=cameras, frames=frames)
+    return trace, progress.strict_success(trace[-1]) if progress is not None else False
+
+
 class _Episode:
     """Simulator state for one episode, shared by the local and subprocess paths."""
 
@@ -86,18 +107,29 @@ class _Episode:
         if self.limit < 1:
             raise ValueError("Episode limit must be positive")
         self.n_exec = n_exec
+        self.stage_eval = job.get("_stage_eval", False)
+        self.audit_render = self.stage_eval or job.get("_failure_video", False)
+        self.strict = job.get("_strict_success", False)
         self.elapsed = 0
+        self.success_trace = []
         self.frames = job.get("_frames")
         self.cameras = envs.OnDemandCameras(env) if render_on_demand else None
         self.obs = envs.reset(env, job["init"], self.cameras)
+        self.progress = envs.progress_reader(env) if job.get("_progress") or self.strict else None
+        self.record_progress = job.get("_progress", False)
+        self.strict_success = False
         self.pose_hash = envs.settled_pose_hash(env) if verify_reset(job) else None
         self.text = envs.task_text(env)
+        self._capture_frame()
+
+    def _capture_frame(self):
         if self.frames is not None:
-            self.frames.append(env.render()[0].copy())
+            frame = envs.audit_frame(self.env) if self.audit_render else self.env.render()[0].copy()
+            self.frames.append(frame)
 
     def execute(self, actions, advance=None):
         env = self.env
-        on_demand = self.cameras is not None and self.frames is None
+        on_demand = self.cameras is not None and (self.frames is None or self.audit_render)
         for m, action in enumerate(actions, 1):
             candidate = m == self.n_exec and self.elapsed + 1 < self.limit
             if on_demand:
@@ -111,9 +143,11 @@ class _Episode:
                 result = result[0] or {}
             success = bool(np.asarray(result.get("is_success", False)).item())
             done = success or bool(terminated[0] or truncated[0]) or self.elapsed >= self.limit
-            if self.frames is not None:
-                self.frames.append(env.render()[0].copy())
+            self._capture_frame()
             if done:
+                if success and self.stage_eval:
+                    self.success_trace, self.strict_success = score_success_hold(
+                        env, action, self.cameras, self.frames, self.progress if self.strict else None)
                 return None, m, success, done
             if m < self.n_exec and advance is not None:
                 advance(obs, self.text)
@@ -134,10 +168,27 @@ class _Trace:
         self.elapsed = 0
         self.noise_digests = [] if job.get("_fingerprint") or job.get("_verify_noise") else None
         self.trajectory_digest = hashlib.sha256() if job.get("_fingerprint") else None
+        self.actions_digest = hashlib.sha256() if job.get("_stage_eval") else None
+        self.action_abs_sum = 0.
+        self.action_values = 0
+        self.gripper_flips = 0
+        self.last_gripper = None
+        self.edit_noise_digests = []
+        self.edit_winners = []
 
     def accept(self, prepared, proposal, actions, result, transition=None):
         self.obs, m, self.success, done = result
         self.elapsed += m
+        if self.actions_digest is not None:
+            executed = actions[:m]
+            self.actions_digest.update(executed.tobytes())
+            self.action_abs_sum += float(np.abs(executed).sum(dtype=np.float64))
+            self.action_values += executed.size
+            gripper = np.sign(executed[:, -1])
+            self.gripper_flips += int(np.count_nonzero(gripper[1:] * gripper[:-1] < 0))
+            if self.last_gripper is not None:
+                self.gripper_flips += int(self.last_gripper * gripper[0] < 0)
+            self.last_gripper = gripper[-1]
         if self.trajectory_digest is not None:
             for key in sorted(prepared):
                 self.trajectory_digest.update(np.asarray(prepared[key]).tobytes())
@@ -147,15 +198,23 @@ class _Trace:
         if self.record:
             if transition is not None and "features" in transition and not self.job.get("record_images"):
                 prepared = {}
-            executed = np.zeros_like(actions, dtype=np.float32)
+            executed = np.zeros_like(actions) if self.job.get("_stage2_euler") else np.zeros_like(actions, dtype=np.float32)
             executed[:m] = actions[:m]
             self.decisions.append({**prepared, "task_id": self.job["task_id"], "task_text": self.text,
                                    "proposal": proposal.to(torch.float16).numpy(),
                                    "executed_actions": executed, "m": m, "reward": int(self.success), "done": done,
                                    **(transition or {})})
+            if self.job.get("_stage2_euler"):
+                index = len(self.decisions) - 1
+                self.decisions[-1].update(
+                    selected_prefix=proposal[:5].float().numpy(), decision_index=index,
+                    successor_index=-1 if done else index + 1,
+                    successor_seed=np.uint64(0 if done else chunk_seed(self.job, index + 1)),
+                    terminal_kind=("continue" if not done else "success" if self.success else
+                                   "timeout" if self.elapsed >= self.limit else "failure"))
         return done
 
-    def finish(self, policy):
+    def finish(self, policy, success_trace=(), strict_success=False):
         job = self.job
         kind, index = job["init"]
         row = dict(suite=job["suite"], task_id=job["task_id"], task_text=self.text, init=[kind, index],
@@ -168,38 +227,85 @@ class _Trace:
                    max_episode_steps=self.limit, chunk_size=policy.horizon, n_action_steps=policy.n_exec,
                    checkpoint_n_action_steps=getattr(policy, "checkpoint_n_action_steps", policy.n_exec),
                    device=str(getattr(policy, "device", "unknown")), mujoco_gl=os.environ.get("MUJOCO_GL"))
+        if hasattr(policy, "mounted_checkpoint_sha256"):
+            row["mounted_checkpoint_sha256"] = policy.mounted_checkpoint_sha256
         if "replicate" in job:
             row["replicate"] = job["replicate"]
         if self.noise_digests is not None:
             row["noise_sha256"] = self.noise_digests
         if self.trajectory_digest is not None:
             row["trajectory_sha256"] = self.trajectory_digest.hexdigest()
+        if job.get("_stage_eval"):
+            row.update(arm=job["_arm"], method=job.get("_method", job["_arm"]), start=index,
+                       actions_sha256=self.actions_digest.hexdigest(),
+                       persistent_success=bool(success_trace and success_trace[-1]),
+                       success_trace=list(success_trace), mean_abs_action=self.action_abs_sum / self.action_values,
+                       gripper_flips=self.gripper_flips, **{FIRST_FRAME_FIELD: self.first_frame_hash})
+        if job.get("_deployment_metrics"):
+            count = len(self.latencies)
+            expo = policy.name in ("expo", "expo-ft")
+            row["deployment"] = dict(prefix_passes=count, expert_calls=count * policy.flow_steps,
+                                     noise_head_calls=count if policy.name == "dsrl" else 0,
+                                     editor_calls=count if expo else 0, q_scores=4 * count if expo else 0,
+                                     edit_wins=sum(self.edit_winners), edit_winners=self.edit_winners,
+                                     edit_noise_sha256=self.edit_noise_digests,
+                                     decision_latency_s=self.latencies,
+                                     p50_decision_s=float(np.percentile(self.latencies, 50)),
+                                     p95_decision_s=float(np.percentile(self.latencies, 95)))
+        if job.get("_strict_success"):
+            row["strict_success"] = strict_success
+        if job.get("_stage_record"):
+            row["sampler"] = "flow-sde" if job.get("sde") is not None else "euler"
+            row["behavior_sha256"] = policy.checkpoint_sha256
+        if hasattr(policy, "bundle_components"):
+            row["bundle_components"] = policy.bundle_components
+        if job.get("_progress"):
+            from methods.progress import version_sha256
+
+            row["progress_sha256"] = version_sha256()
         data = {k: np.stack([d[k] for d in self.decisions]) for k in self.decisions[0]} if self.decisions else None
         if job.get("sde") is not None:
             row["sde"] = job["sde"]
         if policy.name == "dsrl" and data is not None:
             row["record_images"] = "images" in data
-        if data is not None and (job.get("sde") is not None or policy.name == "dsrl"):
+        if data is not None and (job.get("sde") is not None or policy.name == "dsrl" or job.get("_stage_record")):
             data["behavior_sha256"] = np.asarray(policy.checkpoint_sha256)
         if "group_id" in job:
             row.update({key: job[key] for key in GROUP_FIELDS})
         if verify_reset(job):
-            row.update(settled_pose_sha256=self.pose_hash, settled_obs_sha256=self.settled_obs_hash)
+            row.update(settled_pose_sha256=self.pose_hash, settled_obs_sha256=self.settled_obs_hash,
+                       settled_obs_components=self.settled_obs_components)
         if data is not None:
             data.update({key: np.asarray(row[key]) for key in (*GROUP_FIELDS, *SETTLED_FIELDS) if key in row})
+            if job.get("_stage_record"):
+                data.update(sampler=np.asarray(row["sampler"]), flow_steps=np.asarray(row["steps"]),
+                            sampler_settings=np.asarray(json.dumps(job.get("sde"), sort_keys=True)),
+                            reset_seed=np.asarray(index))
         return row, data
 
 
 def _decide(policy, traces):
+    from methods.stage2_euler_policy import EulerPolicy
+
     if not 1 <= policy.n_exec <= policy.horizon:
         raise ValueError("Policy execution horizon must be positive and no larger than its chunk")
     prepared = []
     for trace in traces:
         checking = verify_reset(trace.job) and not trace.latencies
+        if checking:
+            # Snapshot raw inputs before a policy can preprocess them in place.
+            trace.settled_obs_components = {key: _observation_hash({key: value})
+                                            for key, value in trace.obs.items()}
         raw = checking and trace.job.get("_eval")
         if raw:
             # Evaluation can compare policies with different observation preprocessing.
             trace.settled_obs_hash = _observation_hash(trace.obs)
+            if trace.job.get("_stage_eval"):
+                cameras = trace.obs.get("pixels", {key: value for key, value in trace.obs.items()
+                                                   if key.startswith("observation.images.")})
+                if not cameras:
+                    raise ValueError("Stage evaluation requires first-frame camera images")
+                trace.first_frame_hash = _observation_hash(cameras)
         obs = policy.observe(trace.obs, trace.text)
         prepared.append(obs)
         if checking and not raw:
@@ -208,7 +314,8 @@ def _decide(policy, traces):
     generators = [torch.Generator(device="cpu").manual_seed(chunk_seed(trace.job, len(trace.latencies)))
                   for trace in traces]
     dsrl = isinstance(policy, DSRLPolicy)
-    if isinstance(policy, (TinyVLA, DSRLPolicy)):
+    euler = isinstance(policy, EulerPolicy)
+    if isinstance(policy, (TinyVLA, DSRLPolicy, EulerPolicy)):
         # Draw each row at the historical singleton shape, independent of batch position and size.
         noises = [policy.sample_noise(1, generator) for generator in generators]
         for trace, noise in zip(traces, noises, strict=True):
@@ -224,10 +331,24 @@ def _decide(policy, traces):
         raise ValueError("A vector batch must use one sampler configuration")
     tick = time.perf_counter()
     record = any(trace.record for trace in traces)
-    if dsrl:
+    shared = record and traces[0].job.get("_stage2_euler") and not euler
+    if shared or euler and policy.name != "dsrl":
+        edit_keys = [edit_seed(g.initial_seed()) for g in generators]
+        eta = torch.cat([edit_draw(key) for key in edit_keys])
+        for trace, noise in zip(traces, eta, strict=True):
+            trace.edit_noise_digests.append(hashlib.sha256(noise.numpy().tobytes()).hexdigest())
+    if euler:
+        output = policy.act(batch, **kwargs, task_ids=[trace.job["task_id"] for trace in traces],
+                            edit_noise=None if policy.name == "dsrl" else eta, record=True)
+        if policy.name != "dsrl":
+            for trace, winner in zip(traces, output[2]["winner"], strict=True):
+                trace.edit_winners.append(bool(winner))
+    elif dsrl:
         output = policy.act(batch, **kwargs, task_ids=[trace.job["task_id"] for trace in traces], record=record)
     elif sde is not None:
         output = policy.act(batch, **kwargs, generator=generators, sde=sde)
+    elif shared:
+        output = policy.act(batch, **kwargs, record_features=True)
     else:
         output = policy.act(batch, **kwargs)
     latency = time.perf_counter() - tick
@@ -235,10 +356,23 @@ def _decide(policy, traces):
         trace.latencies.append(latency)
     proposals, actions = output[:2]
     records = [None] * len(traces)
-    if (dsrl or sde is not None) and record:
+    if shared:
+        from methods.dsrl import logprob
+
+        eps = kwargs["noise"].float()
+        zero = torch.zeros_like(eps)
+        output[2].update(z=eps, mean_old=zero, log_std_old=zero,
+                         logp_old=logprob(eps, zero, zero), base_prefix=proposals[:, :5].float())
+    if (dsrl or euler or shared or sde is not None) and record:
         fields = {k: v.cpu().numpy() for k, v in output[2].items()}
         records = [{**{k: v[i] for k, v in fields.items()},
                     "chunk_seed": np.uint64(generators[i].initial_seed())} for i in range(len(traces))]
+        if shared or euler and policy.name != "dsrl":
+            for i, entry in enumerate(records):
+                entry["edit_seed"] = np.uint64(edit_keys[i])
+                entry["edit_noise_sha256"] = traces[i].edit_noise_digests[-1]
+    elif record and any(trace.job.get("_stage_record") for trace in traces):
+        records = [{"chunk_seed": np.uint64(g.initial_seed())} for g in generators]
     expected = (len(traces), policy.horizon)
     if proposals.ndim != 3 or actions.ndim != 3 or proposals.shape[:2] != expected or actions.shape[:2] != expected:
         raise ValueError(f"Unexpected policy chunk shapes: {proposals.shape}, {actions.shape}")
@@ -250,7 +384,11 @@ def _decide(policy, traces):
 def _observation_hash(obs):
     digest = hashlib.sha256()
     for key in sorted(obs):
-        digest.update(np.asarray(obs[key]).tobytes())
+        value = obs[key]
+        if isinstance(value, dict):
+            digest.update(_observation_hash(value).encode())
+        else:
+            digest.update(np.asarray(value).tobytes())
     return digest.hexdigest()
 
 
@@ -265,9 +403,11 @@ def run_episode(policy, env, job, record, *, render_on_demand=True):
     trace.pose_hash = episode.pose_hash
     while True:
         prepared, proposals, actions, records = _decide(policy, [trace])
+        if episode.record_progress:
+            records[0] = {**(records[0] or {}), **episode.progress.snapshot()}
         result = episode.execute(actions[0], policy.advance if needs_history else None)
         if trace.accept(prepared[0], proposals[0], actions[0], result, records[0]):
-            return trace.finish(policy)
+            return trace.finish(policy, episode.success_trace, episode.strict_success)
 
 
 def trajectory_bytes(trajectory):
@@ -342,12 +482,18 @@ def job_key(spec, job):
     return key if job.get("sde") is None else (*key, json.dumps(job["sde"], sort_keys=True))
 
 
-class Results:
-    """Write artifacts before the JSONL commit; repair only interrupted last lines."""
+def artifact_stem(key):
+    return hashlib.sha256(json.dumps(key).encode()).hexdigest()[:24]
 
-    def __init__(self, out):
+
+class Results:
+    """Write artifacts before the JSONL commit and repair only unfinished runs."""
+
+    def __init__(self, out, *, completion_path=None, unique=False):
         self.out = Path(out)
         self.path = self.out / "results.jsonl"
+        self.completion_path = completion_path
+        self.unique = unique
         self.rows = {}
         self.identities = {}
 
@@ -356,17 +502,23 @@ class Results:
         self.lock = (self.out / ".lock").open("a")
         try:
             fcntl.flock(self.lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with self.path.open("a+b") as f:
+            # The publisher writes the completion file while holding this lock.
+            self.completed = self.completion_path is not None and self.completion_path.exists()
+            if self.completed and not self.path.is_file():
+                raise ValueError(f"Completed rollout is missing its commits journal: {self.path}")
+            with self.path.open("rb" if self.completed else "a+b") as f:
                 f.seek(0)
                 while line := f.readline():
                     if not line.endswith(b"\n"):
+                        if self.completed:
+                            raise ValueError(f"Completed rollout has a truncated commits journal: {self.path}")
                         f.truncate(f.tell() - len(line))
                         f.flush()
                         os.fsync(f.fileno())
                         break
                     row = json.loads(line)
                     self._check_identity(row)
-                    self.rows[job_key(row["policy_spec"], row)] = row
+                    self.rows[self._commit_key(row)] = row
         except BaseException:
             self.lock.close()
             raise
@@ -376,21 +528,28 @@ class Results:
         self.lock.close()
 
     def pending(self, spec, jobs, record=False, success_only=False):
-        if spec.startswith(("tiny:", "recap:", "dsrl:")) and spec in self.identities:
+        if spec.startswith((*TINY_SPECS, "dsrl:")) and spec in self.identities:
             if spec.startswith("dsrl:"):
                 digest = dsrl_digest(*(checkpoint_digest(path) for path in dsrl_paths(spec)))
             else:
-                digest = checkpoint_digest(spec.split(":", 1)[1])
+                _, path, _ = tiny_spec_parts(spec)
+                digest = checkpoint_digest(path)
             self._check_identity(dict(policy_spec=spec, checkpoint_sha256=digest))
         for job in jobs:
             row = self.rows.get(job_key(spec, job))
+            # The Stage evaluator verifies committed audit clips before collection and at finalization.
             if (row is None or (record and (row["success"] or not success_only)
                                 and (not self._has_file(row, "trajectory") or (
                                     spec.startswith("dsrl:") and job.get("record_images")
                                     and not row.get("record_images"))))
                     or (job.get("_fingerprint") and "trajectory_sha256" not in row)
                     or (job.get("_verify_noise") and not row.get("noise_sha256"))
-                    or (job.get("video") and not self._has_file(row, "video"))):
+                    or (job.get("_progress") and not row.get("progress_sha256"))
+                    or (job.get("_strict_success") and "strict_success" not in row)
+                    or (job.get("_stage_eval") and (not row.get(FIRST_FRAME_FIELD) or row.get("arm") != job["_arm"]))
+                    or (job.get("video") and not job.get("_stage_eval")
+                        and (not job.get("_failure_video") or not row["success"])
+                        and not self._has_file(row, "video"))):
                 yield job
 
     def _has_file(self, row, kind):
@@ -401,11 +560,17 @@ class Results:
         if self.identities.setdefault(spec, digest) != digest:
             raise ValueError(f"Checkpoint changed for {spec}. Choose a new output directory.")
 
-    def commit(self, row, trajectory=None, video=None):
+    def _commit_key(self, row):
         key = job_key(row["policy_spec"], row)
+        if self.unique and key in self.rows:
+            raise ValueError(f"Duplicate evaluation commit for {key}")
+        return key
+
+    def commit(self, row, trajectory=None, video=None):
+        key = self._commit_key(row)
         previous = self.rows.get(key, {})
         self._check_identity(row)
-        stem = hashlib.sha256(json.dumps(key).encode()).hexdigest()[:24]
+        stem = artifact_stem(key)
         for kind, data, path in (("trajectory", trajectory, f"shards/{stem}.npz"),
                                  ("video", video, f"videos/{stem}.mp4")):
             if data is not None:
@@ -421,9 +586,13 @@ class Results:
         self.rows[key] = row
 
 
-def _load_rollout_policy(spec, device, base_sha256):
-    policy = load_policy(spec, device, base_sha256=base_sha256)
-    if base_sha256 is not None and spec.startswith(("tiny:", "recap:")):
+def _load_rollout_policy(spec, device, base_sha256, mounted_sha256=None, *, shared_base=None):
+    policy = (load_policy(spec, device, base_sha256=base_sha256) if shared_base is None else
+              load_policy(spec, device, base_sha256=base_sha256, shared_base=shared_base))
+    if base_sha256 is not None and spec.startswith(TINY_SPECS):
+        if mounted_sha256 is not None and policy.checkpoint_sha256 != mounted_sha256:
+            raise ValueError("Worker-loaded checkpoint disagrees with the mounted digest")
+        policy.mounted_checkpoint_sha256 = policy.checkpoint_sha256
         policy.checkpoint_sha256 = base_sha256
     return policy
 
@@ -431,8 +600,8 @@ def _load_rollout_policy(spec, device, base_sha256):
 class Runner:
     """Reuse the current task's environment per worker."""
 
-    def __init__(self, spec, device, *, render_on_demand=True, base_sha256=None, policy=None):
-        self.policy = _load_rollout_policy(spec, device, base_sha256) if policy is None else policy
+    def __init__(self, spec, device, *, render_on_demand=True, base_sha256=None, mounted_sha256=None, policy=None):
+        self.policy = _load_rollout_policy(spec, device, base_sha256, mounted_sha256) if policy is None else policy
         self.spec, self.env, self.task = spec, None, None
         self.render_on_demand = render_on_demand
 
@@ -456,7 +625,8 @@ class Runner:
         if job.get("video"):
             job = {**job, "_frames": []}
         row, trajectory = run_episode(policy, self.env, job, record, render_on_demand=self.render_on_demand)
-        video = _encode_video(job["_frames"], self.env) if job.get("video") else None
+        keep_video = job.get("video") and (not job.get("_failure_video") or not row["success"])
+        video = _encode_video(job["_frames"], self.env) if keep_video else None
         return _output(spec, row, trajectory, video, success_only)
 
 
@@ -499,9 +669,11 @@ def _sim_worker(pipe, render_on_demand, render_env):
                 pipe.send((True, (episode.obs, episode.text, episode.limit, episode.pose_hash)))
             else:
                 assert command == "step"
+                progress = episode.progress.snapshot() if episode.record_progress else {}
                 result = episode.execute(value)
-                video = _encode_video(episode.frames, env) if result[-1] and episode.frames is not None else None
-                pipe.send((True, (result, video)))
+                keep_video = result[-1] and (not episode.audit_render or episode.stage_eval or not result[2])
+                video = _encode_video(episode.frames, env) if keep_video and episode.frames is not None else None
+                pipe.send((True, (result, video, episode.success_trace, episode.strict_success, progress)))
     except (EOFError, BrokenPipeError):
         pass
     except Exception:
@@ -547,11 +719,12 @@ class _SimProcess:
 class VectorRunner:
     """Run simulator chunks in parallel and share one TinyVLA-based policy across slots."""
 
-    def __init__(self, spec, device, num_envs, *, render_on_demand=True, render_env=None, base_sha256=None):
-        if not spec.startswith(("tiny:", "recap:", "dsrl:")) or num_envs < 1:
+    def __init__(self, spec, device, num_envs, *, render_on_demand=True, render_env=None, base_sha256=None,
+                 mounted_sha256=None):
+        if not spec.startswith((*TINY_SPECS, "dsrl:")) or num_envs < 1:
             raise ValueError("Vector rollouts require a TinyVLA policy and at least one simulator")
         self.spec = spec
-        self.policy = _load_rollout_policy(spec, device, base_sha256)
+        self.policy = _load_rollout_policy(spec, device, base_sha256, mounted_sha256)
         self.num_envs = num_envs
         self.render_on_demand = render_on_demand
         self.render_env = render_env or {}
@@ -605,9 +778,10 @@ def _vector_outputs(policies, bundles, num_envs, render_on_demand, render_env, r
                 for (sim, _), chunk in zip(batch, actions, strict=True):
                     sim.send("step", chunk)
                 for index, (sim, trace) in enumerate(batch):
-                    result, video = sim.receive()
-                    if trace.accept(prepared[index], proposals[index], actions[index], result, records[index]):
-                        row, trajectory = trace.finish(policy)
+                    result, video, success_trace, strict_success, progress = sim.receive()
+                    transition = {**(records[index] or {}), **progress} if progress else records[index]
+                    if trace.accept(prepared[index], proposals[index], actions[index], result, transition):
+                        row, trajectory = trace.finish(policy, success_trace, strict_success)
                         del active[sim]
                         if reset_slot(sim):
                             resetting.append(sim)
@@ -631,12 +805,37 @@ def _vector_outputs(policies, bundles, num_envs, render_on_demand, render_env, r
 
 
 @contextmanager
-def evaluation_runner(arms, device, num_envs, render_on_demand, render_env=None):
+def evaluation_runner(arms, device, num_envs, render_on_demand, render_env=None, *, sequential=False):
     """Load each distinct policy once and run all arms of each job on one worker."""
     vector = render_env is not None or num_envs > 1
-    if vector and any(not source.startswith(("tiny:", "recap:", "dsrl:")) for source, _ in arms.values()):
+    if vector and any(not arm[0].startswith((*TINY_SPECS, "dsrl:")) for arm in arms.values()):
         raise ValueError("Vector rollouts require TinyVLA policies")
-    policies = {spec: _load_rollout_policy(source, device, digest) for spec, (source, digest) in arms.items()}
+    if sequential:
+        if vector:
+            raise ValueError("Stage 2 sequential model loading requires one environment per worker")
+        with ExitStack() as stack:
+            runner = Runner("", device, render_on_demand=render_on_demand, policy=False)
+            stack.callback(runner.close)
+
+            def run(shard):
+                metadata = shard_metadata()
+                shared_base = None
+                for bundle in shard:
+                    for spec, job in bundle:
+                        tick = time.perf_counter()
+                        source, *digests = arms[spec]
+                        policy = _load_rollout_policy(source, device, *digests,
+                                                      shared_base=shared_base if source.startswith("stage2-euler:") else None)
+                        if job.get("_arm") == "v1" and type(policy) is TinyVLA:
+                            shared_base = policy
+                        output = runner.run_policy(spec, policy, job)
+                        del policy
+                        output[0].update(metadata, worker_arm_seconds=time.perf_counter() - tick)
+                        yield output
+
+            yield run
+        return
+    policies = {spec: _load_rollout_policy(arm[0], device, *arm[1:]) for spec, arm in arms.items()}
     with ExitStack() as stack:
         if not vector:
             spec = next(iter(policies))
@@ -724,7 +923,7 @@ def pending_evaluation(results, bundles, worker=None):
                 or any(job.get("verify_reset") and not all(row.get(field) for field in SETTLED_FIELDS)
                        for (_, job), row in zip(bundle, rows, strict=True))
                 or any(row.get("modal_worker") != worker for row in rows)):
-            yield [(spec, dict(job, video=True) if row.get("video") else job)
+            yield [(spec, dict(job, video=True) if row.get("video") and not job.get("_stage_eval") else job)
                    for (spec, job), row in zip(bundle, rows, strict=True)]
 
 
@@ -808,6 +1007,11 @@ def main():
     parser.add_argument("--record-images", action="store_true", help="include TinyVLA inputs in DSRL shards")
     parser.add_argument("--success-only-record", action="store_true")
     args = parser.parse_args()
+    from core.stage2_layout import check_destination
+
+    check_destination(args.out)
+    if args.policy.startswith(RECAP_SPECS):
+        args.policy = tiny_policy_spec(*tiny_spec_parts(args.policy))
     if min(args.workers, args.num_envs) < 1 or (args.workers > 1 and args.num_envs > 1):
         parser.error("Use positive --workers and --num-envs, with at most one greater than 1")
     record = args.record or args.record_images

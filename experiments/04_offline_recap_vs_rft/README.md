@@ -45,31 +45,49 @@ same container, 0 start mismatches.
 | **matched RFT** | **74.7%** | 71.0–78.0 |
 
 - **Primary (pre-specified), RECAP vs matched RFT:** only-RECAP 33, only-RFT 47; exact McNemar p = 0.15. The difference
-  is −2.3 points (task-stratified 95% CI −5.3 to +0.6). **RECAP is not better.**
+  is −2.3 points (task-stratified 95% CI −5.3 to +0.6). **RECAP is not better** (one training seed).
 - **Secondary (CIs only):**
   - matched RFT − v1: +3.3 (−0.1 to +6.8)
   - online RFT r2 − v1: +2.0 (−1.3 to +5.3)
   - matched RFT − online RFT r2: +1.3 (−1.9 to +4.5)
 
-## Why RECAP lost: the conditioning never took
+## The label barely moved the actions
 
-Flipping the label from good to bad on the same inputs changed the executed actions by only **0.0004** on average.
-The policy ignored I. Three causes:
+Flipping the label from good to bad on 64 recorded decisions, with shared noise, changed the executed actions by
+**0.00044** on average (max 0.0059) in normalised units (`results/recap_training.json`, `action_prefix_label_flip`).
+That is small but not zero. This check does **not** explain the success-rate difference above, and it does not show
+that RECAP behaved like BC on all episodes. Those are untested hypotheses.
 
-1. I enters through the instruction prefix, which was frozen (`vision+prefix`). Only the action expert was learning.
-2. Two vectors trained for 400 steps at lr 1e-4 can only grow tiny.
-3. The deployed EMA weights (0.999) start from v1, where I is 0. After 400 steps they still keep about two-thirds of
-   that starting value (0.999⁴⁰⁰ ≈ 0.67).
+*Correction (2026-12-10).* An earlier version of this page said the label was ignored because it went into a frozen
+prefix. That was wrong. `label_offset` matches neither freeze rule in `TinyVLA.trainable` (`core/policies.py`): its
+name doesn't start with `tokens.` and doesn't contain `.prefix.`. So it **was trained** (`requires_grad=True`, in the
+optimizer groups; see also `tests/test_recap.py`). What was frozen: `camera_embedding`, `vision.*`, `tokens.*` and
+the prefix transformer layers `layers.*.prefix.*`.
 
-So this "RECAP" was really **BC on everything, failures included**, which dilutes the successes. This tests the
-wiring, not the idea. A proper rerun would:
+Measured on CPU in the deployed checkpoint (checkpoint sha256 as in `results/recap_training.json`). The export
+(`infra/modal_app.py: slim_weights`) writes the EMA weights over the raw ones, and the raw weights were not kept, so
+**only EMA values exist**:
 
-- inject I into the trainable action expert
-- give it its own higher lr
-- exclude it from the EMA
-- optionally drop the label 20–30% of the time
+| Quantity (EMA weights) | Value |
+|---|---:|
+| ‖label_offset[bad]‖, ‖label_offset[good]‖ | 0.0091, 0.0079 |
+| ‖label_offset[good] − label_offset[bad]‖ | 0.0125 |
+| largest single coordinate of label_offset | 0.0017 |
+| the token the offset is added to: first instruction word `pick` (`tokens.weight[17]`), norm after the ×√256 scale | 7.368 |
+| ratio good − bad / that token | 0.17% |
 
-It must also pass the flip check (and show good > bad on dev) **before** any test spend.
+Hypotheses for why the label difference stayed small. **None has been tested**:
+- **Zero init.** Both offsets start at zero, so only the gradient difference between good- and bad-labelled decisions
+  separates them.
+- **Small budget.** 400 steps at lr 1e-4 is a small update budget for two vectors that are compared against
+  ~7-norm token embeddings.
+- **EMA.** The deployed EMA (0.999) starts from v1's zero offset and, after 400 steps, still puts about 67% of its weight
+  on the initial value (0.999⁴⁰⁰ ≈ 0.67). How large the raw offset was cannot be recovered.
+- **Frozen path.** The offset reaches the action expert only through the frozen prefix layers.
+
+The phase-2 RECAP (experiment 05) changes all four: the label goes into the action expert's time condition, with its
+own lr, outside the EMA, and with label dropout. It must pass a pre-registered flip gate (≥ 0.01) and good > bad on the
+practice test before any final-test spend.
 
 ## Takeaway
 

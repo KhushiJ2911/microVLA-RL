@@ -1,0 +1,558 @@
+{
+  "bootstrap_seed": 12132026,
+  "harness": "de0fb63c3a42c05b79442e226a48555bb63cce8e6e476ebd28f8a19f7a427a97",
+  "per_task": [
+    {
+      "n": 20,
+      "successes": {
+        "expert/euler": 14,
+        "full/euler": 12,
+        "prefix/euler": 14,
+        "v1/euler": 14
+      },
+      "task": 0
+    },
+    {
+      "n": 20,
+      "successes": {
+        "expert/euler": 17,
+        "full/euler": 18,
+        "prefix/euler": 16,
+        "v1/euler": 16
+      },
+      "task": 1
+    },
+    {
+      "n": 20,
+      "successes": {
+        "expert/euler": 19,
+        "full/euler": 17,
+        "prefix/euler": 19,
+        "v1/euler": 19
+      },
+      "task": 2
+    },
+    {
+      "n": 20,
+      "successes": {
+        "expert/euler": 19,
+        "full/euler": 19,
+        "prefix/euler": 19,
+        "v1/euler": 19
+      },
+      "task": 3
+    },
+    {
+      "n": 20,
+      "successes": {
+        "expert/euler": 9,
+        "full/euler": 11,
+        "prefix/euler": 11,
+        "v1/euler": 9
+      },
+      "task": 4
+    },
+    {
+      "n": 20,
+      "successes": {
+        "expert/euler": 5,
+        "full/euler": 5,
+        "prefix/euler": 5,
+        "v1/euler": 5
+      },
+      "task": 5
+    },
+    {
+      "n": 20,
+      "successes": {
+        "expert/euler": 16,
+        "full/euler": 17,
+        "prefix/euler": 17,
+        "v1/euler": 16
+      },
+      "task": 6
+    },
+    {
+      "n": 20,
+      "successes": {
+        "expert/euler": 16,
+        "full/euler": 18,
+        "prefix/euler": 18,
+        "v1/euler": 18
+      },
+      "task": 7
+    },
+    {
+      "n": 20,
+      "successes": {
+        "expert/euler": 16,
+        "full/euler": 17,
+        "prefix/euler": 15,
+        "v1/euler": 14
+      },
+      "task": 8
+    },
+    {
+      "n": 20,
+      "successes": {
+        "expert/euler": 15,
+        "full/euler": 15,
+        "prefix/euler": 13,
+        "v1/euler": 12
+      },
+      "task": 9
+    }
+  ],
+  "persistent_success": {
+    "comparisons": {
+      "expert vs v1": {
+        "both": 81,
+        "ci95_pp": [
+          -9.0,
+          6.0
+        ],
+        "gained": 28,
+        "lost": 31,
+        "neither": 60,
+        "pp": -1.5,
+        "task_net": [
+          -3,
+          -1,
+          -3,
+          3,
+          1,
+          2,
+          -1,
+          -2,
+          2,
+          -1
+        ]
+      },
+      "full vs expert": {
+        "both": 89,
+        "ci95_pp": [
+          -2.0,
+          11.5
+        ],
+        "gained": 29,
+        "lost": 20,
+        "neither": 62,
+        "pp": 4.5,
+        "task_net": [
+          1,
+          2,
+          2,
+          0,
+          1,
+          1,
+          1,
+          2,
+          -1,
+          0
+        ]
+      },
+      "full vs prefix": {
+        "both": 87,
+        "ci95_pp": [
+          -9.012499999999989,
+          6.0
+        ],
+        "gained": 31,
+        "lost": 34,
+        "neither": 48,
+        "pp": -1.5,
+        "task_net": [
+          -4,
+          2,
+          -1,
+          4,
+          1,
+          -1,
+          -3,
+          2,
+          -1,
+          -2
+        ]
+      },
+      "full vs v1": {
+        "both": 85,
+        "ci95_pp": [
+          -4.5,
+          10.5
+        ],
+        "gained": 33,
+        "lost": 27,
+        "neither": 55,
+        "pp": 3.0,
+        "task_net": [
+          -2,
+          1,
+          -1,
+          3,
+          2,
+          3,
+          0,
+          0,
+          1,
+          -1
+        ]
+      },
+      "prefix vs expert": {
+        "both": 86,
+        "ci95_pp": [
+          -1.0,
+          13.0
+        ],
+        "gained": 35,
+        "lost": 23,
+        "neither": 56,
+        "pp": 6.0,
+        "task_net": [
+          5,
+          0,
+          3,
+          -4,
+          0,
+          2,
+          4,
+          0,
+          0,
+          2
+        ]
+      },
+      "prefix vs v1": {
+        "both": 89,
+        "ci95_pp": [
+          -2.5,
+          11.5
+        ],
+        "gained": 32,
+        "lost": 23,
+        "neither": 56,
+        "pp": 4.5,
+        "task_net": [
+          2,
+          -1,
+          0,
+          -1,
+          1,
+          4,
+          3,
+          -2,
+          2,
+          1
+        ]
+      }
+    },
+    "counts": {
+      "expert/euler": 109,
+      "full/euler": 118,
+      "prefix/euler": 121,
+      "v1/euler": 112
+    }
+  },
+  "practice": "c132de0141c1d54a8c1547a71263409304d7868b26cbb39b3c966e241656d797",
+  "replicates": 10000,
+  "run_id": "microvla-sft-eval-d5813977b1b7",
+  "seconds": 4.720883052,
+  "sha256": "87512429e651424f90c2d2d62698ede0c606e6dc67dbe01f9c08e31d3c44c8c6",
+  "source": "a8d2f96ff8305c029d7695a8aae89ed8b0b9429ba409e8f4d060fc6b943c475d",
+  "strict_success": {
+    "comparisons": {
+      "expert vs v1": {
+        "both": 6,
+        "ci95_pp": [
+          -5.0,
+          5.0
+        ],
+        "gained": 14,
+        "lost": 14,
+        "neither": 166,
+        "pp": 0.0,
+        "task_net": [
+          -1,
+          0,
+          2,
+          0,
+          1,
+          1,
+          -2,
+          -2,
+          3,
+          -2
+        ]
+      },
+      "full vs expert": {
+        "both": 4,
+        "ci95_pp": [
+          -3.5000000000000004,
+          8.5
+        ],
+        "gained": 21,
+        "lost": 16,
+        "neither": 159,
+        "pp": 2.5,
+        "task_net": [
+          -1,
+          1,
+          -2,
+          -1,
+          -1,
+          0,
+          3,
+          3,
+          0,
+          3
+        ]
+      },
+      "full vs prefix": {
+        "both": 6,
+        "ci95_pp": [
+          -3.5000000000000004,
+          7.5
+        ],
+        "gained": 19,
+        "lost": 15,
+        "neither": 160,
+        "pp": 2.0,
+        "task_net": [
+          0,
+          2,
+          -1,
+          1,
+          -2,
+          -1,
+          1,
+          3,
+          -1,
+          2
+        ]
+      },
+      "full vs v1": {
+        "both": 9,
+        "ci95_pp": [
+          -2.5,
+          7.5
+        ],
+        "gained": 16,
+        "lost": 11,
+        "neither": 164,
+        "pp": 2.5,
+        "task_net": [
+          -2,
+          1,
+          0,
+          -1,
+          0,
+          1,
+          1,
+          1,
+          3,
+          1
+        ]
+      },
+      "prefix vs expert": {
+        "both": 6,
+        "ci95_pp": [
+          -4.5,
+          5.5
+        ],
+        "gained": 15,
+        "lost": 14,
+        "neither": 165,
+        "pp": 0.5,
+        "task_net": [
+          -1,
+          -1,
+          -1,
+          -2,
+          1,
+          1,
+          2,
+          0,
+          1,
+          1
+        ]
+      },
+      "prefix vs v1": {
+        "both": 5,
+        "ci95_pp": [
+          -5.0,
+          5.5
+        ],
+        "gained": 16,
+        "lost": 15,
+        "neither": 164,
+        "pp": 0.5,
+        "task_net": [
+          -2,
+          -1,
+          1,
+          -2,
+          2,
+          2,
+          0,
+          -2,
+          4,
+          -1
+        ]
+      }
+    },
+    "counts": {
+      "expert/euler": 20,
+      "full/euler": 25,
+      "prefix/euler": 21,
+      "v1/euler": 20
+    }
+  },
+  "success": {
+    "comparisons": {
+      "expert vs v1": {
+        "both": 130,
+        "ci95_pp": [
+          -3.0,
+          7.000000000000001
+        ],
+        "gained": 16,
+        "lost": 12,
+        "neither": 42,
+        "pp": 2.0,
+        "task_net": [
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          -2,
+          2,
+          3
+        ]
+      },
+      "full vs expert": {
+        "both": 136,
+        "ci95_pp": [
+          -3.0,
+          6.0
+        ],
+        "gained": 13,
+        "lost": 10,
+        "neither": 41,
+        "pp": 1.5,
+        "task_net": [
+          -2,
+          1,
+          -2,
+          0,
+          2,
+          0,
+          1,
+          2,
+          1,
+          0
+        ]
+      },
+      "full vs prefix": {
+        "both": 134,
+        "ci95_pp": [
+          -4.0,
+          6.0
+        ],
+        "gained": 15,
+        "lost": 13,
+        "neither": 38,
+        "pp": 1.0,
+        "task_net": [
+          -2,
+          2,
+          -2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2,
+          2
+        ]
+      },
+      "full vs v1": {
+        "both": 132,
+        "ci95_pp": [
+          -1.5,
+          8.5
+        ],
+        "gained": 17,
+        "lost": 10,
+        "neither": 41,
+        "pp": 3.5000000000000004,
+        "task_net": [
+          -2,
+          2,
+          -2,
+          0,
+          2,
+          0,
+          1,
+          0,
+          3,
+          3
+        ]
+      },
+      "prefix vs expert": {
+        "both": 135,
+        "ci95_pp": [
+          -4.0,
+          5.0
+        ],
+        "gained": 12,
+        "lost": 11,
+        "neither": 42,
+        "pp": 0.5,
+        "task_net": [
+          0,
+          -1,
+          0,
+          0,
+          2,
+          0,
+          1,
+          2,
+          -1,
+          -2
+        ]
+      },
+      "prefix vs v1": {
+        "both": 135,
+        "ci95_pp": [
+          -1.5,
+          7.000000000000001
+        ],
+        "gained": 12,
+        "lost": 7,
+        "neither": 46,
+        "pp": 2.5,
+        "task_net": [
+          0,
+          0,
+          0,
+          0,
+          2,
+          0,
+          1,
+          0,
+          1,
+          1
+        ]
+      }
+    },
+    "counts": {
+      "expert/euler": 146,
+      "full/euler": 149,
+      "prefix/euler": 147,
+      "v1/euler": 142
+    }
+  },
+  "valid": 200,
+  "void": {}
+}

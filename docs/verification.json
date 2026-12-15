@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-15",
+  "copied_source_and_receipt_hashes_checked": 198,
+  "registered_lock_files_unchanged": 8,
+  "python_files_ast_parsed": 111,
+  "json_files_parsed": 63,
+  "new_guide_local_links_checked": 115,
+  "displayed_result_counts_checked": true,
+  "pilot_stopping_counts_checked": true,
+  "project_imports_or_execution": false,
+  "ml_tests_run": false,
+  "new_training_simulation_or_paid_jobs": false,
+  "errors": []
+}

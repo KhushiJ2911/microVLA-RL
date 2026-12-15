@@ -1,116 +1,124 @@
 # microVLA-RL
 
-Post-training methods for a tiny VLA, implemented minimally in PyTorch and compared on paired, locked test sets.
+This repo implements post-training methods for [microVLA](https://github.com/KhushiJ2911/microVLA), a 10.5M-parameter pi0.5-style policy trained from scratch in PyTorch. I wanted to see whether a small robot policy could improve by practicing in LIBERO-Spatial and learning from its successes and failures.
 
-The base policy is the ~10M-parameter pi0.5-style model from [microVLA](https://github.com/KhushiJ2911/microVLA): a
-prefix of image patches, instruction tokens and robot state, plus an action expert trained with flow matching. It
-reaches about 70% on LIBERO-Spatial. Every method here starts from that model, called **v1**, and tries to raise its
-success rate using the robot's own practice episodes. Each method lives in one file under `methods/`. Each experiment
-has a folder under `experiments/` with the question, the commands, the results and what we learned.
+I started with supervised baselines, then tried rejection-sampling fine-tuning, advantage-weighted regression, RECAP, and Flow-SDE policy gradients. Later experiments added critic-based PPO, dense reward shaping, noise-space RL, and a bounded action editor. The code, saved results, failed gates, and diagnostic checks are organized below.
 
-## Results so far
+**The strongest completed result is a small, uncertain gain from filtered imitation. Policy gradients have not demonstrated an advantage over matched RFT here.** The later multi-method comparison stopped during its pilot; its practice scores are not final-test results.
 
-Success on LIBERO-Spatial. The 600 fresh starts were never used for training or any decision. Every arm runs on the
-same starts with the same noise, all inside one container.
+## Results
 
-| Method | Learns from | Fresh test (600 starts) | Held-out bench 20–49 (300) |
-|---|---|---:|---:|
-| v1 (SFT on all demos) | demonstrations | 71.3% | 67.0% |
-| RECAP, offline (conditioning broken, see 04) | all episodes, tagged good/bad by a critic | 72.3% | – |
-| Online RFT, 2 rounds | its own successes | 73.3% | 71.0% |
-| Flow-SDE GRPO, 2 rounds | group-relative advantages, PPO | – | 71.3% |
-| **Matched RFT, offline** | successes from the pooled 2,720 episodes | **74.7%** | – |
+These are two separate evaluations. Compare methods within each table; the starting states and training pools differ.
 
-Every post-training method lands **1–4 points above v1**, and they agree in direction across two independent test sets.
-No single difference is statistically conclusive: at this success rate, about 600 paired starts are needed to detect a
-5-point change. The gains concentrate on the three hardest tasks.
+**Experiment 03 — 300 paired held-out starts** ([result JSON](experiments/03_grpo_vs_online_rft/results/test_bench20-49.json)):
 
-## Methods
+| Policy | Successes | Success |
+|---|---:|---:|
+| v1 | 201/300 | 67.0% |
+| Online RFT, two rounds | 213/300 | 71.0% |
+| Flow-SDE GRPO, two rounds | 214/300 | 71.3% |
 
-| File | Method | Idea in one line | Experiments |
-|---|---|---|---|
-| [`methods/sft.py`](methods/sft.py) | SFT | flow matching on demos (also the few-demo baselines) | [01](experiments/01_sft_demo_curve) |
-| [`methods/rft.py`](methods/rft.py) | RFT (rejection-sampling FT) | collect, keep successes, imitate them | [02](experiments/02_first_rft_awr), [03](experiments/03_grpo_vs_online_rft), [04](experiments/04_offline_recap_vs_rft) |
-| [`methods/awr.py`](methods/awr.py) | AWR | weight each action by `exp(advantage / β)` | [02](experiments/02_first_rft_awr) |
-| [`methods/grpo.py`](methods/grpo.py) | Flow-SDE GRPO | one stochastic denoising step gives an exact likelihood, so PPO works with group-relative advantages | [03](experiments/03_grpo_vs_online_rft) |
-| [`methods/recap.py`](methods/recap.py) | RECAP | train on all data with a good/bad advantage label, deploy with "good" | [04](experiments/04_offline_recap_vs_rft) |
-| [`methods/dsrl.py`](methods/dsrl.py) | DSRL | keep the policy frozen and learn a policy over its input noise | coded, not run yet |
-| [microVLA-camera-shift](https://github.com/KhushiJ2911/microVLA-camera-shift) | Human-video co-training | add human/proxy video to SFT for camera robustness | separate repo |
+GRPO won 31 head-to-head disagreements with RFT and lost 30 (exact McNemar p = 1.0). The apparent development-set lead did not carry over to held-out evaluation.
 
-## Experiments
+**Experiment 04 — 600 fresh paired starts** ([result JSON](experiments/04_offline_recap_vs_rft/results/test_fresh600.json)):
 
-| # | Question | Answer |
+| Policy | Successes | Success |
+|---|---:|---:|
+| v1 | 428/600 | 71.3% |
+| Simplified RECAP | 434/600 | 72.3% |
+| Online RFT from experiment 03 | 440/600 | 73.3% |
+| Matched offline RFT | 448/600 | 74.7% |
+
+Offline RFT gained 65 starts and lost 45 relative to v1: +3.3 percentage points, paired 95% interval −0.1 to +6.8. RECAP minus matched RFT was −2.3 points [−5.3, +0.6]. Both intervals include zero. This comparison used one training seed and does not measure seed-to-seed training variability.
+
+## What I tried
+
+The order below follows the questions I investigated. The first GRPO experiment preceded the later standalone PPO implementation.
+
+| Method | What changes | Evidence and status |
 |---|---|---|
-| [01](experiments/01_sft_demo_curve) | How many demos does SFT need? | Steep: 7 / 10 / 15 / 27% at 2 / 5 / 10 / 20 demos per task, vs 65% with all demos |
-| [02](experiments/02_first_rft_awr) | Does RFT help? Does AWR beat it? | RFT on v1 looked good on dev. On a weak base nothing separates, and AWR ≈ soft RFT |
-| [03](experiments/03_grpo_vs_online_rft) | PPO on flow matching vs RFT? | Tied on held-out starts (71.3 vs 71.0, v1 67.0). The dev gap was a winner's curse |
-| [04](experiments/04_offline_recap_vs_rft) | Can RECAP learn from failures better than RFT? | Not as implemented (72.3 vs 74.7). The good/bad label never affected actions |
+| [SFT](methods/sft.py) | Flow matching on expert demonstrations | [01: demo-count curve](experiments/01_sft_demo_curve); later continued-SFT and freezing controls |
+| [RFT](methods/rft.py) | Keep successful rollouts and imitate their executed actions | [02: first runs](experiments/02_first_rft_awr), [03: online](experiments/03_grpo_vs_online_rft), [04: matched offline](experiments/04_offline_recap_vs_rft) |
+| [AWR](methods/awr.py) | Weight imitation by estimated advantage | [02](experiments/02_first_rft_awr); early comparison, not a demonstrated win |
+| [RECAP](methods/recap.py) | Train on successes and failures with a good/bad condition | [04](experiments/04_offline_recap_vs_rft); later variants failed registered admission gates |
+| [GRPO](methods/grpo.py) | PPO-style updates with group-relative success advantages | [03](experiments/03_grpo_vs_online_rft); later pilot and diagnostics |
+| [PPO](methods/ppo.py) | Flow-SDE likelihood updates with a value baseline and GAE | [05](experiments/05_comparison); pilot and diagnostics only |
+| [PPO-dense](methods/ppo_dense.py) | Potential-based progress shaping during training | [05](experiments/05_comparison); pilot and diagnostics only |
+| [DSRL](methods/dsrl.py) | Freeze v1 and learn the mean of its input-noise distribution | [05](experiments/05_comparison); fixed-variance local variant, pilot only |
+| [EXPO / EXPO-FT](methods/expo.py) | Twin Q chooses a base proposal or one bounded Gaussian edit | [05](experiments/05_comparison); local editor variants, pilot only |
+
+The [method notes](docs/methods.md) explain the objectives, implementation choices, and limits of each comparison. Human-video co-training and camera robustness live in [microVLA-camera-shift](https://github.com/KhushiJ2911/microVLA-camera-shift).
+
+## Later experiments: what actually ran
+
+[Experiment 05](experiments/05_comparison) contains the comparison plan, unchanged lock files, admission decisions, and saved pilot receipts. The Stage 2 smoke evaluation used 200 paired practice starts:
+
+| v1 | GRPO | PPO | PPO-dense | DSRL | EXPO | EXPO-FT |
+|---:|---:|---:|---:|---:|---:|---:|
+| 141 | 143 | 140 | 144 | 140 | 141 | 140 |
+
+Source: [practice summary](experiments/05_comparison/evidence/stage2/practice-smoke/summary.json). These small differences do not establish improvement. Higher-rate fits hit their KL stopping target before completing the required update budget, so the pilot could not admit a complete comparison. **There is no completed multi-seed final ranking.**
+
+I then checked checkpoint loading, reward-gradient attribution, EMA versus raw weights, Euler versus Flow-SDE deployment, and which parts of the model to unfreeze. The [diagnostic record](docs/diagnostics.md) links the measurements and distinguishes findings from hypotheses. The registered final set was not used for this repository update.
+
+## How it works
+
+The base model conditions on two camera views, an instruction, and robot state. It predicts 16 seven-dimensional actions with flow matching, executes five, then replans. RFT and RECAP use supervised flow losses on recorded behavior. PPO and GRPO introduce a stochastic denoising transition so that a conditional Gaussian likelihood can be scored during training.
+
+```mermaid
+flowchart LR
+    A[v1 checkpoint] --> B[Collect practice episodes]
+    B --> C[Success-filtered imitation: RFT]
+    B --> D[Value labels: RECAP]
+    B --> E[Group or critic advantages: GRPO / PPO]
+    C --> F[Admission checks]
+    D --> F
+    E --> F
+    F --> G[Paired evaluation]
+```
+
+For evaluation, all policies for a start run in the same container with shared reset and input noise. This matters because identical LIBERO reset requests can settle differently across CPU hosts. The evaluator checks settled states and records paired wins and losses, alongside aggregate success.
 
 ## How to run
 
-Python 3.12, Linux. Rollouts and training run on [Modal](https://modal.com) (CPU containers for LIBERO, an L4 for
-updates). Logging goes to wandb, which is optional (`WANDB_PROJECT`, `WANDB_ENTITY`).
+Python 3.12 on Linux. Training and simulation require the upstream model code, a v1 checkpoint, demonstration data, and the LIBERO assets. Checkpoints and large replay tensors are not bundled here. Modal execution requires an account and incurs compute charges.
 
 ```bash
 git clone https://github.com/KhushiJ2911/microVLA.git
-git clone https://github.com/KhushiJ2911/microVLA-RL.git && cd microVLA-RL
+git clone https://github.com/KhushiJ2911/microVLA-RL.git
+cd microVLA-RL
 uv sync
-export PYTHONPATH=                                                 # keep e.g. ROS packages out
-export MICROVLA_ROOT=../microVLA                                   # model code (train.py) comes from microVLA
-export MICROVLA_V1=$MICROVLA_ROOT/runs/libero_tiny/latest.pt       # the base policy, trained with microVLA
-export MICROVLA_DEMO_CACHE=$MICROVLA_ROOT/runs/libero_cache_128    # demo cache, for demo replay
-modal setup                                                        # once
+export PYTHONPATH=
+export MICROVLA_ROOT=../microVLA
+export MICROVLA_V1=$MICROVLA_ROOT/runs/libero_tiny/latest.pt
+export MICROVLA_DEMO_CACHE=$MICROVLA_ROOT/runs/libero_cache_96
 ```
 
-The main entry points:
+Train the v1 checkpoint and prepare the demo cache using the upstream repo first, or provide compatible existing artifacts. Then:
 
 ```bash
-python -m methods.sft --demos-per-task 20 --cache $MICROVLA_DEMO_CACHE --out runs/sft-k20   # SFT baseline
-python -m scripts.rl_loop --mode rft  --base tiny:$MICROVLA_V1 --rounds 2 --out runs/rft     # online RFT
-python -m scripts.rl_loop --mode grpo --base tiny:$MICROVLA_V1 --rounds 2 --out runs/grpo    # Flow-SDE GRPO
-python -m infra.modal_posttrain --mode recap --base tiny:$MICROVLA_V1 --recap-run runs/grpo --out runs/recap
-python -m core.evaluate --backend modal --protocol test --policy tiny:runs/rft/... tiny:$MICROVLA_V1 --out runs/test
+uv run python -m methods.sft --help
+uv run python -m scripts.rl_loop --help
+uv run python -m core.evaluate --help
 ```
 
-The exact settings for each result are in its experiment's README. Every flag, the recorded data format, and the
-spend guard are described in [docs/usage.md](docs/usage.md).
-
-Every Modal launch goes through a spend guard (`--spend-cap`, in dollars). It reserves the estimated cost before
-starting and refuses to go over the cap. Tests are CPU-only and fast: `uv run pytest -q`.
+Exact historical commands are in experiments [01](experiments/01_sft_demo_curve), [02](experiments/02_first_rft_awr), [03](experiments/03_grpo_vs_online_rft), and [04](experiments/04_offline_recap_vs_rft). [Usage](docs/usage.md) covers flags, replay formats, and spend guards. The newer staged runners enforce their registered gates; the interrupted pilot should not be presented as a successful end-to-end run.
 
 ## Layout
 
+```text
+core/          policies, replay, LIBERO rollouts, paired evaluation, evidence checks
+methods/       SFT, RFT, AWR, RECAP, GRPO, PPO, shaping, DSRL, EXPO
+scripts/       collection/update loops, staged runners, diagnostic harnesses
+infra/         Modal workers, source packaging, cost guards, interruption recovery
+experiments/   questions, commands, result JSON, plans, locks, exclusions
+notes/         chronological research log and technical audits
+docs/         method explanations, diagnostics, evidence provenance
+tests/        existing method and infrastructure tests
 ```
-core/         policy interface and loading, LIBERO envs, rollouts, paired evaluation, value model
-methods/      one file per post-training method
-scripts/      posttrain.py (shared trainer, dispatches to a method), rl_loop.py (collect → update → evaluate)
-infra/        Modal launchers (rollouts, SFT, post-training) and the spend guard
-experiments/  one folder per experiment: README with question, commands, results; results/*.json
-notes/        research log: chronological, everything that happened, including the mistakes
-docs/         detailed usage
-tests/
-```
 
-### Adding a method
+For a short walkthrough, see [the project walkthrough](docs/walkthrough.md). The [evidence index](docs/evidence.md) maps claims to saved artifacts. The [research log](notes/research_log.md) retains the chronology, including mistakes and corrections.
 
-1. Put the loss, data filtering or weighting in `methods/<name>.py`, with a docstring giving the objective and the
-   command that runs it.
-2. Register its `--mode` in `scripts/posttrain.py` (offline) or `scripts/rl_loop.py` (online).
-3. Add its module to the Modal image source lists in `infra/`. `tests/test_modal_sources.py` catches a missing one.
-4. Add `experiments/NN_<name>/` with the question, a comparison fixed in advance, and the results.
+## References
 
-## How we evaluate (and why)
-
-- **Paired starts.** Every arm runs the same reset with the same noise. We report exact McNemar tests and
-  task-stratified paired confidence intervals, not just two success rates.
-- **Co-located arms.** LIBERO's settled start state depends on the CPU (BLAS/llvmpipe differences across Modal
-  machines), so all arms of a start run in one container. Each start's state is hashed and checked to match.
-- **Locked test sets.** The test starts are fixed before training and never looked at during development. Dev is
-  used only to catch collapse. Our one dev "win" (+9 points) shrank to +4 on held-out starts.
-- **Matched controls.** Each new method is compared with RFT on the same data and the same update budget, not just
-  with v1.
-
-## Acknowledgements
-
-πRL (Flow-SDE PPO for flow-matching VLAs), π*0.6 / RECAP (advantage-conditioned policies), AWR (Peng et al. 2019),
-DSRL (Wagenmaker et al. 2025), LIBERO, and pi0.5 / openpi.
+This is a small-model learning project, with local adaptations rather than full reproductions of every named paper. It builds on [microVLA](https://github.com/KhushiJ2911/microVLA), LIBERO, pi0.5 / OpenPI, PPO, AWR, πRL's Flow-SDE approach, RECAP, and DSRL. See each method's source and the experiment notes for the implemented variant.

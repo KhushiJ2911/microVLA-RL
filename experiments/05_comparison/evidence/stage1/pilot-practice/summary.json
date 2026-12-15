@@ -1,0 +1,6897 @@
+{
+  "arms": {
+    "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "episodes": 200,
+      "modal_cost": 0.15176083497748563,
+      "rate": 0.735,
+      "successes": 147,
+      "wilson95": [
+        0.6698242380737758,
+        0.7913184585289088
+      ]
+    },
+    "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "episodes": 200,
+      "modal_cost": 0.15176083497748563,
+      "rate": 0.675,
+      "successes": 135,
+      "wilson95": [
+        0.6073198511602996,
+        0.7360842846076571
+      ]
+    },
+    "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+      "episodes": 200,
+      "modal_cost": 0.15176083497748563,
+      "rate": 0.74,
+      "successes": 148,
+      "wilson95": [
+        0.6750925439746589,
+        0.7958616993642531
+      ]
+    },
+    "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt": {
+      "episodes": 200,
+      "modal_cost": 0.15176083497748563,
+      "rate": 0.74,
+      "successes": 148,
+      "wilson95": [
+        0.6750925439746589,
+        0.7958616993642531
+      ]
+    },
+    "tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+      "episodes": 200,
+      "modal_cost": 0.15176083497748563,
+      "rate": 0.735,
+      "successes": 147,
+      "wilson95": [
+        0.6698242380737758,
+        0.7913184585289088
+      ]
+    },
+    "tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+      "episodes": 200,
+      "modal_cost": 0.15176083497748563,
+      "rate": 0.725,
+      "successes": 145,
+      "wilson95": [
+        0.6593166064233035,
+        0.7822029967069265
+      ]
+    },
+    "tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+      "episodes": 200,
+      "modal_cost": 0.15176083497748563,
+      "rate": 0.765,
+      "successes": 153,
+      "wilson95": [
+        0.7015863111723746,
+        0.8184256658476741
+      ]
+    },
+    "tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+      "episodes": 200,
+      "modal_cost": 0.15176083497748563,
+      "rate": 0.74,
+      "successes": 148,
+      "wilson95": [
+        0.6750925439746589,
+        0.7958616993642531
+      ]
+    },
+    "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+      "episodes": 200,
+      "modal_cost": 0.15176083497748563,
+      "rate": 0.765,
+      "successes": 153,
+      "wilson95": [
+        0.7015863111723746,
+        0.8184256658476741
+      ]
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+      "episodes": 200,
+      "modal_cost": 0.15176083497748563,
+      "rate": 0.73,
+      "successes": 146,
+      "wilson95": [
+        0.6645656480133157,
+        0.7867655018531416
+      ]
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+      "episodes": 200,
+      "modal_cost": 0.15176083497748563,
+      "rate": 0.69,
+      "successes": 138,
+      "wilson95": [
+        0.6228282243374195,
+        0.750010551639219
+      ]
+    },
+    "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+      "episodes": 200,
+      "modal_cost": 0.15176083497748563,
+      "rate": 0.74,
+      "successes": 148,
+      "wilson95": [
+        0.6750925439746589,
+        0.7958616993642531
+      ]
+    }
+  },
+  "checkpoints": [
+    {
+      "arm": "v1",
+      "sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+      "spec": "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt"
+    },
+    {
+      "arm": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "sha256": "922990db53b3f8c97bc2885d93e2f2d1873960706a1e139c3ecc7a21568ef2f1",
+      "spec": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "training": {
+        "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+        "completed_steps": 0,
+        "config": {
+          "batch_size": 64,
+          "demo_frac": 1.0,
+          "ema": 0.999,
+          "freeze": "vision+prefix",
+          "gpu_seconds_cap": 3600,
+          "lr": 0.0001,
+          "mode": "sft-continue",
+          "precision": "bf16",
+          "seed": 100,
+          "steps": 0
+        },
+        "demo_cache_admission": "content",
+        "demo_pack_sha256": "4892c01ed3359ea1523504e0faa676fe5debe9e13078a6b6c228e6621c61adec",
+        "gate_decisions_sha256": "96c103bbd531fcba5d7b7ac2b117c7bd261c600ba325e02a700eff1f00f40c94",
+        "gate_recording_sha256": "3aa15083814743ee1a95d03de749f0a6811a928b1efed299fc416b251dfe298f",
+        "gates": {
+          "decisions": 64,
+          "mean_abs_action_delta_vs_v1": 0.0,
+          "noise_seed": 0,
+          "passed": true,
+          "zero_update_bit_identical": true
+        },
+        "pool_lock_sha256": "93af48bb8007a2cfe896eee0c8071ee322a8d53361b070d43caa16c4f8e215d8",
+        "pool_sampler": "flow-sde",
+        "pool_sha256": "e21c1ae5b671366a985d71497d0631564575ff161763957f15850c3d3744a428",
+        "practice_lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+        "progress_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f",
+        "qualifying": false,
+        "recipe": "sft-continue",
+        "selection_sha256": null
+      },
+      "training_receipt_sha256": "140a68bb59dbb52827e2eb970503a3fcf8cbdbbd39edc1ef63863d71020b2093"
+    },
+    {
+      "arm": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "sha256": "de91ae99d619a39997a350e6d286f9a563fe63029fd97370093ffd5205727794",
+      "spec": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "training": {
+        "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+        "completed_steps": 400,
+        "config": {
+          "batch_size": 64,
+          "demo_frac": 1.0,
+          "ema": 0.999,
+          "freeze": "vision+prefix",
+          "gpu_seconds_cap": 3600,
+          "lr": 3e-05,
+          "mode": "sft-continue",
+          "precision": "bf16",
+          "seed": 100,
+          "steps": 400
+        },
+        "demo_cache_admission": "content",
+        "demo_pack_sha256": "4892c01ed3359ea1523504e0faa676fe5debe9e13078a6b6c228e6621c61adec",
+        "gate_decisions_sha256": "96c103bbd531fcba5d7b7ac2b117c7bd261c600ba325e02a700eff1f00f40c94",
+        "gate_recording_sha256": "3aa15083814743ee1a95d03de749f0a6811a928b1efed299fc416b251dfe298f",
+        "gates": {
+          "decisions": 64,
+          "mean_abs_action_delta_vs_v1": 0.01844937913119793,
+          "noise_seed": 0,
+          "passed": true,
+          "zero_update_bit_identical": true
+        },
+        "pool_lock_sha256": "93af48bb8007a2cfe896eee0c8071ee322a8d53361b070d43caa16c4f8e215d8",
+        "pool_sampler": "flow-sde",
+        "pool_sha256": "e21c1ae5b671366a985d71497d0631564575ff161763957f15850c3d3744a428",
+        "practice_lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+        "progress_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f",
+        "qualifying": true,
+        "recipe": "sft-continue",
+        "selection_sha256": null
+      },
+      "training_receipt_sha256": "910f36a929e47df2c978f54d1f0f413ee2b4401f3f857f85029c70911f8e71ea"
+    },
+    {
+      "arm": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "sha256": "c803b6308be8556326e56d516a838f57463b2efaa33734cbeccbd542598e0612",
+      "spec": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "training": {
+        "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+        "completed_steps": 400,
+        "config": {
+          "batch_size": 64,
+          "demo_frac": 1.0,
+          "ema": 0.999,
+          "freeze": "vision+prefix",
+          "gpu_seconds_cap": 3600,
+          "lr": 0.0001,
+          "mode": "sft-continue",
+          "precision": "bf16",
+          "seed": 100,
+          "steps": 400
+        },
+        "demo_cache_admission": "content",
+        "demo_pack_sha256": "4892c01ed3359ea1523504e0faa676fe5debe9e13078a6b6c228e6621c61adec",
+        "gate_decisions_sha256": "96c103bbd531fcba5d7b7ac2b117c7bd261c600ba325e02a700eff1f00f40c94",
+        "gate_recording_sha256": "3aa15083814743ee1a95d03de749f0a6811a928b1efed299fc416b251dfe298f",
+        "gates": {
+          "decisions": 64,
+          "mean_abs_action_delta_vs_v1": 0.0211759302765131,
+          "noise_seed": 0,
+          "passed": true,
+          "zero_update_bit_identical": true
+        },
+        "pool_lock_sha256": "93af48bb8007a2cfe896eee0c8071ee322a8d53361b070d43caa16c4f8e215d8",
+        "pool_sampler": "flow-sde",
+        "pool_sha256": "e21c1ae5b671366a985d71497d0631564575ff161763957f15850c3d3744a428",
+        "practice_lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+        "progress_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f",
+        "qualifying": true,
+        "recipe": "sft-continue",
+        "selection_sha256": null
+      },
+      "training_receipt_sha256": "496e29b3d0e33d39b125968a1735563158e26527abdbfe4e6c9b430806722036"
+    },
+    {
+      "arm": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "sha256": "1a8374b6e65e6f60709bcbe82283735ace9775ae5f12f65618bd9abf986bc7d3",
+      "spec": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "training": {
+        "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+        "completed_steps": 400,
+        "config": {
+          "batch_size": 64,
+          "demo_frac": 1.0,
+          "ema": 0.999,
+          "freeze": "vision+prefix",
+          "gpu_seconds_cap": 3600,
+          "lr": 0.0003,
+          "mode": "sft-continue",
+          "precision": "bf16",
+          "seed": 100,
+          "steps": 400
+        },
+        "demo_cache_admission": "content",
+        "demo_pack_sha256": "4892c01ed3359ea1523504e0faa676fe5debe9e13078a6b6c228e6621c61adec",
+        "gate_decisions_sha256": "96c103bbd531fcba5d7b7ac2b117c7bd261c600ba325e02a700eff1f00f40c94",
+        "gate_recording_sha256": "3aa15083814743ee1a95d03de749f0a6811a928b1efed299fc416b251dfe298f",
+        "gates": {
+          "decisions": 64,
+          "mean_abs_action_delta_vs_v1": 0.024191388860344887,
+          "noise_seed": 0,
+          "passed": true,
+          "zero_update_bit_identical": true
+        },
+        "pool_lock_sha256": "93af48bb8007a2cfe896eee0c8071ee322a8d53361b070d43caa16c4f8e215d8",
+        "pool_sampler": "flow-sde",
+        "pool_sha256": "e21c1ae5b671366a985d71497d0631564575ff161763957f15850c3d3744a428",
+        "practice_lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+        "progress_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f",
+        "qualifying": true,
+        "recipe": "sft-continue",
+        "selection_sha256": null
+      },
+      "training_receipt_sha256": "40f2bd5925f6d3ec893fd7ac845cc7b81309f83aedc82d517d60e05335a9f015"
+    },
+    {
+      "arm": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "sha256": "922990db53b3f8c97bc2885d93e2f2d1873960706a1e139c3ecc7a21568ef2f1",
+      "spec": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "training": {
+        "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+        "completed_steps": 0,
+        "config": {
+          "batch_size": 64,
+          "demo_frac": 0.25,
+          "ema": 0.999,
+          "freeze": "vision+prefix",
+          "gpu_seconds_cap": 3600,
+          "lr": 0.0001,
+          "mode": "rft",
+          "precision": "bf16",
+          "seed": 100,
+          "steps": 0
+        },
+        "demo_cache_admission": "content",
+        "demo_pack_sha256": "4892c01ed3359ea1523504e0faa676fe5debe9e13078a6b6c228e6621c61adec",
+        "gate_decisions_sha256": "96c103bbd531fcba5d7b7ac2b117c7bd261c600ba325e02a700eff1f00f40c94",
+        "gate_recording_sha256": "3aa15083814743ee1a95d03de749f0a6811a928b1efed299fc416b251dfe298f",
+        "gates": {
+          "decisions": 64,
+          "mean_abs_action_delta_vs_v1": 0.0,
+          "noise_seed": 0,
+          "passed": true,
+          "zero_update_bit_identical": true
+        },
+        "pool_lock_sha256": "93af48bb8007a2cfe896eee0c8071ee322a8d53361b070d43caa16c4f8e215d8",
+        "pool_sampler": "flow-sde",
+        "pool_sha256": "e21c1ae5b671366a985d71497d0631564575ff161763957f15850c3d3744a428",
+        "practice_lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+        "progress_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f",
+        "qualifying": false,
+        "recipe": "rft",
+        "selection_sha256": null
+      },
+      "training_receipt_sha256": "6d7bc59b113ad2e8545dd2328677437680009cf546b46d6f7dcde0d25e5b49c1"
+    },
+    {
+      "arm": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "sha256": "363c06b6c9a6d9f5b89684dca849abfcbb2787f00ed6cedc6729a8991c5c2473",
+      "spec": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "training": {
+        "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+        "completed_steps": 400,
+        "config": {
+          "batch_size": 64,
+          "demo_frac": 0.25,
+          "ema": 0.999,
+          "freeze": "vision+prefix",
+          "gpu_seconds_cap": 3600,
+          "lr": 3e-05,
+          "mode": "rft",
+          "precision": "bf16",
+          "seed": 100,
+          "steps": 400
+        },
+        "demo_cache_admission": "content",
+        "demo_pack_sha256": "4892c01ed3359ea1523504e0faa676fe5debe9e13078a6b6c228e6621c61adec",
+        "gate_decisions_sha256": "96c103bbd531fcba5d7b7ac2b117c7bd261c600ba325e02a700eff1f00f40c94",
+        "gate_recording_sha256": "3aa15083814743ee1a95d03de749f0a6811a928b1efed299fc416b251dfe298f",
+        "gates": {
+          "decisions": 64,
+          "mean_abs_action_delta_vs_v1": 0.017975391820073128,
+          "noise_seed": 0,
+          "passed": true,
+          "zero_update_bit_identical": true
+        },
+        "pool_lock_sha256": "93af48bb8007a2cfe896eee0c8071ee322a8d53361b070d43caa16c4f8e215d8",
+        "pool_sampler": "flow-sde",
+        "pool_sha256": "e21c1ae5b671366a985d71497d0631564575ff161763957f15850c3d3744a428",
+        "practice_lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+        "progress_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f",
+        "qualifying": true,
+        "recipe": "rft",
+        "selection_sha256": null
+      },
+      "training_receipt_sha256": "c2d8b7e8e7d791934a65374d96a132df24feb0fbb28bb261e8a2ffc9903585bd"
+    },
+    {
+      "arm": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "sha256": "ffd51f76e170f2a27e0b7897ac8e59ca079420a21e6b88d9a5b2141408d45961",
+      "spec": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "training": {
+        "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+        "completed_steps": 400,
+        "config": {
+          "batch_size": 64,
+          "demo_frac": 0.25,
+          "ema": 0.999,
+          "freeze": "vision+prefix",
+          "gpu_seconds_cap": 3600,
+          "lr": 0.0001,
+          "mode": "rft",
+          "precision": "bf16",
+          "seed": 100,
+          "steps": 400
+        },
+        "demo_cache_admission": "content",
+        "demo_pack_sha256": "4892c01ed3359ea1523504e0faa676fe5debe9e13078a6b6c228e6621c61adec",
+        "gate_decisions_sha256": "96c103bbd531fcba5d7b7ac2b117c7bd261c600ba325e02a700eff1f00f40c94",
+        "gate_recording_sha256": "3aa15083814743ee1a95d03de749f0a6811a928b1efed299fc416b251dfe298f",
+        "gates": {
+          "decisions": 64,
+          "mean_abs_action_delta_vs_v1": 0.021164340898394585,
+          "noise_seed": 0,
+          "passed": true,
+          "zero_update_bit_identical": true
+        },
+        "pool_lock_sha256": "93af48bb8007a2cfe896eee0c8071ee322a8d53361b070d43caa16c4f8e215d8",
+        "pool_sampler": "flow-sde",
+        "pool_sha256": "e21c1ae5b671366a985d71497d0631564575ff161763957f15850c3d3744a428",
+        "practice_lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+        "progress_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f",
+        "qualifying": true,
+        "recipe": "rft",
+        "selection_sha256": null
+      },
+      "training_receipt_sha256": "bc86079233a743c9fd2859f904dcdb3b4326febd94c0dba8c5d4d0c9ac817bd8"
+    },
+    {
+      "arm": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "sha256": "f93914d1eab911f858add67feed6981cc88a3e6bbf8a3ca0e77da5a3de024d90",
+      "spec": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "training": {
+        "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+        "completed_steps": 400,
+        "config": {
+          "batch_size": 64,
+          "demo_frac": 0.25,
+          "ema": 0.999,
+          "freeze": "vision+prefix",
+          "gpu_seconds_cap": 3600,
+          "lr": 0.0003,
+          "mode": "rft",
+          "precision": "bf16",
+          "seed": 100,
+          "steps": 400
+        },
+        "demo_cache_admission": "content",
+        "demo_pack_sha256": "4892c01ed3359ea1523504e0faa676fe5debe9e13078a6b6c228e6621c61adec",
+        "gate_decisions_sha256": "96c103bbd531fcba5d7b7ac2b117c7bd261c600ba325e02a700eff1f00f40c94",
+        "gate_recording_sha256": "3aa15083814743ee1a95d03de749f0a6811a928b1efed299fc416b251dfe298f",
+        "gates": {
+          "decisions": 64,
+          "mean_abs_action_delta_vs_v1": 0.023362047970294952,
+          "noise_seed": 0,
+          "passed": true,
+          "zero_update_bit_identical": true
+        },
+        "pool_lock_sha256": "93af48bb8007a2cfe896eee0c8071ee322a8d53361b070d43caa16c4f8e215d8",
+        "pool_sampler": "flow-sde",
+        "pool_sha256": "e21c1ae5b671366a985d71497d0631564575ff161763957f15850c3d3744a428",
+        "practice_lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+        "progress_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f",
+        "qualifying": true,
+        "recipe": "rft",
+        "selection_sha256": null
+      },
+      "training_receipt_sha256": "c954e0e60e83c6fded2eabb7dbaa0c8451f6e0cffb31ff3e8a769dd33d61a887"
+    },
+    {
+      "arm": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "sha256": "dc5ab506f543430374a3e4c8eae4877236a1637b3f17e735eae93bc28d99e499",
+      "spec": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "training": {
+        "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+        "completed_steps": 0,
+        "config": {
+          "batch_size": 64,
+          "critic_batch_size": 256,
+          "critic_feature_precision": "bf16",
+          "critic_folds": 5,
+          "critic_lr": 0.001,
+          "demo_frac": 0.25,
+          "ema": 0.999,
+          "freeze": "vision+prefix",
+          "gpu_seconds_cap": 3600,
+          "label_dropout": 0.2,
+          "label_lr": 0.001,
+          "lr": 0.0001,
+          "mode": "recap-dense",
+          "precision": "bf16",
+          "seed": 100,
+          "steps": 0,
+          "value_steps": 300
+        },
+        "demo_cache_admission": "content",
+        "demo_pack_sha256": "4892c01ed3359ea1523504e0faa676fe5debe9e13078a6b6c228e6621c61adec",
+        "gate_decisions_sha256": "96c103bbd531fcba5d7b7ac2b117c7bd261c600ba325e02a700eff1f00f40c94",
+        "gate_recording_sha256": "3aa15083814743ee1a95d03de749f0a6811a928b1efed299fc416b251dfe298f",
+        "gates": {
+          "decisions": 64,
+          "mean_abs_action_delta_vs_v1": 0.0,
+          "noise_seed": 0,
+          "passed": true,
+          "zero_update_bit_identical": true
+        },
+        "pool_lock_sha256": "93af48bb8007a2cfe896eee0c8071ee322a8d53361b070d43caa16c4f8e215d8",
+        "pool_sampler": "flow-sde",
+        "pool_sha256": "e21c1ae5b671366a985d71497d0631564575ff161763957f15850c3d3744a428",
+        "practice_lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+        "progress_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f",
+        "qualifying": false,
+        "recipe": "recap-dense",
+        "selection_sha256": null
+      },
+      "training_receipt_sha256": "07f22f713a314efa7bb920e2f6e909151e53ca0986dd8b32fc5570fec6082880"
+    },
+    {
+      "arm": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "sha256": "b96b1f2fa4864eeb4f093a8274958faa62d9ecde25e8674ff2600c981330629d",
+      "spec": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "training": {
+        "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+        "completed_steps": 400,
+        "config": {
+          "batch_size": 64,
+          "critic_batch_size": 256,
+          "critic_feature_precision": "bf16",
+          "critic_folds": 5,
+          "critic_lr": 0.001,
+          "demo_frac": 0.25,
+          "ema": 0.999,
+          "freeze": "vision+prefix",
+          "gpu_seconds_cap": 3600,
+          "label_dropout": 0.2,
+          "label_lr": 0.001,
+          "lr": 0.0001,
+          "mode": "recap-dense",
+          "precision": "bf16",
+          "seed": 100,
+          "steps": 400,
+          "value_steps": 300
+        },
+        "demo_cache_admission": "content",
+        "demo_pack_sha256": "4892c01ed3359ea1523504e0faa676fe5debe9e13078a6b6c228e6621c61adec",
+        "gate_decisions_sha256": "96c103bbd531fcba5d7b7ac2b117c7bd261c600ba325e02a700eff1f00f40c94",
+        "gate_recording_sha256": "3aa15083814743ee1a95d03de749f0a6811a928b1efed299fc416b251dfe298f",
+        "gates": {
+          "decisions": 64,
+          "label_flip_passed": true,
+          "mean_abs_action_delta_vs_v1": 0.01979191042482853,
+          "mean_abs_good_bad_action_delta": 0.010457402095198631,
+          "mean_abs_good_null_action_delta": 0.0121148144826293,
+          "noise_seed": 0,
+          "passed": true,
+          "zero_update_bit_identical": true
+        },
+        "pool_lock_sha256": "93af48bb8007a2cfe896eee0c8071ee322a8d53361b070d43caa16c4f8e215d8",
+        "pool_sampler": "flow-sde",
+        "pool_sha256": "e21c1ae5b671366a985d71497d0631564575ff161763957f15850c3d3744a428",
+        "practice_lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+        "progress_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f",
+        "qualifying": true,
+        "recipe": "recap-dense",
+        "selection_sha256": null
+      },
+      "training_receipt_sha256": "1e75f03aa4896b93408fbf8823ba9a1bb73d6670317bda1cd90f0e551c9d89db"
+    },
+    {
+      "arm": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "sha256": "b96b1f2fa4864eeb4f093a8274958faa62d9ecde25e8674ff2600c981330629d",
+      "spec": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "training": {
+        "base_sha256": "dc4a45c6585a0054e0938edd52fd440a277503e164ad6aaa64a587f315e14be0",
+        "completed_steps": 400,
+        "config": {
+          "batch_size": 64,
+          "critic_batch_size": 256,
+          "critic_feature_precision": "bf16",
+          "critic_folds": 5,
+          "critic_lr": 0.001,
+          "demo_frac": 0.25,
+          "ema": 0.999,
+          "freeze": "vision+prefix",
+          "gpu_seconds_cap": 3600,
+          "label_dropout": 0.2,
+          "label_lr": 0.001,
+          "lr": 0.0001,
+          "mode": "recap-dense",
+          "precision": "bf16",
+          "seed": 100,
+          "steps": 400,
+          "value_steps": 300
+        },
+        "demo_cache_admission": "content",
+        "demo_pack_sha256": "4892c01ed3359ea1523504e0faa676fe5debe9e13078a6b6c228e6621c61adec",
+        "gate_decisions_sha256": "96c103bbd531fcba5d7b7ac2b117c7bd261c600ba325e02a700eff1f00f40c94",
+        "gate_recording_sha256": "3aa15083814743ee1a95d03de749f0a6811a928b1efed299fc416b251dfe298f",
+        "gates": {
+          "decisions": 64,
+          "label_flip_passed": true,
+          "mean_abs_action_delta_vs_v1": 0.01979191042482853,
+          "mean_abs_good_bad_action_delta": 0.010457402095198631,
+          "mean_abs_good_null_action_delta": 0.0121148144826293,
+          "noise_seed": 0,
+          "passed": true,
+          "zero_update_bit_identical": true
+        },
+        "pool_lock_sha256": "93af48bb8007a2cfe896eee0c8071ee322a8d53361b070d43caa16c4f8e215d8",
+        "pool_sampler": "flow-sde",
+        "pool_sha256": "e21c1ae5b671366a985d71497d0631564575ff161763957f15850c3d3744a428",
+        "practice_lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+        "progress_sha256": "72be568739dd6248e831117b6f10d0e5fce49f8343aebf5d2f9bb0ece61c653f",
+        "qualifying": true,
+        "recipe": "recap-dense",
+        "selection_sha256": null
+      },
+      "training_receipt_sha256": "1e75f03aa4896b93408fbf8823ba9a1bb73d6670317bda1cd90f0e551c9d89db"
+    }
+  ],
+  "co_located_jobs": 200,
+  "lock_sha256": "0a2e63f745f89a00f915973e37526785816da88b0f05eea857d2d4fa77ddf107",
+  "modal_cost": 1.8211300197298275,
+  "modal_timeout_seconds": 4800,
+  "paired": {
+    "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0 vs recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "arm_b": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.0806904677519924,
+      "paired_normal95": [
+        -0.12157441222785673,
+        0.0015744122278567238
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 6,
+          "both_succeed": 8,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "5": {
+          "both_fail": 11,
+          "both_succeed": 3,
+          "only_a": 2,
+          "only_b": 4
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 5
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 3
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 6,
+          "only_a": 4,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 7,
+          "both_succeed": 7,
+          "only_a": 2,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": -0.06,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 121,
+        "only_a": 14,
+        "only_b": 26
+      }
+    },
+    "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0 vs recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "arm_b": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.05790424884388228,
+        0.06790424884388228
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "1": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 6,
+          "both_succeed": 10,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 5,
+          "only_a": 5,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": 0.005,
+      "table": {
+        "both_fail": 32,
+        "both_succeed": 127,
+        "only_a": 21,
+        "only_b": 20
+      }
+    },
+    "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0 vs recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.05325191409792751,
+      "paired_normal95": [
+        0.004313755252878457,
+        0.12568624474712153
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 9,
+          "only_a": 4,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 3,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 13,
+          "only_a": 5,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 8,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.065,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 122,
+        "only_a": 26,
+        "only_b": 13
+      }
+    },
+    "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt vs recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt",
+      "arm_b": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.05635062588500962,
+        0.06635062588500962
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 6,
+          "both_succeed": 10,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 5,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 5,
+          "only_a": 5,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": 0.005,
+      "table": {
+        "both_fail": 33,
+        "both_succeed": 128,
+        "only_a": 20,
+        "only_b": 19
+      }
+    },
+    "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt vs recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.05325191409792751,
+      "paired_normal95": [
+        0.004313755252878457,
+        0.12568624474712153
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 9,
+          "only_a": 4,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 3,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 13,
+          "only_a": 5,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 8,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.065,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 122,
+        "only_a": 26,
+        "only_b": 13
+      }
+    },
+    "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt vs recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+      "arm_a": "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.013894071618163384,
+        0.013894071618163384
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 3,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 5,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 10,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 10,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 51,
+        "both_succeed": 147,
+        "only_a": 1,
+        "only_b": 1
+      }
+    },
+    "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt vs tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+      "arm_a": "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.049696603111708856,
+        0.05969660311170885
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 5,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 8,
+          "only_a": 2,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": 0.005,
+      "table": {
+        "both_fail": 37,
+        "both_succeed": 132,
+        "only_a": 16,
+        "only_b": 15
+      }
+    },
+    "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt vs tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+      "arm_a": "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.7283324808813632,
+      "paired_normal95": [
+        -0.04139949213927231,
+        0.07139949213927231
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 6,
+          "both_succeed": 10,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 4,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 8,
+          "only_a": 2,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": 0.015,
+      "table": {
+        "both_fail": 37,
+        "both_succeed": 130,
+        "only_a": 18,
+        "only_b": 15
+      }
+    },
+    "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt vs tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+      "arm_a": "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.45825831964612007,
+      "paired_normal95": [
+        -0.07779290153288893,
+        0.02779290153288893
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 4,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 6,
+          "only_a": 4,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 6
+        }
+      },
+      "rate_difference_a_minus_b": -0.025,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 136,
+        "only_a": 12,
+        "only_b": 17
+      }
+    },
+    "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt vs tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+      "arm_a": "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.013894071618163384,
+        0.013894071618163384
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 3,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 5,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 10,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 10,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 51,
+        "both_succeed": 147,
+        "only_a": 1,
+        "only_b": 1
+      }
+    },
+    "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt vs tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+      "arm_a": "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.45825831964612007,
+      "paired_normal95": [
+        -0.07779290153288893,
+        0.02779290153288893
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 11,
+          "both_succeed": 5,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 9,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 6
+        }
+      },
+      "rate_difference_a_minus_b": -0.025,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 136,
+        "only_a": 12,
+        "only_b": 17
+      }
+    },
+    "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt vs tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+      "arm_a": "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.8450189828872681,
+      "paired_normal95": [
+        -0.04007651632688905,
+        0.060076516326889054
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 4,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 4,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 8,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.01,
+      "table": {
+        "both_fail": 40,
+        "both_succeed": 134,
+        "only_a": 14,
+        "only_b": 12
+      }
+    },
+    "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt vs tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+      "arm_a": "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.13249816396273673,
+      "paired_normal95": [
+        -0.00853676420694173,
+        0.10853676420694174
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 13,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 5,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 5,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 5,
+          "only_a": 5,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 5,
+          "both_succeed": 8,
+          "only_a": 2,
+          "only_b": 5
+        }
+      },
+      "rate_difference_a_minus_b": 0.05,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 125,
+        "only_a": 23,
+        "only_b": 13
+      }
+    },
+    "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt vs tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+      "arm_a": "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.013894071618163384,
+        0.013894071618163384
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 3,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 5,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 10,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 10,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 51,
+        "both_succeed": 147,
+        "only_a": 1,
+        "only_b": 1
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-1e-4/latest.pt vs recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "arm_b": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.058947553556969255,
+        0.058947553556969255
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 10,
+          "only_a": 4,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 5,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 5,
+          "only_a": 5,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 9,
+          "only_a": 3,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 129,
+        "only_a": 18,
+        "only_b": 18
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-1e-4/latest.pt vs recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.09614175442061423,
+      "paired_normal95": [
+        -0.0046335724950070795,
+        0.12463357249500708
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 10,
+          "only_a": 4,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 3,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 14,
+          "only_a": 4,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 6,
+          "only_a": 4,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 7,
+          "both_succeed": 8,
+          "only_a": 4,
+          "only_b": 1
+        }
+      },
+      "rate_difference_a_minus_b": 0.06,
+      "table": {
+        "both_fail": 37,
+        "both_succeed": 119,
+        "only_a": 28,
+        "only_b": 16
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-1e-4/latest.pt vs recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.06143370994441578,
+        0.05143370994441578
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 3
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 12,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 8,
+          "only_a": 4,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": -0.005,
+      "table": {
+        "both_fail": 36,
+        "both_succeed": 131,
+        "only_a": 16,
+        "only_b": 17
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-1e-4/latest.pt vs tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.8388197422027588,
+      "paired_normal95": [
+        -0.038110417388612754,
+        0.05811041738861276
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 6,
+          "both_succeed": 11,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 8,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 10,
+          "only_a": 2,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.01,
+      "table": {
+        "both_fail": 42,
+        "both_succeed": 134,
+        "only_a": 13,
+        "only_b": 11
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-3e-4/latest.pt vs recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "arm_b": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.8714146793645341,
+      "paired_normal95": [
+        -0.07054691440710341,
+        0.050546914407103405
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 0,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 4
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 6,
+          "both_succeed": 8,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 4,
+          "only_a": 0,
+          "only_b": 3
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 5,
+          "only_a": 6,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 9,
+          "only_a": 3,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": -0.01,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 127,
+        "only_a": 18,
+        "only_b": 20
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-3e-4/latest.pt vs recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.1538599441628321,
+      "paired_normal95": [
+        -0.011746604895171375,
+        0.11174660489517138
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "4": {
+          "both_fail": 7,
+          "both_succeed": 9,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 3,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 4,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 4,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 4,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 5,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.05,
+      "table": {
+        "both_fail": 40,
+        "both_succeed": 120,
+        "only_a": 25,
+        "only_b": 15
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-3e-4/latest.pt vs recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.7283324808813632,
+      "paired_normal95": [
+        -0.07139949213927231,
+        0.04139949213927231
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "4": {
+          "both_fail": 6,
+          "both_succeed": 10,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 4,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 4,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 8,
+          "only_a": 4,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": -0.015,
+      "table": {
+        "both_fail": 37,
+        "both_succeed": 130,
+        "only_a": 15,
+        "only_b": 18
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-3e-5/latest.pt vs recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "arm_b": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.361594608053565,
+      "paired_normal95": [
+        -0.023649830583218436,
+        0.08364983058321843
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 11,
+          "only_a": 4,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 4,
+          "only_a": 0,
+          "only_b": 3
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 9,
+          "both_succeed": 6,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 11,
+          "only_a": 5,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.03,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 135,
+        "only_a": 18,
+        "only_b": 12
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-3e-5/latest.pt vs recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.006426576095691416,
+      "paired_normal95": [
+        0.02913508490561055,
+        0.15086491509438943
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 5,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 3,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 14,
+          "only_a": 4,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 9,
+          "both_succeed": 8,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 3,
+          "both_succeed": 8,
+          "only_a": 8,
+          "only_b": 1
+        }
+      },
+      "rate_difference_a_minus_b": 0.09,
+      "table": {
+        "both_fail": 36,
+        "both_succeed": 124,
+        "only_a": 29,
+        "only_b": 11
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-3e-5/latest.pt vs recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.45825831964612007,
+      "paired_normal95": [
+        -0.02779290153288893,
+        0.07779290153288893
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 4,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 6,
+          "only_a": 3,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 6,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.025,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 136,
+        "only_a": 17,
+        "only_b": 12
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-3e-5/latest.pt vs tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.30745625495910645,
+      "paired_normal95": [
+        -0.017949646956115124,
+        0.07794964695611512
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 4,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 7,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 3,
+          "both_succeed": 11,
+          "only_a": 5,
+          "only_b": 1
+        }
+      },
+      "rate_difference_a_minus_b": 0.03,
+      "table": {
+        "both_fail": 38,
+        "both_succeed": 138,
+        "only_a": 15,
+        "only_b": 9
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-3e-5/latest.pt vs tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.1849333420395851,
+      "paired_normal95": [
+        -0.011688934305596213,
+        0.09168893430559621
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 5,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 16,
+          "both_succeed": 4,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 8,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 4,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.04,
+      "table": {
+        "both_fail": 37,
+        "both_succeed": 135,
+        "only_a": 18,
+        "only_b": 10
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-zero/latest.pt vs recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "arm_b": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.05790424884388228,
+        0.06790424884388228
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "1": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 6,
+          "both_succeed": 10,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 5,
+          "only_a": 5,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": 0.005,
+      "table": {
+        "both_fail": 32,
+        "both_succeed": 127,
+        "only_a": 21,
+        "only_b": 20
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-zero/latest.pt vs recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.05325191409792751,
+      "paired_normal95": [
+        0.004313755252878457,
+        0.12568624474712153
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 9,
+          "only_a": 4,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 3,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 13,
+          "only_a": 5,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 8,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.065,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 122,
+        "only_a": 26,
+        "only_b": 13
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-zero/latest.pt vs recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 3,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 5,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 10,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 10,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 52,
+        "both_succeed": 148,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-zero/latest.pt vs tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.05143370994441578,
+        0.06143370994441578
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 8,
+          "only_a": 2,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": 0.005,
+      "table": {
+        "both_fail": 36,
+        "both_succeed": 131,
+        "only_a": 17,
+        "only_b": 16
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-zero/latest.pt vs tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.7283324808813632,
+      "paired_normal95": [
+        -0.04139949213927231,
+        0.07139949213927231
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 6,
+          "both_succeed": 10,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 8,
+          "only_a": 2,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": 0.015,
+      "table": {
+        "both_fail": 37,
+        "both_succeed": 130,
+        "only_a": 18,
+        "only_b": 15
+      }
+    },
+    "tiny:runs/stage1/pilot-rft-zero/latest.pt vs tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.45825831964612007,
+      "paired_normal95": [
+        -0.07779290153288893,
+        0.02779290153288893
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 6,
+          "only_a": 4,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 6
+        }
+      },
+      "rate_difference_a_minus_b": -0.025,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 136,
+        "only_a": 12,
+        "only_b": 17
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt vs recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "arm_b": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.42959050784338615,
+      "paired_normal95": [
+        -0.03199621320904452,
+        0.09199621320904453
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 10,
+          "only_a": 4,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 10,
+          "both_succeed": 5,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 6,
+          "only_a": 5,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 2,
+          "both_succeed": 9,
+          "only_a": 7,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.03,
+      "table": {
+        "both_fail": 30,
+        "both_succeed": 130,
+        "only_a": 23,
+        "only_b": 17
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt vs recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.007915897334896727,
+      "paired_normal95": [
+        0.027569373576922282,
+        0.1524306264230777
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 10,
+          "only_a": 4,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 10,
+          "both_succeed": 3,
+          "only_a": 5,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 12,
+          "only_a": 5,
+          "only_b": 3
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 9,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 9,
+          "only_a": 7,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.09,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 123,
+        "only_a": 30,
+        "only_b": 12
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt vs recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.45825831964612007,
+      "paired_normal95": [
+        -0.02779290153288893,
+        0.07779290153288893
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 12,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 5,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 9,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 6,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.025,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 136,
+        "only_a": 17,
+        "only_b": 12
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt vs tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.42959050784338615,
+      "paired_normal95": [
+        -0.03199621320904452,
+        0.09199621320904453
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 11,
+          "both_succeed": 4,
+          "only_a": 4,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 8,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 2,
+          "both_succeed": 10,
+          "only_a": 6,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.03,
+      "table": {
+        "both_fail": 30,
+        "both_succeed": 130,
+        "only_a": 23,
+        "only_b": 17
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt vs tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.26818725105476915,
+      "paired_normal95": [
+        -0.02188713344817452,
+        0.10188713344817452
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 6,
+          "both_succeed": 11,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 4,
+          "only_a": 4,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "8": {
+          "both_fail": 5,
+          "both_succeed": 7,
+          "only_a": 4,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 3,
+          "both_succeed": 11,
+          "only_a": 5,
+          "only_b": 1
+        }
+      },
+      "rate_difference_a_minus_b": 0.04,
+      "table": {
+        "both_fail": 31,
+        "both_succeed": 129,
+        "only_a": 24,
+        "only_b": 16
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt vs tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.053811507988159916,
+        0.053811507988159916
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 4,
+          "only_a": 4,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 7,
+          "only_a": 4,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 2,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 32,
+        "both_succeed": 138,
+        "only_a": 15,
+        "only_b": 15
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt vs tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.45825831964612007,
+      "paired_normal95": [
+        -0.02779290153288893,
+        0.07779290153288893
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 12,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 5,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 9,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 6,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.025,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 136,
+        "only_a": 17,
+        "only_b": 12
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt vs tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.28104151505976915,
+      "paired_normal95": [
+        -0.01948442864547742,
+        0.08948442864547743
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 13,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 11,
+          "both_succeed": 4,
+          "only_a": 4,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 9,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 4,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.035,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 134,
+        "only_a": 19,
+        "only_b": 12
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt vs recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "arm_b": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.06635062588500962,
+        0.05635062588500962
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 3
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 5,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 5,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 7,
+          "only_a": 4,
+          "only_b": 1
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 7,
+          "only_a": 5,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": -0.005,
+      "table": {
+        "both_fail": 34,
+        "both_succeed": 127,
+        "only_a": 19,
+        "only_b": 20
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt vs recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.11727520595741225,
+      "paired_normal95": [
+        -0.007442220930824271,
+        0.11744222093082426
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 5,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 4
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 5,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 2,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 8,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 7,
+          "both_succeed": 8,
+          "only_a": 4,
+          "only_b": 1
+        }
+      },
+      "rate_difference_a_minus_b": 0.055,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 120,
+        "only_a": 26,
+        "only_b": 15
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt vs recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.8505540192127228,
+      "paired_normal95": [
+        -0.06196828565161487,
+        0.04196828565161487
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 3
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 4
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 3,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 4,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 8,
+          "both_succeed": 10,
+          "only_a": 2,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": -0.01,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 133,
+        "only_a": 13,
+        "only_b": 15
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt vs tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.056045351793268035,
+        0.04604535179326804
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 5,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 8,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 8,
+          "only_a": 4,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": -0.005,
+      "table": {
+        "both_fail": 40,
+        "both_succeed": 133,
+        "only_a": 13,
+        "only_b": 14
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt vs tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.05143370994441578,
+        0.06143370994441578
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 5,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 11,
+          "only_a": 4,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 3,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 8,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 8,
+          "only_a": 4,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": 0.005,
+      "table": {
+        "both_fail": 38,
+        "both_succeed": 129,
+        "only_a": 17,
+        "only_b": 16
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt vs tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.28104151505976915,
+      "paired_normal95": [
+        -0.08948442864547743,
+        0.01948442864547742
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 3
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 3,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 7,
+          "only_a": 4,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 2,
+          "both_succeed": 10,
+          "only_a": 2,
+          "only_b": 6
+        }
+      },
+      "rate_difference_a_minus_b": -0.035,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 134,
+        "only_a": 12,
+        "only_b": 19
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt vs tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.8505540192127228,
+      "paired_normal95": [
+        -0.06196828565161487,
+        0.04196828565161487
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 0,
+          "only_b": 3
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 0,
+          "only_b": 4
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 3,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 4,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 8,
+          "both_succeed": 10,
+          "only_a": 2,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": -0.01,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 133,
+        "only_a": 13,
+        "only_b": 15
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt vs recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "arm_b": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.2624375357110438,
+      "paired_normal95": [
+        -0.11488248427209925,
+        0.024882484272099256
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 4
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 4
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 4
+        },
+        "4": {
+          "both_fail": 3,
+          "both_succeed": 9,
+          "only_a": 6,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 11,
+          "both_succeed": 4,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 10,
+          "both_succeed": 5,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 3,
+          "both_succeed": 7,
+          "only_a": 6,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": -0.045,
+      "table": {
+        "both_fail": 32,
+        "both_succeed": 117,
+        "only_a": 21,
+        "only_b": 30
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt vs recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.7877061896700435,
+      "paired_normal95": [
+        -0.057831313327476305,
+        0.0878313133274763
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 0,
+          "both_succeed": 12,
+          "only_a": 3,
+          "only_b": 5
+        },
+        "1": {
+          "both_fail": 5,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 0,
+          "only_b": 4
+        },
+        "4": {
+          "both_fail": 3,
+          "both_succeed": 9,
+          "only_a": 6,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 3,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 13,
+          "only_a": 4,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 9,
+          "both_succeed": 6,
+          "only_a": 1,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 6,
+          "only_a": 7,
+          "only_b": 3
+        }
+      },
+      "rate_difference_a_minus_b": 0.015,
+      "table": {
+        "both_fail": 36,
+        "both_succeed": 109,
+        "only_a": 29,
+        "only_b": 26
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt vs recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.13249816396273673,
+      "paired_normal95": [
+        -0.10853676420694174,
+        0.00853676420694173
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 4
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 0,
+          "only_b": 5
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 5,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 5,
+          "only_a": 2,
+          "only_b": 5
+        },
+        "9": {
+          "both_fail": 5,
+          "both_succeed": 8,
+          "only_a": 5,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": -0.05,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 125,
+        "only_a": 13,
+        "only_b": 23
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt vs tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.2220528201560228,
+      "paired_normal95": [
+        -0.10912004915404844,
+        0.01912004915404844
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 4
+        },
+        "1": {
+          "both_fail": 5,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 12,
+          "only_a": 3,
+          "only_b": 5
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 4,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 5,
+          "only_a": 2,
+          "only_b": 5
+        },
+        "9": {
+          "both_fail": 3,
+          "both_succeed": 8,
+          "only_a": 5,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": -0.045,
+      "table": {
+        "both_fail": 36,
+        "both_succeed": 121,
+        "only_a": 17,
+        "only_b": 26
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt vs tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.3603776529357674,
+      "paired_normal95": [
+        -0.09924036364785026,
+        0.02924036364785025
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 12,
+          "only_a": 3,
+          "only_b": 4
+        },
+        "1": {
+          "both_fail": 5,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 5
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 11,
+          "only_a": 4,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 4,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 5,
+          "only_a": 2,
+          "only_b": 6
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 9,
+          "only_a": 4,
+          "only_b": 3
+        }
+      },
+      "rate_difference_a_minus_b": -0.035,
+      "table": {
+        "both_fail": 37,
+        "both_succeed": 120,
+        "only_a": 18,
+        "only_b": 25
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt vs tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.01667384780012071,
+      "paired_normal95": [
+        -0.13218132140470296,
+        -0.017818678595297052
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 4
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 4
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 4
+        },
+        "4": {
+          "both_fail": 3,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 4,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 10,
+          "both_succeed": 6,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 2,
+          "both_succeed": 11,
+          "only_a": 2,
+          "only_b": 5
+        }
+      },
+      "rate_difference_a_minus_b": -0.075,
+      "table": {
+        "both_fail": 37,
+        "both_succeed": 128,
+        "only_a": 10,
+        "only_b": 25
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt vs tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.13249816396273673,
+      "paired_normal95": [
+        -0.10853676420694174,
+        0.00853676420694173
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 4
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 0,
+          "only_b": 5
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 5,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 5,
+          "only_a": 2,
+          "only_b": 5
+        },
+        "9": {
+          "both_fail": 5,
+          "both_succeed": 8,
+          "only_a": 5,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": -0.05,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 125,
+        "only_a": 13,
+        "only_b": 23
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt vs tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.023702702470473014,
+      "paired_normal95": [
+        -0.13546316208940157,
+        -0.014536837910598434
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "1": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 0,
+          "only_b": 4
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 13,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 11,
+          "both_succeed": 5,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 6,
+          "only_a": 1,
+          "only_b": 5
+        },
+        "9": {
+          "both_fail": 2,
+          "both_succeed": 11,
+          "only_a": 2,
+          "only_b": 5
+        }
+      },
+      "rate_difference_a_minus_b": -0.075,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 126,
+        "only_a": 12,
+        "only_b": 27
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt vs tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.2558750795433298,
+      "paired_normal95": [
+        -0.10030731348933981,
+        0.020307313489339812
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 0,
+          "only_b": 3
+        },
+        "1": {
+          "both_fail": 6,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "3": {
+          "both_fail": 1,
+          "both_succeed": 12,
+          "only_a": 3,
+          "only_b": 4
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 14,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 3,
+          "only_a": 3,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 5,
+          "only_a": 2,
+          "only_b": 6
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 9,
+          "only_a": 4,
+          "only_b": 3
+        }
+      },
+      "rate_difference_a_minus_b": -0.04,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 123,
+        "only_a": 15,
+        "only_b": 23
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt vs recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "arm_b": "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.05790424884388228,
+        0.06790424884388228
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 3
+        },
+        "1": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 6,
+          "both_succeed": 10,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 5,
+          "only_a": 5,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": 0.005,
+      "table": {
+        "both_fail": 32,
+        "both_succeed": 127,
+        "only_a": 21,
+        "only_b": 20
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt vs recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.05325191409792751,
+      "paired_normal95": [
+        0.004313755252878457,
+        0.12568624474712153
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 9,
+          "only_a": 4,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 3,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 13,
+          "only_a": 5,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 8,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.065,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 122,
+        "only_a": 26,
+        "only_b": 13
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt vs recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "arm_b": "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 3,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 5,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 10,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 10,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 52,
+        "both_succeed": 148,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt vs tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-1e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        -0.05143370994441578,
+        0.06143370994441578
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 8,
+          "only_a": 2,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": 0.005,
+      "table": {
+        "both_fail": 36,
+        "both_succeed": 131,
+        "only_a": 17,
+        "only_b": 16
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt vs tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.7283324808813632,
+      "paired_normal95": [
+        -0.04139949213927231,
+        0.07139949213927231
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 6,
+          "both_succeed": 10,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "7": {
+          "both_fail": 0,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 6,
+          "both_succeed": 8,
+          "only_a": 2,
+          "only_b": 4
+        }
+      },
+      "rate_difference_a_minus_b": 0.015,
+      "table": {
+        "both_fail": 37,
+        "both_succeed": 130,
+        "only_a": 18,
+        "only_b": 15
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt vs tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-3e-5/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.45825831964612007,
+      "paired_normal95": [
+        -0.07779290153288893,
+        0.02779290153288893
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 16,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 18,
+          "only_a": 2,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 4,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 7,
+          "both_succeed": 6,
+          "only_a": 4,
+          "only_b": 3
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 6
+        }
+      },
+      "rate_difference_a_minus_b": -0.025,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 136,
+        "only_a": 12,
+        "only_b": 17
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt vs tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-rft-zero/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 1.0,
+      "paired_normal95": [
+        0.0,
+        0.0
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 3,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 20,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 7,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "5": {
+          "both_fail": 15,
+          "both_succeed": 5,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 2,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "8": {
+          "both_fail": 10,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 0
+        },
+        "9": {
+          "both_fail": 10,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 0
+        }
+      },
+      "rate_difference_a_minus_b": 0.0,
+      "table": {
+        "both_fail": 52,
+        "both_succeed": 148,
+        "only_a": 0,
+        "only_b": 0
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt vs tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.45825831964612007,
+      "paired_normal95": [
+        -0.07779290153288893,
+        0.02779290153288893
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 1,
+          "both_succeed": 15,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "1": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 12,
+          "both_succeed": 5,
+          "only_a": 0,
+          "only_b": 3
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 9,
+          "only_a": 1,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 4,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 6
+        }
+      },
+      "rate_difference_a_minus_b": -0.025,
+      "table": {
+        "both_fail": 35,
+        "both_succeed": 136,
+        "only_a": 12,
+        "only_b": 17
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt vs tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.8505540192127228,
+      "paired_normal95": [
+        -0.04196828565161487,
+        0.06196828565161487
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 14,
+          "only_a": 3,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 16,
+          "only_a": 4,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 5,
+          "both_succeed": 13,
+          "only_a": 0,
+          "only_b": 2
+        },
+        "5": {
+          "both_fail": 13,
+          "both_succeed": 3,
+          "only_a": 2,
+          "only_b": 2
+        },
+        "6": {
+          "both_fail": 1,
+          "both_succeed": 16,
+          "only_a": 2,
+          "only_b": 1
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 18,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 6,
+          "both_succeed": 7,
+          "only_a": 3,
+          "only_b": 4
+        },
+        "9": {
+          "both_fail": 8,
+          "both_succeed": 10,
+          "only_a": 0,
+          "only_b": 2
+        }
+      },
+      "rate_difference_a_minus_b": 0.01,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 133,
+        "only_a": 15,
+        "only_b": 13
+      }
+    },
+    "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt vs tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+      "arm_a": "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt",
+      "arm_b": "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt",
+      "complete_pairs": 200,
+      "incomplete_pairs": 0,
+      "mcnemar_exact_p": 0.13249816396273673,
+      "paired_normal95": [
+        -0.00853676420694173,
+        0.10853676420694174
+      ],
+      "per_task": {
+        "0": {
+          "both_fail": 2,
+          "both_succeed": 14,
+          "only_a": 3,
+          "only_b": 1
+        },
+        "1": {
+          "both_fail": 3,
+          "both_succeed": 13,
+          "only_a": 4,
+          "only_b": 0
+        },
+        "2": {
+          "both_fail": 0,
+          "both_succeed": 19,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "3": {
+          "both_fail": 0,
+          "both_succeed": 15,
+          "only_a": 5,
+          "only_b": 0
+        },
+        "4": {
+          "both_fail": 4,
+          "both_succeed": 12,
+          "only_a": 1,
+          "only_b": 3
+        },
+        "5": {
+          "both_fail": 14,
+          "both_succeed": 5,
+          "only_a": 0,
+          "only_b": 1
+        },
+        "6": {
+          "both_fail": 2,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 0
+        },
+        "7": {
+          "both_fail": 1,
+          "both_succeed": 17,
+          "only_a": 1,
+          "only_b": 1
+        },
+        "8": {
+          "both_fail": 8,
+          "both_succeed": 5,
+          "only_a": 5,
+          "only_b": 2
+        },
+        "9": {
+          "both_fail": 5,
+          "both_succeed": 8,
+          "only_a": 2,
+          "only_b": 5
+        }
+      },
+      "rate_difference_a_minus_b": 0.05,
+      "table": {
+        "both_fail": 39,
+        "both_succeed": 125,
+        "only_a": 23,
+        "only_b": 13
+      }
+    }
+  },
+  "per_task": {
+    "0": {
+      "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "task_text": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+      "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      }
+    },
+    "1": {
+      "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "task_text": "pick up the black bowl next to the ramekin and place it on the plate",
+      "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      }
+    },
+    "2": {
+      "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 20,
+        "wilson95": [
+          0.8388748419471806,
+          1.0
+        ]
+      },
+      "task_text": "pick up the black bowl from table center and place it on the plate",
+      "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt": {
+        "episodes": 20,
+        "successes": 20,
+        "wilson95": [
+          0.8388748419471806,
+          1.0
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 20,
+        "wilson95": [
+          0.8388748419471806,
+          1.0
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 20,
+        "wilson95": [
+          0.8388748419471806,
+          1.0
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 20,
+        "wilson95": [
+          0.8388748419471806,
+          1.0
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 20,
+        "wilson95": [
+          0.8388748419471806,
+          1.0
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 20,
+        "wilson95": [
+          0.8388748419471806,
+          1.0
+        ]
+      }
+    },
+    "3": {
+      "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 20,
+        "wilson95": [
+          0.8388748419471806,
+          1.0
+        ]
+      },
+      "task_text": "pick up the black bowl on the cookie box and place it on the plate",
+      "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt": {
+        "episodes": 20,
+        "successes": 20,
+        "wilson95": [
+          0.8388748419471806,
+          1.0
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 20,
+        "wilson95": [
+          0.8388748419471806,
+          1.0
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 20,
+        "wilson95": [
+          0.8388748419471806,
+          1.0
+        ]
+      }
+    },
+    "4": {
+      "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "task_text": "pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate",
+      "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 14,
+        "wilson95": [
+          0.4810271816464765,
+          0.8545227551323956
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      }
+    },
+    "5": {
+      "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 7,
+        "wilson95": [
+          0.18119182410108206,
+          0.5671457233147638
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 5,
+        "wilson95": [
+          0.11186170140766569,
+          0.468700877618744
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 5,
+        "wilson95": [
+          0.11186170140766569,
+          0.468700877618744
+        ]
+      },
+      "task_text": "pick up the black bowl on the ramekin and place it on the plate",
+      "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt": {
+        "episodes": 20,
+        "successes": 6,
+        "wilson95": [
+          0.1454772448676043,
+          0.5189728183535235
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 5,
+        "wilson95": [
+          0.11186170140766569,
+          0.468700877618744
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 4,
+        "wilson95": [
+          0.08065766257979806,
+          0.41601743225189364
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 4,
+        "wilson95": [
+          0.08065766257979806,
+          0.41601743225189364
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 5,
+        "wilson95": [
+          0.11186170140766569,
+          0.468700877618744
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 8,
+        "wilson95": [
+          0.21880653237281705,
+          0.6134184992377469
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 5,
+        "wilson95": [
+          0.11186170140766569,
+          0.468700877618744
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 6,
+        "wilson95": [
+          0.1454772448676043,
+          0.5189728183535235
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 5,
+        "wilson95": [
+          0.11186170140766569,
+          0.468700877618744
+        ]
+      }
+    },
+    "6": {
+      "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 15,
+        "wilson95": [
+          0.531299122381256,
+          0.8881382985923343
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "task_text": "pick up the black bowl next to the cookie box and place it on the plate",
+      "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      }
+    },
+    "7": {
+      "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "task_text": "pick up the black bowl on the stove and place it on the plate",
+      "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 17,
+        "wilson95": [
+          0.6395811352592431,
+          0.9476312541037835
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 19,
+        "wilson95": [
+          0.763868806553258,
+          0.9911185511992047
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 18,
+        "wilson95": [
+          0.6989663547715128,
+          0.9721335187862319
+        ]
+      }
+    },
+    "8": {
+      "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 8,
+        "wilson95": [
+          0.21880653237281705,
+          0.6134184992377469
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 10,
+        "wilson95": [
+          0.2992980081982123,
+          0.7007019918017877
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 10,
+        "wilson95": [
+          0.2992980081982123,
+          0.7007019918017877
+        ]
+      },
+      "task_text": "pick up the black bowl next to the plate and place it on the plate",
+      "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt": {
+        "episodes": 20,
+        "successes": 10,
+        "wilson95": [
+          0.2992980081982123,
+          0.7007019918017877
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 10,
+        "wilson95": [
+          0.2992980081982123,
+          0.7007019918017877
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 10,
+        "wilson95": [
+          0.2992980081982123,
+          0.7007019918017877
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 7,
+        "wilson95": [
+          0.18119182410108206,
+          0.5671457233147638
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 10,
+        "wilson95": [
+          0.2992980081982123,
+          0.7007019918017877
+        ]
+      }
+    },
+    "9": {
+      "recap-bad:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 11,
+        "wilson95": [
+          0.34208534245034233,
+          0.7418021417443759
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-1e-4/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 9,
+        "wilson95": [
+          0.2581978582556243,
+          0.6579146575496577
+        ]
+      },
+      "recap:runs/stage1/pilot-recap-dense-zero/latest.pt@beta=1.0": {
+        "episodes": 20,
+        "successes": 10,
+        "wilson95": [
+          0.2992980081982123,
+          0.7007019918017877
+        ]
+      },
+      "task_text": "pick up the black bowl on the wooden cabinet and place it on the plate",
+      "tiny:/workspace/microVLA-RL-phase2/../Mujuco/.worktrees/infer/runs/libero_tiny/latest.pt": {
+        "episodes": 20,
+        "successes": 10,
+        "wilson95": [
+          0.2992980081982123,
+          0.7007019918017877
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 12,
+        "wilson95": [
+          0.3865815007622531,
+          0.781193467627183
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 12,
+        "wilson95": [
+          0.3865815007622531,
+          0.781193467627183
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "tiny:runs/stage1/pilot-rft-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 10,
+        "wilson95": [
+          0.2992980081982123,
+          0.7007019918017877
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-1e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 16,
+        "wilson95": [
+          0.5839825677481064,
+          0.919342337420202
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-4/latest.pt": {
+        "episodes": 20,
+        "successes": 12,
+        "wilson95": [
+          0.3865815007622531,
+          0.781193467627183
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-3e-5/latest.pt": {
+        "episodes": 20,
+        "successes": 13,
+        "wilson95": [
+          0.43285427668523624,
+          0.818808175898918
+        ]
+      },
+      "tiny:runs/stage1/pilot-sft-continue-zero/latest.pt": {
+        "episodes": 20,
+        "successes": 10,
+        "wilson95": [
+          0.2992980081982123,
+          0.7007019918017877
+        ]
+      }
+    }
+  },
+  "planned_starts": 200,
+  "practice_starts_per_task": 20,
+  "protocol": "stage1-practice-v1",
+  "rollout_precision": "cpu-fp32",
+  "settled_jobs_checked": 200,
+  "settled_mismatches": 0,
+  "sha256": "a2aaa4bc4b314d5992efb7fcd96fbceb967e61d263c5a339236089987a08dad2",
+  "valid_starts": 200,
+  "voided_by_reason": {},
+  "voided_starts": 0
+}

@@ -1,0 +1,241 @@
+{
+  "id": "microvla-probe-a-d0d674d48c9e",
+  "phase": "A",
+  "source": "a8d2f96ff8305c029d7695a8aae89ed8b0b9429ba409e8f4d060fc6b943c475d",
+  "harness": "d2a2baa994c7b993315f68ce908d038a795ef10e5357fd500da35b714bfb60c9",
+  "torch": "2.15.0+cu132",
+  "constant": [
+    {
+      "estimate": 0.0,
+      "tau_hat": 0.0,
+      "df": 4,
+      "conditional_seed_t_ci95": [
+        0.0,
+        0.0
+      ],
+      "t": 0.0,
+      "p": 1.0
+    },
+    {
+      "estimate": 0.00125,
+      "tau_hat": 0.0,
+      "df": 4,
+      "conditional_seed_t_ci95": [
+        0.00125,
+        0.00125
+      ],
+      "t": "inf",
+      "p": 0.0
+    },
+    {
+      "estimate": -0.00125,
+      "tau_hat": 0.0,
+      "df": 4,
+      "conditional_seed_t_ci95": [
+        -0.00125,
+        -0.00125
+      ],
+      "t": "-inf",
+      "p": 0.0
+    },
+    {
+      "estimate": 0.001,
+      "tau_hat": 0.0005590169943749475,
+      "df": 4,
+      "conditional_seed_t_ci95": [
+        0.00030588872370055167,
+        0.0016941112762994485
+      ],
+      "t": 4.0,
+      "p": 0.016130089900092546
+    }
+  ],
+  "budget_fixture": true,
+  "between_runs": {
+    "zero-parity": {
+      "success": 141,
+      "changed": [],
+      "differing": {
+        "mounted_checkpoint_sha256": 0,
+        "worker_source_sha256": 0,
+        "settled_obs_sha256": 17,
+        "first_frame_sha256": 17,
+        "actions_sha256": 17,
+        "episode_length": 9,
+        "strict_success": 2,
+        "host_cpu": 155
+      }
+    },
+    "sampler-parity": {
+      "success": 139,
+      "changed": [
+        [
+          6,
+          3689283130
+        ],
+        [
+          8,
+          2909909673
+        ]
+      ],
+      "differing": {
+        "mounted_checkpoint_sha256": 0,
+        "worker_source_sha256": 0,
+        "settled_obs_sha256": 20,
+        "first_frame_sha256": 20,
+        "actions_sha256": 20,
+        "episode_length": 10,
+        "strict_success": 2,
+        "host_cpu": 138
+      }
+    },
+    "practice-smoke": {
+      "success": 141,
+      "changed": [],
+      "differing": {
+        "mounted_checkpoint_sha256": 0,
+        "worker_source_sha256": 0,
+        "settled_obs_sha256": 0,
+        "first_frame_sha256": 0,
+        "actions_sha256": 0,
+        "episode_length": 0,
+        "strict_success": 0,
+        "host_cpu": 0
+      }
+    }
+  },
+  "exports": {
+    "grpo-latest": {
+      "delta": 0.00019398740550968796,
+      "commands_changed": 320,
+      "gripper_flips": 0,
+      "command_mae": 0.0001012214197544381,
+      "expected": 0.00019398740550968796
+    },
+    "ppo-latest": {
+      "delta": 0.0001973256003111601,
+      "commands_changed": 320,
+      "gripper_flips": 0,
+      "command_mae": 0.00011189247015863657,
+      "expected": 0.0001973256003111601
+    },
+    "ppo-dense-latest": {
+      "delta": 0.0001668516779318452,
+      "commands_changed": 320,
+      "gripper_flips": 0,
+      "command_mae": 8.118505502352491e-05,
+      "expected": 0.0001668516779318452
+    },
+    "dsrl-latest": {
+      "delta": 8.170938963303342e-05,
+      "commands_changed": 320,
+      "gripper_flips": 0,
+      "command_mae": 4.353378972155042e-05,
+      "expected": 8.170938963303342e-05
+    },
+    "expo-latest": {
+      "delta": 0.002532339422032237,
+      "commands_changed": 155,
+      "gripper_flips": 0,
+      "command_mae": 0.001248947693966329,
+      "expected": 0.002532339422032237
+    },
+    "expo-ft-latest": {
+      "delta": 0.0026598889380693436,
+      "commands_changed": 320,
+      "gripper_flips": 0,
+      "command_mae": 0.001314216060563922,
+      "expected": 0.0026598889380693436
+    },
+    "grpo-a-raw": {
+      "delta": 0.0010838210582733154,
+      "commands_changed": 320,
+      "gripper_flips": 0,
+      "command_mae": 0.0005663582123816013
+    },
+    "grpo-a-ema99": {
+      "delta": 0.0006538271554745734,
+      "commands_changed": 320,
+      "gripper_flips": 0,
+      "command_mae": 0.00035839356132782996
+    },
+    "grpo-a-ema999": {
+      "delta": 0.00011374828318366781,
+      "commands_changed": 320,
+      "gripper_flips": 0,
+      "command_mae": 6.323026900645345e-05
+    },
+    "ppo-a-raw": {
+      "delta": 0.0010930459247902036,
+      "commands_changed": 320,
+      "gripper_flips": 0,
+      "command_mae": 0.0005593771347776055
+    },
+    "ppo-a-ema99": {
+      "delta": 0.0007234727963805199,
+      "commands_changed": 320,
+      "gripper_flips": 0,
+      "command_mae": 0.00036281102802604437
+    },
+    "ppo-a-ema999": {
+      "delta": 0.0001232525537488982,
+      "commands_changed": 320,
+      "gripper_flips": 0,
+      "command_mae": 6.309658783720806e-05
+    }
+  },
+  "flow": {
+    "total": 22805,
+    "mixed": 98,
+    "positive": 2158,
+    "negative": 3086,
+    "zero": 4356,
+    "terminals": 320,
+    "tasks": {
+      "0": 885,
+      "4": 1254,
+      "7": 930,
+      "1": 913,
+      "9": 1104,
+      "3": 666,
+      "2": 759,
+      "8": 1008,
+      "5": 1325,
+      "6": 756
+    },
+    "groups": 200,
+    "failures": [
+      220
+    ],
+    "successful_terminal_draws": 225
+  },
+  "euler": {
+    "total": 23113,
+    "mixed": 110,
+    "positive": 2401,
+    "negative": 3558,
+    "zero": 3641,
+    "terminals": 311,
+    "tasks": {
+      "1": 927,
+      "9": 1074,
+      "5": 1279,
+      "3": 700,
+      "4": 1255,
+      "7": 929,
+      "8": 1082,
+      "6": 782,
+      "0": 797,
+      "2": 775
+    },
+    "groups": 200,
+    "failures": [
+      220
+    ],
+    "successful_terminal_draws": 218
+  },
+  "seconds": 289.88968079800003,
+  "app_id": "ap-o13LFvxnLFpZcFu4JZWIuF",
+  "reserved": 0.071539,
+  "compute_estimate": 0.011482852356054113
+}

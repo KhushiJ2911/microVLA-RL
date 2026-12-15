@@ -1,0 +1,1288 @@
+{
+  "bootstrap_seed": 12132026,
+  "harness": "2e07bc20ead656578fc8a99f59c618960905e3587229e1cd681116b3963c6979",
+  "parent": "microvla-transfer-faea3589490f",
+  "per_task": [
+    {
+      "n": 20,
+      "successes": {
+        "grpo/euler": 14,
+        "grpo/flow-sde": 13,
+        "ppo-dense/euler": 13,
+        "ppo-dense/flow-sde": 14,
+        "ppo/euler": 13,
+        "ppo/flow-sde": 14,
+        "v1/euler": 14,
+        "v1/flow-sde": 13
+      },
+      "task": 0
+    },
+    {
+      "n": 20,
+      "successes": {
+        "grpo/euler": 16,
+        "grpo/flow-sde": 17,
+        "ppo-dense/euler": 14,
+        "ppo-dense/flow-sde": 17,
+        "ppo/euler": 16,
+        "ppo/flow-sde": 17,
+        "v1/euler": 16,
+        "v1/flow-sde": 17
+      },
+      "task": 1
+    },
+    {
+      "n": 20,
+      "successes": {
+        "grpo/euler": 19,
+        "grpo/flow-sde": 18,
+        "ppo-dense/euler": 19,
+        "ppo-dense/flow-sde": 19,
+        "ppo/euler": 19,
+        "ppo/flow-sde": 19,
+        "v1/euler": 19,
+        "v1/flow-sde": 19
+      },
+      "task": 2
+    },
+    {
+      "n": 20,
+      "successes": {
+        "grpo/euler": 17,
+        "grpo/flow-sde": 18,
+        "ppo-dense/euler": 18,
+        "ppo-dense/flow-sde": 19,
+        "ppo/euler": 18,
+        "ppo/flow-sde": 20,
+        "v1/euler": 19,
+        "v1/flow-sde": 19
+      },
+      "task": 3
+    },
+    {
+      "n": 20,
+      "successes": {
+        "grpo/euler": 9,
+        "grpo/flow-sde": 12,
+        "ppo-dense/euler": 9,
+        "ppo-dense/flow-sde": 11,
+        "ppo/euler": 8,
+        "ppo/flow-sde": 11,
+        "v1/euler": 9,
+        "v1/flow-sde": 11
+      },
+      "task": 4
+    },
+    {
+      "n": 20,
+      "successes": {
+        "grpo/euler": 5,
+        "grpo/flow-sde": 3,
+        "ppo-dense/euler": 5,
+        "ppo-dense/flow-sde": 1,
+        "ppo/euler": 7,
+        "ppo/flow-sde": 4,
+        "v1/euler": 5,
+        "v1/flow-sde": 4
+      },
+      "task": 5
+    },
+    {
+      "n": 20,
+      "successes": {
+        "grpo/euler": 17,
+        "grpo/flow-sde": 16,
+        "ppo-dense/euler": 16,
+        "ppo-dense/flow-sde": 18,
+        "ppo/euler": 17,
+        "ppo/flow-sde": 19,
+        "v1/euler": 16,
+        "v1/flow-sde": 16
+      },
+      "task": 6
+    },
+    {
+      "n": 20,
+      "successes": {
+        "grpo/euler": 17,
+        "grpo/flow-sde": 17,
+        "ppo-dense/euler": 17,
+        "ppo-dense/flow-sde": 17,
+        "ppo/euler": 18,
+        "ppo/flow-sde": 18,
+        "v1/euler": 18,
+        "v1/flow-sde": 17
+      },
+      "task": 7
+    },
+    {
+      "n": 20,
+      "successes": {
+        "grpo/euler": 16,
+        "grpo/flow-sde": 17,
+        "ppo-dense/euler": 13,
+        "ppo-dense/flow-sde": 15,
+        "ppo/euler": 12,
+        "ppo/flow-sde": 15,
+        "v1/euler": 12,
+        "v1/flow-sde": 13
+      },
+      "task": 8
+    },
+    {
+      "n": 20,
+      "successes": {
+        "grpo/euler": 14,
+        "grpo/flow-sde": 17,
+        "ppo-dense/euler": 17,
+        "ppo-dense/flow-sde": 14,
+        "ppo/euler": 14,
+        "ppo/flow-sde": 14,
+        "v1/euler": 11,
+        "v1/flow-sde": 14
+      },
+      "task": 9
+    }
+  ],
+  "persistent_success": {
+    "comparisons": {
+      "grpo vs v1": {
+        "euler": {
+          "both": 83,
+          "ci95_pp": [
+            -6.5,
+            7.5
+          ],
+          "gained": 29,
+          "lost": 28,
+          "neither": 60,
+          "pp": 0.5,
+          "task_net": [
+            0,
+            0,
+            -1,
+            1,
+            1,
+            0,
+            0,
+            -4,
+            5,
+            -1
+          ]
+        },
+        "flow-sde": {
+          "both": 90,
+          "ci95_pp": [
+            -1.5,
+            12.0
+          ],
+          "gained": 30,
+          "lost": 20,
+          "neither": 60,
+          "pp": 5.0,
+          "task_net": [
+            -1,
+            0,
+            -1,
+            1,
+            0,
+            0,
+            1,
+            2,
+            5,
+            3
+          ]
+        },
+        "interaction": {
+          "ci95_pp": [
+            -5.5,
+            14.499999999999998
+          ],
+          "pp": 4.5,
+          "task_net": [
+            -1,
+            0,
+            0,
+            0,
+            -1,
+            0,
+            1,
+            6,
+            0,
+            4
+          ]
+        }
+      },
+      "ppo vs v1": {
+        "euler": {
+          "both": 87,
+          "ci95_pp": [
+            -7.5,
+            5.5
+          ],
+          "gained": 22,
+          "lost": 24,
+          "neither": 67,
+          "pp": -1.0,
+          "task_net": [
+            0,
+            -3,
+            -2,
+            2,
+            0,
+            3,
+            0,
+            -3,
+            0,
+            1
+          ]
+        },
+        "flow-sde": {
+          "both": 91,
+          "ci95_pp": [
+            -3.0,
+            10.0
+          ],
+          "gained": 26,
+          "lost": 19,
+          "neither": 64,
+          "pp": 3.5000000000000004,
+          "task_net": [
+            1,
+            -2,
+            0,
+            1,
+            1,
+            -1,
+            3,
+            1,
+            1,
+            2
+          ]
+        },
+        "interaction": {
+          "ci95_pp": [
+            -5.0,
+            14.000000000000002
+          ],
+          "pp": 4.5,
+          "task_net": [
+            1,
+            1,
+            2,
+            -1,
+            1,
+            -4,
+            3,
+            4,
+            1,
+            1
+          ]
+        }
+      },
+      "ppo-dense vs ppo": {
+        "euler": {
+          "both": 82,
+          "ci95_pp": [
+            -5.0,
+            10.0
+          ],
+          "gained": 32,
+          "lost": 27,
+          "neither": 59,
+          "pp": 2.5,
+          "task_net": [
+            -1,
+            1,
+            1,
+            -2,
+            1,
+            0,
+            1,
+            0,
+            1,
+            3
+          ]
+        },
+        "flow-sde": {
+          "both": 90,
+          "ci95_pp": [
+            -8.5,
+            4.5
+          ],
+          "gained": 23,
+          "lost": 27,
+          "neither": 60,
+          "pp": -2.0,
+          "task_net": [
+            -2,
+            1,
+            2,
+            -3,
+            -1,
+            -2,
+            -1,
+            1,
+            0,
+            1
+          ]
+        },
+        "interaction": {
+          "ci95_pp": [
+            -13.5,
+            4.5
+          ],
+          "pp": -4.5,
+          "task_net": [
+            -1,
+            0,
+            1,
+            -1,
+            -2,
+            -2,
+            -2,
+            1,
+            -1,
+            -2
+          ]
+        }
+      },
+      "ppo-dense vs v1": {
+        "euler": {
+          "both": 89,
+          "ci95_pp": [
+            -5.0,
+            8.0
+          ],
+          "gained": 25,
+          "lost": 22,
+          "neither": 64,
+          "pp": 1.5,
+          "task_net": [
+            -1,
+            -2,
+            -1,
+            0,
+            1,
+            3,
+            1,
+            -3,
+            1,
+            4
+          ]
+        },
+        "flow-sde": {
+          "both": 90,
+          "ci95_pp": [
+            -4.5,
+            8.0
+          ],
+          "gained": 23,
+          "lost": 20,
+          "neither": 67,
+          "pp": 1.5,
+          "task_net": [
+            -1,
+            -1,
+            2,
+            -2,
+            0,
+            -3,
+            2,
+            2,
+            1,
+            3
+          ]
+        },
+        "interaction": {
+          "ci95_pp": [
+            -8.5,
+            8.5
+          ],
+          "pp": 0.0,
+          "task_net": [
+            0,
+            1,
+            3,
+            -2,
+            -1,
+            -6,
+            1,
+            5,
+            0,
+            -1
+          ]
+        }
+      }
+    },
+    "counts": {
+      "grpo/euler": 112,
+      "grpo/flow-sde": 120,
+      "ppo-dense/euler": 114,
+      "ppo-dense/flow-sde": 113,
+      "ppo/euler": 109,
+      "ppo/flow-sde": 117,
+      "v1/euler": 111,
+      "v1/flow-sde": 110
+    },
+    "within_checkpoint": {
+      "grpo": {
+        "both": 92,
+        "ci95_pp": [
+          -2.5124999999999886,
+          10.5
+        ],
+        "gained": 28,
+        "lost": 20,
+        "neither": 60,
+        "pp": 4.0,
+        "task_net": [
+          -1,
+          2,
+          -2,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          3
+        ]
+      },
+      "ppo": {
+        "both": 88,
+        "ci95_pp": [
+          -2.5,
+          11.0
+        ],
+        "gained": 29,
+        "lost": 21,
+        "neither": 62,
+        "pp": 4.0,
+        "task_net": [
+          1,
+          3,
+          0,
+          0,
+          3,
+          -3,
+          3,
+          -1,
+          2,
+          0
+        ]
+      },
+      "ppo-dense": {
+        "both": 84,
+        "ci95_pp": [
+          -8.0,
+          7.000000000000001
+        ],
+        "gained": 29,
+        "lost": 30,
+        "neither": 57,
+        "pp": -0.5,
+        "task_net": [
+          0,
+          3,
+          1,
+          -1,
+          1,
+          -5,
+          1,
+          0,
+          1,
+          -2
+        ]
+      },
+      "v1": {
+        "both": 83,
+        "ci95_pp": [
+          -7.5,
+          6.5
+        ],
+        "gained": 27,
+        "lost": 28,
+        "neither": 62,
+        "pp": -0.5,
+        "task_net": [
+          0,
+          2,
+          -2,
+          1,
+          2,
+          1,
+          0,
+          -5,
+          1,
+          -1
+        ]
+      }
+    }
+  },
+  "practice": "c132de0141c1d54a8c1547a71263409304d7868b26cbb39b3c966e241656d797",
+  "recovered_indices": [
+    157,
+    199
+  ],
+  "recovery_code": "095f488e20196565adf0ae1e075f8bb6d7ec9362c76af6ed26c934b4f1880e9a",
+  "replicates": 10000,
+  "run_id": "microvla-transfer-recovery-0aaf8fe1af",
+  "seconds": 5.84870817,
+  "sha256": "6ae83dfca12cae7883cf9e50374db8f9982b924e091eb3a9c6fe550f0b1f4c99",
+  "source": "a8d2f96ff8305c029d7695a8aae89ed8b0b9429ba409e8f4d060fc6b943c475d",
+  "strict_success": {
+    "comparisons": {
+      "grpo vs v1": {
+        "euler": {
+          "both": 5,
+          "ci95_pp": [
+            -5.5,
+            4.5
+          ],
+          "gained": 13,
+          "lost": 14,
+          "neither": 168,
+          "pp": -0.5,
+          "task_net": [
+            -2,
+            -1,
+            2,
+            -1,
+            2,
+            -1,
+            1,
+            -2,
+            2,
+            -1
+          ]
+        },
+        "flow-sde": {
+          "both": 8,
+          "ci95_pp": [
+            -4.5,
+            6.5
+          ],
+          "gained": 17,
+          "lost": 15,
+          "neither": 160,
+          "pp": 1.0,
+          "task_net": [
+            -2,
+            -1,
+            -3,
+            0,
+            0,
+            0,
+            3,
+            1,
+            4,
+            0
+          ]
+        },
+        "interaction": {
+          "ci95_pp": [
+            -6.0,
+            9.0
+          ],
+          "pp": 1.5,
+          "task_net": [
+            0,
+            0,
+            -5,
+            1,
+            -2,
+            1,
+            2,
+            3,
+            2,
+            1
+          ]
+        }
+      },
+      "ppo vs v1": {
+        "euler": {
+          "both": 5,
+          "ci95_pp": [
+            -6.5,
+            2.5
+          ],
+          "gained": 10,
+          "lost": 14,
+          "neither": 171,
+          "pp": -2.0,
+          "task_net": [
+            -2,
+            -1,
+            3,
+            -1,
+            1,
+            0,
+            0,
+            -2,
+            0,
+            -2
+          ]
+        },
+        "flow-sde": {
+          "both": 9,
+          "ci95_pp": [
+            -6.0,
+            4.0
+          ],
+          "gained": 12,
+          "lost": 14,
+          "neither": 165,
+          "pp": -1.0,
+          "task_net": [
+            -2,
+            0,
+            0,
+            -1,
+            0,
+            1,
+            1,
+            1,
+            -1,
+            -1
+          ]
+        },
+        "interaction": {
+          "ci95_pp": [
+            -5.5,
+            8.0
+          ],
+          "pp": 1.0,
+          "task_net": [
+            0,
+            1,
+            -3,
+            0,
+            -1,
+            1,
+            1,
+            3,
+            -1,
+            1
+          ]
+        }
+      },
+      "ppo-dense vs ppo": {
+        "euler": {
+          "both": 7,
+          "ci95_pp": [
+            -2.0,
+            7.000000000000001
+          ],
+          "gained": 13,
+          "lost": 8,
+          "neither": 172,
+          "pp": 2.5,
+          "task_net": [
+            1,
+            0,
+            0,
+            -1,
+            1,
+            -1,
+            1,
+            2,
+            1,
+            1
+          ]
+        },
+        "flow-sde": {
+          "both": 6,
+          "ci95_pp": [
+            -5.5,
+            4.5
+          ],
+          "gained": 14,
+          "lost": 15,
+          "neither": 165,
+          "pp": -0.5,
+          "task_net": [
+            -1,
+            1,
+            -2,
+            0,
+            -1,
+            -1,
+            2,
+            -2,
+            3,
+            0
+          ]
+        },
+        "interaction": {
+          "ci95_pp": [
+            -10.5,
+            4.5
+          ],
+          "pp": -3.0,
+          "task_net": [
+            -2,
+            1,
+            -2,
+            1,
+            -2,
+            0,
+            1,
+            -4,
+            2,
+            -1
+          ]
+        }
+      },
+      "ppo-dense vs v1": {
+        "euler": {
+          "both": 6,
+          "ci95_pp": [
+            -4.5,
+            5.5
+          ],
+          "gained": 14,
+          "lost": 13,
+          "neither": 167,
+          "pp": 0.5,
+          "task_net": [
+            -1,
+            -1,
+            3,
+            -2,
+            2,
+            -1,
+            1,
+            0,
+            1,
+            -1
+          ]
+        },
+        "flow-sde": {
+          "both": 7,
+          "ci95_pp": [
+            -6.5,
+            3.5000000000000004
+          ],
+          "gained": 13,
+          "lost": 16,
+          "neither": 164,
+          "pp": -1.5,
+          "task_net": [
+            -3,
+            1,
+            -2,
+            -1,
+            -1,
+            0,
+            3,
+            -1,
+            2,
+            -1
+          ]
+        },
+        "interaction": {
+          "ci95_pp": [
+            -9.0,
+            5.0
+          ],
+          "pp": -2.0,
+          "task_net": [
+            -2,
+            2,
+            -5,
+            1,
+            -3,
+            1,
+            2,
+            -1,
+            1,
+            0
+          ]
+        }
+      }
+    },
+    "counts": {
+      "grpo/euler": 18,
+      "grpo/flow-sde": 25,
+      "ppo-dense/euler": 20,
+      "ppo-dense/flow-sde": 20,
+      "ppo/euler": 15,
+      "ppo/flow-sde": 21,
+      "v1/euler": 19,
+      "v1/flow-sde": 23
+    },
+    "within_checkpoint": {
+      "grpo": {
+        "both": 6,
+        "ci95_pp": [
+          -1.5,
+          8.5
+        ],
+        "gained": 19,
+        "lost": 12,
+        "neither": 163,
+        "pp": 3.5000000000000004,
+        "task_net": [
+          0,
+          0,
+          -2,
+          0,
+          -1,
+          0,
+          2,
+          3,
+          4,
+          1
+        ]
+      },
+      "ppo": {
+        "both": 4,
+        "ci95_pp": [
+          -2.0,
+          8.0
+        ],
+        "gained": 17,
+        "lost": 11,
+        "neither": 168,
+        "pp": 3.0,
+        "task_net": [
+          0,
+          1,
+          0,
+          -1,
+          0,
+          0,
+          1,
+          3,
+          1,
+          1
+        ]
+      },
+      "ppo-dense": {
+        "both": 3,
+        "ci95_pp": [
+          -5.5,
+          5.5
+        ],
+        "gained": 17,
+        "lost": 17,
+        "neither": 163,
+        "pp": 0.0,
+        "task_net": [
+          -2,
+          2,
+          -2,
+          0,
+          -2,
+          0,
+          2,
+          -1,
+          3,
+          0
+        ]
+      },
+      "v1": {
+        "both": 7,
+        "ci95_pp": [
+          -3.0,
+          7.000000000000001
+        ],
+        "gained": 16,
+        "lost": 12,
+        "neither": 165,
+        "pp": 2.0,
+        "task_net": [
+          0,
+          0,
+          3,
+          -1,
+          1,
+          -1,
+          0,
+          0,
+          2,
+          0
+        ]
+      }
+    }
+  },
+  "success": {
+    "comparisons": {
+      "grpo vs v1": {
+        "euler": {
+          "both": 130,
+          "ci95_pp": [
+            -2.0,
+            7.000000000000001
+          ],
+          "gained": 14,
+          "lost": 9,
+          "neither": 47,
+          "pp": 2.5,
+          "task_net": [
+            0,
+            0,
+            0,
+            -2,
+            0,
+            0,
+            1,
+            -1,
+            4,
+            3
+          ]
+        },
+        "flow-sde": {
+          "both": 134,
+          "ci95_pp": [
+            -2.0,
+            7.000000000000001
+          ],
+          "gained": 14,
+          "lost": 9,
+          "neither": 43,
+          "pp": 2.5,
+          "task_net": [
+            0,
+            0,
+            -1,
+            -1,
+            1,
+            -1,
+            0,
+            0,
+            4,
+            3
+          ]
+        },
+        "interaction": {
+          "ci95_pp": [
+            -6.5,
+            6.5
+          ],
+          "pp": 0.0,
+          "task_net": [
+            0,
+            0,
+            -1,
+            1,
+            1,
+            -1,
+            -1,
+            1,
+            0,
+            0
+          ]
+        }
+      },
+      "ppo vs v1": {
+        "euler": {
+          "both": 129,
+          "ci95_pp": [
+            -3.0,
+            6.0
+          ],
+          "gained": 13,
+          "lost": 10,
+          "neither": 48,
+          "pp": 1.5,
+          "task_net": [
+            -1,
+            0,
+            0,
+            -1,
+            -1,
+            2,
+            1,
+            0,
+            0,
+            3
+          ]
+        },
+        "flow-sde": {
+          "both": 137,
+          "ci95_pp": [
+            0.0,
+            8.5
+          ],
+          "gained": 14,
+          "lost": 6,
+          "neither": 43,
+          "pp": 4.0,
+          "task_net": [
+            1,
+            0,
+            0,
+            1,
+            0,
+            0,
+            3,
+            1,
+            2,
+            0
+          ]
+        },
+        "interaction": {
+          "ci95_pp": [
+            -4.0,
+            9.0
+          ],
+          "pp": 2.5,
+          "task_net": [
+            2,
+            0,
+            0,
+            2,
+            1,
+            -2,
+            2,
+            1,
+            2,
+            -3
+          ]
+        }
+      },
+      "ppo-dense vs ppo": {
+        "euler": {
+          "both": 126,
+          "ci95_pp": [
+            -6.0,
+            5.0
+          ],
+          "gained": 15,
+          "lost": 16,
+          "neither": 43,
+          "pp": -0.5,
+          "task_net": [
+            0,
+            -2,
+            0,
+            0,
+            1,
+            -2,
+            -1,
+            -1,
+            1,
+            3
+          ]
+        },
+        "flow-sde": {
+          "both": 138,
+          "ci95_pp": [
+            -7.5,
+            1.5
+          ],
+          "gained": 7,
+          "lost": 13,
+          "neither": 42,
+          "pp": -3.0,
+          "task_net": [
+            0,
+            0,
+            0,
+            -1,
+            0,
+            -3,
+            -1,
+            -1,
+            0,
+            0
+          ]
+        },
+        "interaction": {
+          "ci95_pp": [
+            -9.0,
+            4.012499999999818
+          ],
+          "pp": -2.5,
+          "task_net": [
+            0,
+            2,
+            0,
+            -1,
+            -1,
+            -1,
+            0,
+            0,
+            -1,
+            -3
+          ]
+        }
+      },
+      "ppo-dense vs v1": {
+        "euler": {
+          "both": 127,
+          "ci95_pp": [
+            -4.0,
+            5.5
+          ],
+          "gained": 14,
+          "lost": 12,
+          "neither": 47,
+          "pp": 1.0,
+          "task_net": [
+            -1,
+            -2,
+            0,
+            -1,
+            0,
+            0,
+            0,
+            -1,
+            1,
+            6
+          ]
+        },
+        "flow-sde": {
+          "both": 131,
+          "ci95_pp": [
+            -4.0,
+            6.0
+          ],
+          "gained": 14,
+          "lost": 12,
+          "neither": 43,
+          "pp": 1.0,
+          "task_net": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            -3,
+            2,
+            0,
+            2,
+            0
+          ]
+        },
+        "interaction": {
+          "ci95_pp": [
+            -6.5,
+            7.000000000000001
+          ],
+          "pp": 0.0,
+          "task_net": [
+            2,
+            2,
+            0,
+            1,
+            0,
+            -3,
+            2,
+            1,
+            1,
+            -6
+          ]
+        }
+      }
+    },
+    "counts": {
+      "grpo/euler": 144,
+      "grpo/flow-sde": 148,
+      "ppo-dense/euler": 141,
+      "ppo-dense/flow-sde": 145,
+      "ppo/euler": 142,
+      "ppo/flow-sde": 151,
+      "v1/euler": 139,
+      "v1/flow-sde": 143
+    },
+    "within_checkpoint": {
+      "grpo": {
+        "both": 133,
+        "ci95_pp": [
+          -3.0,
+          7.000000000000001
+        ],
+        "gained": 15,
+        "lost": 11,
+        "neither": 41,
+        "pp": 2.0,
+        "task_net": [
+          -1,
+          1,
+          -1,
+          1,
+          3,
+          -2,
+          -1,
+          0,
+          1,
+          3
+        ]
+      },
+      "ppo": {
+        "both": 136,
+        "ci95_pp": [
+          0.0,
+          9.0
+        ],
+        "gained": 15,
+        "lost": 6,
+        "neither": 43,
+        "pp": 4.5,
+        "task_net": [
+          1,
+          1,
+          0,
+          2,
+          3,
+          -3,
+          2,
+          0,
+          3,
+          0
+        ]
+      },
+      "ppo-dense": {
+        "both": 125,
+        "ci95_pp": [
+          -3.5000000000000004,
+          7.5
+        ],
+        "gained": 20,
+        "lost": 16,
+        "neither": 39,
+        "pp": 2.0,
+        "task_net": [
+          1,
+          3,
+          0,
+          1,
+          2,
+          -4,
+          2,
+          0,
+          2,
+          -3
+        ]
+      },
+      "v1": {
+        "both": 128,
+        "ci95_pp": [
+          -3.0,
+          7.000000000000001
+        ],
+        "gained": 15,
+        "lost": 11,
+        "neither": 46,
+        "pp": 2.0,
+        "task_net": [
+          -1,
+          1,
+          0,
+          0,
+          2,
+          -1,
+          0,
+          -1,
+          1,
+          3
+        ]
+      }
+    }
+  },
+  "valid": 200,
+  "void": {}
+}
