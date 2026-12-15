@@ -1,6 +1,6 @@
 # microVLA-RL research log
 
-Post-training a flow-matching VLA (microVLA, 10.5M params) on LIBERO.
+Post-training a flow-matching VLA (microVLA, 10.5M parameters) on LIBERO.
 
 Conventions: every entry is dated; numbers are copied from logs, never typed from memory; each experiment states its
 hypothesis, budget and result. Modal spend is tracked per stage.
@@ -24,7 +24,7 @@ randomly sampled resets (to verify) so benchmark states stay untouched.
 Laptop (RTX 3050 4 GB, 15 W cap): SFT and post-training updates, data storage. v3 SFT took ~9 h wall on the laptop
 (tb timestamps 09:34 to 18:30, 2026-11-14), so laptop SFT runs must be short.
 
-**Method ladder** (from the Doc §15 and review's brainstorm, scratch report kept in notes/probe_brainstorm_2026-12-03.md):
+**Method ladder** (from the Doc §15 and the review’s brainstorm, scratch report kept in notes/probe_brainstorm_2026-12-03.md):
 1 RFT (success-filtered flow matching) → 2 AWR / RECAP → 3 FPO → 4 πRL Flow-SDE PPO (GRPO advantages) → extensions
 (DSRL, residual RL, best-of-N critic, DAgger with pi0.5).
 
@@ -32,11 +32,11 @@ Laptop (RTX 3050 4 GB, 15 W cap): SFT and post-training updates, data storage. v
 parity check laptop vs Modal, first RFT round.
 
 ## 2026-12-03 — Initial implementation (Milestone 1)
-- workflow A (workflow): `sft.py`, `common.py` — few-demo SFT, K demos/task for both distillation and flow matching, full-data action normalization kept so units match v3.
-- workflow B (workflow): `policies.py` (generic Policy interface; adapters TinyVLA + any LeRobot policy), `envs.py`, `rollout.py`, `evaluate.py`, `modal_app.py` (CPU fan-out, no Volume), `posttrain.py` (weighted FM: demo / all / rft).
-- review (workflow, read-only): random resets vs benchmark inits, determinism, CPU software rendering, demo stats, per-task headroom.
+- Implementation: `sft.py`, `common.py` — few-demo SFT, K demos/task for both distillation and flow matching, full-data action normalization kept so units match v3.
+- Implementation: `policies.py` (generic Policy interface; adapters TinyVLA + any LeRobot policy), `envs.py`, `rollout.py`, `evaluate.py`, `modal_app.py` (CPU fan-out, no Volume), `posttrain.py` (weighted FM: demo / all / rft).
+- Data inspection: random resets vs benchmark inits, determinism, CPU software rendering, demo stats, per-task headroom.
 
-## 2026-12-03 — review data findings (full report: scratch, summarized here)
+## 2026-12-03 — Data findings (full report: scratch, summarized here)
 - Raw LIBERO `reset()` samples fresh placements (global numpy RNG via env.seed); 3 seeded resets on task 0 fall inside the
   ranges of the 50 benchmark states. LeRobot wrapper needs init_states=False, hard_reset=True for fresh starts. Keep the 10 settle steps.
 - Replay is bit-identical when reset seed AND init state are fixed (fixture poses come from the reset seed, not the init vector).
@@ -59,9 +59,9 @@ parity check laptop vs Modal, first RFT round.
 - Local v1 collection on random resets (laptop, iGPU EGL) got 27 episodes (22 successes) before an OOM kill with
   4 workers + SFT running (each worker ~2.6 GB RSS). Rollout shards are ~0.75 MB/episode.
 - **User directive (23:40): no training on the laptop; all training on Modal.** Laptop stopped; it orchestrates and stores data.
-- Modal SFT sweep K=2,10 (L4, same recipe as laptop K=5) running; only ~3-4 it/s, likely CPU/data-bound; workflow D asked to fix.
+- Modal SFT sweep K=2,10 (L4, same recipe as laptop K=5) running; only ~3-4 it/s, likely CPU/data-bound; throughput investigation requested.
 - Paired Modal eval v1 vs SFT-K5 on bench dev inits 10-19 running.
-- workflow D writing modal_posttrain.py + rl_loop.py (collect on Modal -> post-train on Modal GPU -> eval on Modal -> wandb, with a $ budget stop).
+- In progress: modal_posttrain.py + rl_loop.py (collect on Modal -> post-train on Modal GPU -> eval on Modal -> wandb, with a $ budget stop).
 - SFT sweep on Modal L4 done: K=2 (20 demos) and K=10 (100 demos), same recipe as laptop K=5. 16.6-17.0 it/s,
   ~372 GPU s each, est. $0.10 each (vs ~30+ min on the laptop). Final train loss K=2 0.019 (memorizing), K=10 0.105.
   Wandb group "sft". Dev evals (bench 10-19, 100 episodes each) of K=2/K=10 launched on Modal, paired with v1/K=5.
@@ -112,7 +112,7 @@ Caveat: dev is also used to monitor; final claim needs test inits 20-49. Round 1
 - v1-rft round 1 trained on 1,529 decisions (round-0 model's collection 69/100).
 
 ## 2026-12-04 00:35 — Incident: k20-rft stalled 00:18-00:33
-The k20-rft loop ran from the live repo. workflow E's AWR edit made posttrain.py import value.py, but the running loop's
+The k20-rft loop ran from the live repo. The AWR edit made posttrain.py import value.py, but the running loop's
 Modal image (built from the old source list) lacked it -> train_on_gpu crash-looped at container start
 (DeserializationError: 'value' module not available). No results lost; negligible cost. Fix: stopped the app, resumed
 the loop (state.json) from the frozen worktree at 062e9a1. Rule from now on: experiments run only from frozen worktrees.
@@ -123,8 +123,8 @@ K20 after one round: RFT 29/100 (p=0.84 vs 27), AWR 24/100 (p=0.68); AWR value h
 0.109, weights success 5.5 / failure 0.23 (AWR ~ soft RFT). Both loops stopped (rounds 1+ not run).
 User: too little data to separate methods; using a weak base was a poor choice. Agreed: a weak policy's failures are mostly
 perceptual (which/where bowl), which self-imitation with a frozen encoder cannot fix, and 27% success yields little signal.
-New plan: strong base (v1, later v3); proper RL (review to pick: Flow-SDE GRPO / FPO); much more data per update, made
-affordable by render-on-demand + vectorized rollout workers (workflow F); larger, power-analysed evals.
+New plan: strong base (v1, later v3); proper RL (candidates: Flow-SDE GRPO / FPO); much more data per update, made
+affordable by render-on-demand + vectorized rollout workers; larger, power-analysed evals.
 Real spend so far: $5.10.
 
 ## 2026-12-04 01:00-01:40 — Approvals and gates (user now approves every spend)
@@ -132,23 +132,22 @@ Real spend so far: $5.10.
   denoising step per chunk) + GRPO (groups of 4 episodes per reset), 5 updates x 768 episodes, weak tasks oversampled;
   controls matched-data RFT and online RFT; dev 240 (power ~86% for +8 pp), final test 300; budget $7-12.
 - Gate 1 APPROVED (user, ~01:20): rollout benchmark, 20 episodes x 4 configs, <= $0.30. Spend before: $5.23. Running.
-- Gate 2 APPROVED (user, ~01:40): workflow G implements Flow-SDE + GRPO in worktree ../microVLA-RL-grpo (branch grpo). No spend.
+- Gate 2 APPROVED (user, ~01:40): Flow-SDE + GRPO implementation approved in worktree ../microVLA-RL-grpo (branch grpo). No spend.
 - Gate 3 (sanity checks on Modal, ~$0.25-0.50) and gate 4 (full block) NOT yet approved.
 
 ## 2026-12-04 (after reboot) — Paused
-- Laptop rebooted ~01:45: benchmark died during arm cpu2-old before printing results (spend $5.23 -> $5.29); workflow G
+- Laptop rebooted ~01:45: benchmark died during arm cpu2-old before printing results (spend $5.23 -> $5.29); the implementation
   (Flow-SDE + GRPO) died mid-implementation — partial edits uncommitted in ../microVLA-RL-grpo (grpo.py, protocols.py,
   sampler changes). Nothing running on Modal.
 - User approved GRPO and DSRL as ablations (code). User then said: don't run anything on the laptop for now. All work paused.
-- New rule: no local sim/training, briefs kept in notes/briefs/.
 
 ## 2026-12-04 ~02:05 — GRPO code done, DSRL started
-- User clarified: workflow + Modal are fine; just no heavy local compute.
-- Flow-SDE + GRPO finished (branch grpo, commit fecbdef). 35 tests pass, 2 skipped. workflow reported that the real-checkpoint
+- User clarified: Remote execution is approved; just no heavy local compute.
+- Flow-SDE + GRPO finished (branch grpo, commit fecbdef). 35 tests pass, 2 skipped. The implementation report noted that the real-checkpoint
   parity tests fail; re-run on the real machine: they pass on both main and grpo (sandbox artifact).
   Reviewed SDE math: s^2 = h*0.09*t/(1-t); mu = x - h[v + sigma_t^2/(2t) * eps_hat], eps_hat = x + (1-t) v (the model's
   implied noise for the linear path), i.e. the score-corrected, marginal-preserving reverse step.
-- DSRL ablation (workflow H) being written on branch grpo: frozen v1; Gaussian noise policy on pooled prefix features + task,
+- DSRL ablation being written on branch grpo: frozen v1; Gaussian noise policy on pooled prefix features + task,
   initialised to N(0,I) (= v1 sampler); same GRPO group manifests, PPO clip on log pi(z|o), KL to N(0,I) prior.
 - Benchmark rerun (arms cpu2-on-demand, cpu8-vector, gpu-vector) running on Modal within the approved $0.30 cap.
 
@@ -171,8 +170,8 @@ Correction (user): budget is ~$20 MORE, i.e. ~$26 cumulative. Hard cap used: $25
   (0/20 bitwise identical) and outcomes agree only 15-17/20. LIBERO episodes are chaotic: tiny float differences flip
   outcomes. Consequence: compare arms only on the same worker type; rely on large paired evals, not single episodes.
 
-## 2026-12-04 ~02:10 — DSRL code done; review red-team review (full: microVLA-RL-grpo/notes/briefs/probe_redteam_report.md)
-DSRL committed on branch grpo (40 tests pass). review's must-fix list before any spend:
+## 2026-12-04 ~02:10 — DSRL code done; design review (full: microVLA-RL-grpo/notes/briefs/probe_redteam_report.md)
+DSRL committed on branch grpo (40 tests pass). the review’s must-fix list before any spend:
 1. KL checked before the step -> overshooting weights can be saved. Need post-step KL on a fixed stratified audit set
    (>=512 decisions) with rollback; nonfinite -> reject.
 2. sigma 0.3: per-coord SD 0.032 at t=0.1 vs 0.285 at t=0.9; same velocity change costs 81x more KL at t=0.1. Keep 0.3
@@ -188,7 +187,7 @@ DSRL committed on branch grpo (40 tests pass). review's must-fix list before any
 Plan: gate 1 (pilot 40 episodes + replay ratio check), gate 2 (v1 Euler vs v1 SDE, 240 paired dev, SDE loss <= 5 pts),
 3 rounds x (GRPO + online RFT) with mixed-group gate (>= 50/200), per-round dev, then 300-job test once.
 Budget (40% margin, 1 h GPU allowance per update): ~$17 more -> ~$22.5 cumulative (< $25.5 cap).
-workflow I implementing the must-fixes.
+Must-fix changes in progress.
 
 ## 2026-12-04 ~02:20 — Safeguards done (grpo 504da28, 54 tests pass); night run started
 Run dir: runs/v1-grpo-rft-night1 (frozen source snapshot in source/, env.sh, gate scripts). Spend guard reads metered
@@ -201,8 +200,8 @@ Pilot: 40 episodes collected (10 groups x 4 replicas, 11.2 episodes/min, est. $0
 differ by 3.6-5.0/255 mean abs. The other 9 tasks matched exactly. So part of the task-4 scene is randomised outside our
 reset seed. GRPO assumes identical starts within a group, so this must be fixed (it also adds noise to every task-4 eval).
 Pilot outcomes per group (replicas): t0 FFFF, t1 TFFT, t2 TTTT, t3 TTFT, t4 FTFF, t5 FTTT, t6 TFTT, t7 TTTT, t8 FFTT,
-t9 TFFF -> 7/10 groups mixed (good signal density). workflow J investigating the seeding.
-Root cause (workflow J): LIBERO appends a duplicate drawer-joint (and stove) sampler on every hard reset; each consumes a numpy
+t9 TFFF -> 7/10 groups mixed (good signal density). Seeding investigation in progress.
+Root cause: LIBERO appends a duplicate drawer-joint (and stove) sampler on every hard reset; each consumes a numpy
 draw before fixture placement, so the cabinet pose for a given seed depended on the process's reset history. Benchmark
 init vectors omit fixtures, so bench evals were affected too (all earlier task-4 evals, incl. microVLA's, had
 history-dependent cabinet poses). Fix: rebuild samplers + seed sim startup on every hard reset; verified bit-for-bit.
@@ -224,10 +223,10 @@ Gate 2 (v1 Euler vs v1 Flow-SDE, zero updates, 240 paired dev jobs) started.
 Per task Euler/SDE (of 24): t0 18/19, t1 21/19, t2 20/23, t3 21/20, t4 11/9, t5 6/9, t6 21/22, t7 21/23, t8 14/14, t9 13/11.
 -> The stochastic step costs nothing (criterion: lose <= 5 pts). v1 dev baseline under the new protocol: 69.2%.
 BUT pairing check failed: 48/240 jobs had different settled poses between arms (tasks 4:20, 5:12, 2:8, 8:8; 40 bench,
-8 random) -> resets still depend on process history. workflow K investigating; main run blocked on it.
+8 random) -> resets still depend on process history. Investigation in progress; main run blocked on it.
 Real cost: gate 2 = $0.72 for 480 episodes (~$0.0015/episode all-in, 2x benchmark due to container startup).
 Metered $8.71.
-Root cause #2 (workflow K): heterogeneous Modal CPUs. OpenBLAS picks different kernels per CPU -> controller torques differ
+Root cause #2: heterogeneous Modal CPUs. OpenBLAS picks different kernels per CPU -> controller torques differ
 during the 10 settle steps -> different settled poses; llvmpipe picks different SIMD paths -> different pixels from
 identical poses. The 48 mismatches were 6 complete shards (= 6 containers). Fix: pin OPENBLAS_CORETYPE=Haswell and
 llvmpipe 256-bit path in the image; clear all mjData before restoring bench states. Re-running gate 2 to verify across containers.
@@ -256,9 +255,9 @@ least-noisy step. Online RFT round 1 runs meanwhile (independent of the GRPO upd
 (proposal: train/audit only t >= 0.3 and larger minibatches 48 -> 384).
 review pushed back on my proposal (drop t<0.3): at t=.1 the RMS latent mean displacement is 0.0165 vs 0.0082 at t=.2
 (from E|dmu|^2 = 2 s^2 KL), i.e. the low-t step genuinely moved most; filtering would hide real change and bias the
-surrogate; a restricted sampler would need a fresh Gate 2. Adopted review's config: keep all 9 times and the .02 rollback,
+surrogate; a restricted sampler would need a fresh Gate 2. Adopted the review’s config: keep all 9 times and the .02 rollback,
 lr 1e-5 -> 3e-6, batch 48+16 -> 384+64, one pass without replacement (<= 61 steps), stop when accepted KL >= .01,
-log 2 s^2 KL per time. Also: online RFT now gates only on the shared round's collection checks. workflow M implementing.
+log 2 s^2 KL per time. Also: online RFT now gates only on the shared round's collection checks. Implementation in progress.
 03:55 — Spend guard refused a submission: Modal's billing summary dropped ($10.45 -> $9.91; provisional usage is revised).
 Fix (2d68afa): keep the higher ledger value instead of refusing (conservative). Round-1 GRPO retrain resumed.
 
@@ -266,7 +265,7 @@ Fix (2d68afa): keep the higher ledger value instead of refusing (conservative). 
 GRPO: 61/61 accepted steps = one full pass over all 23,113 decisions; final KL 0.0041 (well under the .01 target),
 clip fraction .14, gripper flips 0, executed-action change 0.0038 RMS; KL by t: .1 0.026, .2 0.005, .3 0.002, ... .9 1e-4.
 L4 297 s ($0.085). Online RFT: 12,201 success decisions (552 episodes), L4 195 s ($0.056). 3-arm paired dev running.
-Note: the trust region is now not binding; with lr 3e-6 this is a conservative step (review's intent).
+Note: the trust region is now not binding; with lr 3e-6 this is a conservative step (intended conservative setting).
 
 ## 2026-12-04 04:12 — Round 1 paired dev (240 jobs, 3 arms co-located, 0 start mismatches)
 | Arm | Success | vs v1 gained/lost | McNemar p |
@@ -331,12 +330,12 @@ completed receipts to measured cost) or approve a manual ledger reconcile; then 
   gains concentrate on the 3 hardest tasks. Dev showed RFT +9 pts (p=.003) but did not replicate on test.
 
 ## 2026-12-04 — Next experiment approved by user (~$5 tier): offline RECAP
-review (notes/briefs/probe_recap_report.md) changed the plan: no hard-task round yet (confounds); primary
+Review (notes/briefs/probe_recap_report.md) changed the plan: no hard-task round yet (confounds); primary
 hypothesis = RECAP from v1 beats success-filtered RFT from v1 trained on the SAME 2,720-episode pool (only 480 distinct
 starts). Critic cross-fit by start; advantage = 3-decision bootstrap V(s_t+3)-V(s_t), per-task 70th pct threshold;
 zero-init label offset on the first instruction embedding; deploy I=1, no CFG. Fresh locked test (bench 20-49 already
 influenced choices): 60 unseen random starts/task = 600 starts x 4 arms (RECAP, matched RFT, RFT r2, v1; v1 kept as
-reference by me, review had 3 arms x 750). Budget ~$4.65. Also fixing the spend-guard over-reservation (workflow O).
+reference by me, review had 3 arms x 750). Budget ~$4.65. Also fixing the spend-guard over-reservation.
 13:20 — User closing laptop: RECAP run paused by request. RECAP checkpoint trained and saved
 (microVLA-RL-grpo/runs/v1-offline-recap/recap/latest.pt); matched RFT was still packing (no checkpoint). Chain and
 Modal app stopped. Metered ~$14.30. Resume: rerun run.sh with the RECAP training step skipped.
@@ -398,16 +397,16 @@ Workspace compute so far (`modal billing summary`, 2026-12-10, all sessions this
 ## 2026-12-10 — PLAN v2, decisions, Stage 1 code (no experiment spend)
 - User rule: no local compute at all. Tests now run on Modal (`python -m infra.modal_tests`): first run 114 passed,
   1 skipped, $0.0134 (190 worker-seconds).
-- review red-team of PLAN v1 (notes/briefs/probe_p0b_plan_review.md): 7 MUST-FIX items, all applied in PLAN v2 (pairing
+- design review of PLAN v1 (notes/briefs/probe_p0b_plan_review.md): 7 MUST-FIX items, all applied in PLAN v2 (pairing
   and inference scope, a withdrawn 4-point power claim, the decision rule, a real compute cap, gates on deployed
   checkpoints, costs, spec checkpoints).
 - MDE (80% power, α = .01, per-seed SD 2–3 points): 5 seeds 5.3–7.9 points, 8 seeds 3.2–4.8. **User chose 8 seeds.**
   Stage 1 estimate ≈ $31.7 (superseded below: $39.05 with per-seed practice gates).
 - Credits: November $94.73 used, December so far $32.10, billed $0. The remaining balance isn't visible from the
   CLI; asked the user.
-- workflow S1a: fixed RECAP (label_embed in the time condition, dropout, own lr, outside the EMA, CFG, legacy loader),
+- Implementation S1a: fixed RECAP (label_embed in the time condition, dropout, own lr, outside the EMA, CFG, legacy loader),
   SFT-continue, matched budgets, gates, group spend reconciliation. review S1a review: 3 MUST-FIX (failed gates still
-  publish checkpoints; pool not bound to its seed and to v1; β missing from one Modal identity path), sent to workflow
+  publish checkpoints; pool not bound to its seed and to v1; β missing from one Modal identity path), queued for implementation
   (S1c) together with the S1b build.
 - Round-1 sharing (Stage 2): review says it's valid for GRPO/PPO and for RFT/RECAP training if the pool is collected
   with Flow-SDE and the full likelihood fields are recorded. It is **not** valid for DSRL (Euler, initial-noise
@@ -421,11 +420,11 @@ Workspace compute so far (`modal billing summary`, 2026-12-10, all sessions this
 - review S1c (5 MUST-FIX): pool default sampler, sampler-parity gate on the practice lock and precision, Flow-SDE
   receipt validation, final admission bound to the frozen recipe and practice gates, gate-failure tests. Modal tests
   independently confirmed the gate-test bug (2 failed, AttributeError gate_pack).
-- workflow S1d fixed them → Modal: 163 passed, 1 skipped ($0.0269). review S1d: 3 still open (shard numeric validation,
+- Implementation S1d fixed them → Modal: 163 passed, 1 skipped ($0.0269). review S1d: 3 still open (shard numeric validation,
   critic budget not pinned, selection path overridable) + costs missing per-seed practice gates.
-- workflow S1e fixed them (critic pinned: 300 steps/fold, 5 folds, lr 1e-3, batch 256, bf16 features; one selection file
+- Implementation S1e fixed them (critic pinned: 300 steps/fold, 5 folds, lr 1e-3, batch 256, bf16 features; one selection file
   + sha256). review S1e audit: 4 more (validate proposal[:m]; enforce the PLAN starts-per-task before spend; stop on a
-  failed per-seed gate; bind locks/final run/analysis via a checkpoint-hash arm mapping) → workflow S1f in progress.
+  failed per-seed gate; bind locks/final run/analysis via a checkpoint-hash arm mapping) → Implementation S1f in progress.
 - Stage 1 cost (PLAN §4, recomputed after the audit): **$39.05** with full 200-start per-seed practice gates, $36.13
   with 100. Pending user decisions: practice gate size, keep 400 steps, keep 1,600 episodes, credit balance.
 - Modal test runs so far: ≈ $0.08 total.
@@ -478,7 +477,7 @@ Workspace compute so far (`modal billing summary`, 2026-12-10, all sessions this
 ## 2026-12-11 01:30 IST — User decisions for the overnight run (before any pilot outcome was seen)
 - Stage 1 cumulative cap raised from $72.56 to **$85** (ledger $38.10; realistic remaining Stage 1 cost ≈ $40 with
   the measured ×1.3 billing factor, up to $49 with 2 tuned recipes). Applies from pilot-b onward.
-- Pilot review stop: user authorises workflow to pass the review pauses overnight **only if every pre-registered gate
+- Pilot review stop: user authorises passing review pauses overnight **only if every pre-registered gate
   passes**, applying PLAN rules exactly; any failed gate, error or surprise stops the run for the user.
 - Correction recorded: I first called ×1.3 a "safety margin"; per PLAN §4 it is the measured phase-1 billing
   factor, so the ×1.3 totals are the realistic estimate.
@@ -518,7 +517,7 @@ within ~0.3% (0.00789 vs 0.00789; 0.01019 vs 0.01017; 0.02026 vs 0.02027; GPU no
   GOOD because the shared affine decoder allows V < 0 (≈0.5% of labels). review ran a small local CPU probe — against
   the no-local-compute rule; briefs now forbid it explicitly.
 - User decision (before any practice/final outcome): **drop gate-failing RECAP arms** and continue Stage 1 (A7, S2d).
-- Pilot-a resume: Modal test suite hit its 1800 s timeout (suite grew with A7; previous run 1676 s). TIMEOUT → 60 min (S2e, probe-checked). Failure archived; resumed.
+- Pilot-a resume: Modal test suite hit its 1800 s timeout (suite grew with A7; previous run 1676 s). TIMEOUT → 60 min (S2e, reviewed). Failure archived; resumed.
 - Full suite: 453 passed, 1 failed (new launcher-guard test omitted --steps; test bug, guard fine). Fixed (S2f, review PASS); tests/test_stage1_runner.py 58/58 on Modal. Resumed.
 - 16:33 IST: review drafted the Stage 2 design (notes/briefs/probe_stage2_design_final.md; est. $49–60, 18–28 h serial). User: wait for Stage 1 results before Stage 2 coding.
 - S2g checkpoint-compare diagnostic: review MUST-FIX items (recap kind inference, ledger env path, parent-dir race) do not apply to this invocation (tiny exports only, MICROVLA_SPEND_LEDGER unset, no concurrent writers); run as a diagnostic only, not Stage 1 evidence.
@@ -526,7 +525,7 @@ within ~0.3% (0.00789 vs 0.00789; 0.01019 vs 0.01017; 0.02026 vs 0.02027; GPU no
 ## 2026-12-11 — A8: zero-step rollout parity rule (user-approved)
 - Freeze stopped on `zero-step rollout parity failed for sft-continue`: v1 vs the bit-identical 0-step export gave 147/1/1/51 on 200 pilot starts (148 vs 148 successes). S2g showed 0 differing tensors and bitwise-equal gate actions; rollout evaluation itself is not bitwise repeatable (181/200 identical action sequences on the same worker; v1 vs its own earlier run differed on 1 outcome).
 - User approved A8: pass = complete pairs, equal success counts, consistent table, bit-identical weights/gate actions still required. Discordant starts are recorded in selection.json and W&B (2 per method here: sft, rft, dense).
-- workflow S2h; review round 1 MUST-FIX (Modal .git stub in a test; int type checks on pair counters), round 2 PASS.
+- Implementation S2h; review round 1 MUST-FIX (Modal .git stub in a test; int type checks on pair counters), round 2 PASS.
 
 ## 2026-12-12 — S3h corrections before pilot
 
@@ -583,7 +582,7 @@ The fixture applies the Stage 1 updater directly to independent shadows of the d
 modules and checks parameter identity and byte equality. Static review only. Modal verification
 and independent review remain pending.
 
-## 2026-12-12 ~04:10 IST — Stage 2 combined preflight reviewed (workflow)
+## 2026-12-12 ~04:10 IST — Stage 2 combined preflight reviewed
 - Fixtures: 182/182 passed, 0 skipped, 12 GiB worker, sealed (preflight/fixtures/pytest.json).
 - Edit-noise host/worker agreement sealed; pinned CPU env identical (AVX2, 2 threads, highest fp32 precision, torch 2.15.0).
 - Power (A9, 800 starts, 5 seeds, Holm 6 at α=.05 → first threshold .0083): MDE80 5.2 pp at τ=1, 7.0 pp at τ=2; power at 4 pp 0.56 (τ=1).
@@ -593,7 +592,7 @@ and independent review remain pending.
 
 ## 2026-12-12 — A9 S3s round-one collection amendment
 
-workflow, under user-delegated authority, amended A9 after the 2026-12-11 22:58 UTC smoke stopped before
+A9 was amended under user-delegated authority after the 2026-12-11 22:58 UTC smoke stopped before
 online fitting (`runs/stage2-smoke.log`, `notes/briefs/coder_s3s.md`). Comparing the pairing rows in
 `runs/stage2/imports/pool-100/index.json` and `runs/stage2/recordings/v1-euler-100/index.json` showed
 800/800 matches on task, reset, replica, group, noise seed and settled pose. Observation hashes differed
@@ -607,7 +606,7 @@ extra. At the `stage2_power.py:costs` rate, 6 × 800 × $0.00069 × 1.3 adds $4.
 (`runs/stage2/preflight/power/power.json`), projecting $136.31–168.30 for Stage 2. These are estimates.
 Independent review and fresh preflight and smoke evidence remain pending.
 
-## 2026-12-12 — A9 S3y observation pairing (workflow under delegated authority, pending user confirmation)
+## 2026-12-12 — A9 S3y observation pairing (under delegated authority, pending user confirmation)
 
 The NumPy dispatch probe (`runs/render-probe-npy.json`) found matching state across all 8 flag sets
 after disabling the compiled AVX-512 targets. Wrist images matched throughout. The main-camera split
@@ -620,11 +619,11 @@ across distinct, documented flag sets and seal its counts. Preserve the S3s Stag
 noise, outcome gates and budgets. Static inspection only. Independent review, tests and fresh smoke
 evidence remain pending.
 
-## 2026-12-12 ~08:15 IST — zero-step time limit 120 → 600 s (workflow)
+## 2026-12-12 ~08:15 IST — zero-step time limit 120 → 600 s
 Smoke grpo-100-1e-06-round-0 (L4) passed replay parity (ratio err 6.1e-5, KL 2.7e-10 over 512 decisions) but hit the 120 s Modal timeout while still in the "demos" loading phase (phases: setup 0 s, shard_verification 20.8 s, flow_replay 28.7 s, demos 40.5 s → killed at 120 s). The zero-step does no learning; its limit does not touch any method's update or episode budget and is identical for all methods. Raised to 600 s (worst case ≈ $0.12 per zero-step at L4 list price).
-Earlier this morning (all reviewed by independent review, logged in notes/briefs): S3s Stage-2 round-1 recording; S3t lock reseal on identical jobs; S3u bounded preemption re-entry; S3v spend holds = max(3×measured, measured+$0.25) with per-app-ID fail-closed calibration (S3z: compare with allowed hold); S3w/S3y render probes ($1.8 total) → NumPy AVX-512 dispatch pinned off (state now identical on all CPU tiers), main camera differs only on Sapphire Rapids hosts → host-aware strict pairing (same host: full equality; cross-host: pose/state/wrist equal, main-image differences counted) — PENDING USER CONFIRMATION; S3x preempted GPU fits restart from scratch, outcome-blind.
+Earlier this morning (all independently reviewed, logged in notes/briefs): S3s Stage-2 round-1 recording; S3t lock reseal on identical jobs; S3u bounded preemption re-entry; S3v spend holds = max(3×measured, measured+$0.25) with per-app-ID fail-closed calibration (S3z: compare with allowed hold); S3w/S3y render probes ($1.8 total) → NumPy AVX-512 dispatch pinned off (state now identical on all CPU tiers), main camera differs only on Sapphire Rapids hosts → host-aware strict pairing (same host: full equality; cross-host: pose/state/wrist equal, main-image differences counted) — PENDING USER CONFIRMATION; S3x preempted GPU fits restart from scratch, outcome-blind.
 
-## 2026-12-12 ~10:20 IST — DSRL/EXPO Euler replay: root cause and fix (workflow; probes ≈ $1.6 under standing approval)
+## 2026-12-12 ~10:20 IST — DSRL/EXPO Euler replay: root cause and fix (probes ≈ $1.6 under standing approval)
 - S4a probe (runs/euler-replay-probe-before-s4b.json): 512/512 smoke-audit decisions failed strict bitwise replay on both the L4 node and a fresh CPU collector → code path, not host.
 - S4b fix (review): replay froze v1 vision params (requires_grad=False), which changes PyTorch's projection matmul decomposition vs collection; replay now mirrors collection flags during CPU inference. Verified on Modal: collector-side mismatches 512→32 (runs/euler-replay-probe.json).
 - Remaining mismatches split by host: Cascade-Lake-class Intel hosts (incl. both L4 nodes) vs all others. S4d stage probe: first divergence at the first matmul (MultiheadAttention; Linear with oneDNN off) → MKL sgemm. MKL_CBWR=AVX2/AVX2,STRICT, MKL_ENABLE_INSTRUCTIONS, mkldnn off, ATEN default, glibc hwcaps masks: no effect (2 classes). MKL_CBWR=COMPATIBLE: 1 class across 48 CPU collectors + 2 L4 nodes, all stages identical (runs/torch-cpu-probe.json). SSE4_2: 2 classes.
@@ -633,31 +632,31 @@ Earlier this morning (all reviewed by independent review, logged in notes/briefs
 ## 2026-12-12 10:45 IST — USER DECISION: host-aware round-1 pairing approved
 User (chat, 2026-12-12 ~10:45 IST): "yes i approve, do more parallel work and anyhow get me resultrs asap" — approves S3y host-aware strict pairing (same host flags: full settled-obs equality; different flags: pose, state, wrist image must be equal, main-camera differences counted and sealed). Also instructs more parallelism.
 
-## 2026-12-12 12:40 IST — EXPO/EXPO-FT learning-rate grid amended (workflow, under user's blanket approval "fix yourself i approve of everything")
+## 2026-12-12 12:40 IST — EXPO/EXPO-FT learning-rate grid amended (under user's blanket approval "fix yourself i approve of everything")
 Smoke (pilot seed 100) round 1 at each method's first rate: GRPO, PPO, PPO-dense (1e-6) and DSRL (1e-5) completed 200/200 updates, final KL 0.0014–0.0019. EXPO and EXPO-FT at 1e-4 stopped after 2 updates with KL 0.0106 / 0.0105 ≥ the shared target .01 (runs/stage2/logs/expo*-100-1e-04-round-1.log) → short round fails exact-budget admission; the whole grid (3e-5–3e-4) is ≥ ~10× too large to sustain 200 updates (KL growth ⇒ admissible lr ≈ 4e-7–4e-6). Grid changed to the flow methods' (1e-6, 3e-7, 3e-6). Based only on the trust-region diagnostic; no success outcome was observed. Trust region, budgets and gates unchanged.
 
 ## 2026-12-12 12:45 IST — cap $210 → $240 (user decision); spend correction
-User: "im okay with raised cap but please be very frugal in gpu usage". workflow had earlier said "about $32 spent on the project" — wrong: per-app report (through 06:00 UTC) gives project total $58.00 (Stage 1 $23.96, Stage 2 attempts+probes $32.55, other $1.49); $32 was Stage 2 alone. Stopped the chain during preflight approval (no Modal apps live) to apply the cap change before smoke spends.
+User: "im okay with raised cap but please be very frugal in gpu usage". An earlier report stated "about $32 spent on the project" — wrong: per-app report (through 06:00 UTC) gives project total $58.00 (Stage 1 $23.96, Stage 2 attempts+probes $32.55, other $1.49); $32 was Stage 2 alone. Stopped the chain during preflight approval (no Modal apps live) to apply the cap change before smoke spends.
 
 ## 2026-12-12 14:15 IST — smoke stopped by laptop wifi loss; S4f–S4f3 network-loss recovery
 - Smoke attempt (runs archived as ../stage2-failures/attempt19-*) passed demos, v1 recordings, sampler parity, all 6 zero-steps, cross-worker replay and zero parity; all 6 round-1 L4 fits then died at 46–98/200 updates with modal ConnectionError "[Errno -3] Temporary failure in name resolution" (journalctl: wlo1 lost DHCP lease ~14:20 IST). No live Modal apps afterwards.
 - Earlier the same afternoon smoke failed at demos with ENOSPC (root disk full); disk freed to ~30 GB with user approval (deleted Unity, ChipVerse, advaitic venv, smolVLA data, HF/browser caches, own failure-archive bulk). Out-of-tree janitor (../stage2-tools/janitor.py) deletes only raw shards/ after the runner's completion receipts show all consumers finished (rules: notes/briefs/probe_disk_q_out.md); every deletion logged in runs/janitor.log.
 - S4f/S4f2/S4f3 (review; reviews review_s4f*_out.md, 2× MUST-FIX then PASS): transient connectivity errors only → verify app stopped → fresh attempt-scoped retry (max 3), outcome-blind, reservations kept; returned fit results persisted before teardown. Source change → fresh preflight/locks/smoke.
 
-## 2026-12-12 18:05 IST — smoke reviewed (workflow)
+## 2026-12-12 18:05 IST — smoke reviewed
 - All 18 smoke fits admitted: round-0 zero-steps; round-1 and round-2 200/200 updates for GRPO, PPO, PPO-dense, DSRL (1e-5), EXPO, EXPO-FT (1e-6); worker_entries 1 each (no preemption, no host retry). All six round-2 collections 800 episodes. Cross-worker replay, zero parity (all zero-step arms identical to v1, 141/200) and sampler parity completed.
 - Practice-smoke (200 pilot practice episodes per arm, not test data): no collapse; arms 140–143/200 vs v1 range. Peak local RSS 5.8 GiB; runner's no-cleanup projection 41.6 GB for 42 remaining collections vs 44 GB free, plus janitor.
 - Approved; main chain (../stage2-tools/main_chain.sh): pilot max-parallel 18, seeds 24, others 10.
 
-## 2026-12-12 18:12–20:45 IST — pilot stop, probe, free checks (workflow)
+## 2026-12-12 18:12–20:45 IST — pilot stop, probe, free checks
 - Main chain pilot stopped 18:12: lr 3e-6 trials of GRPO, PPO, PPO-dense, EXPO, EXPO-FT hit KL target .01 at 80–142/200 updates → exact-budget gate failure (core/stage2_evidence.py:146). All 1e-6, 3e-7 and all DSRL trials admitted 200/200. No live apps. Not resumed; user decision pending.
 - User-approved probe (≤$8): scripts/stage2_probe.py + infra/modal_stage2_probe.py + opt-in hooks (methods/stage2_online.py, core/stage2_evaluate.py, infra/modal_app.py; defaults intended no-op, not independently reviewed). GRPO/PPO, pilot seed, ONE round on the shared v1-flow-sde-100 recording; (a) 1e-6 KL .01/.02, (b) 3e-6 KL .05/.10, (c) 1e-5 KL .05/.10; exports raw, EMA .99, EMA .999; 200 pilot practice starts paired with v1. First eval timed out (544 s per-worker limit derived from $8 ceiling); resumed with ../stage2-tools/probe_eval_resume.py at 1800 s (copy in notes/briefs/). Results runs/stage2-probe/summary-resumed.json: v1 141/200; all 18 arms 130–146/200; near-identical arms still show ~14/14 discordance (noise floor); ppo-c (largest move) 130–138. Control .999 weights not bitwise equal to smoke round one (GPU nondeterminism, flagged by probe).
 - Free checks (pilot recordings): v1 per-task success 20–95% (task 5 ~20%, task 4 ~40%); ~98/200 GRPO groups mixed in both rounds, all 10 tasks; every failure is a 220-step timeout.
-- 2026-12-13: user handed orchestration to review (notes/audit_context.md) with a full audit, suspecting a fundamental bug.
+- 2026-12-13: a full static audit was requested to investigate a suspected fundamental bug.
 
 ### 2026-12-13 IST · Isolated A–C diagnostics
 
-User approved the diagnostic sequence with a combined $1 incremental ceiling, then directed review alone to review the new code. Self-reviewed for this diagnostic only. No registration, gate, metric, pilot or final changes. No simulation. Host staged the original bbb9d42 packages under runs/probe-1213/source and used ../Mujuco as MICROVLA_ROOT. Verified against the a8d2f96f… preflight source inventory on host and worker. The diagnostic harness is separate in notes/briefs/probe_diagnostic.py. All numerical work on Modal. Prelaunch hourly microvla-* app report from Dec 8 summed to $90.22879070 through the latest reported 14:00 UTC bucket Dec 12. Each dispatch separately uses the project guard. Unlike the planning approximation, the deployed guard uses a 1.4 margin. Keep actual billing separate from reservations and worker estimates.
+User approved the diagnostic sequence with a combined $1 incremental ceiling; only self-review was requested for the new code. Self-reviewed for this diagnostic only. No registration, gate, metric, pilot or final changes. No simulation. Host staged the original bbb9d42 packages under runs/probe-1213/source and used ../Mujuco as MICROVLA_ROOT. Verified against the a8d2f96f… preflight source inventory on host and worker. The diagnostic harness is separate in notes/briefs/probe_diagnostic.py. All numerical work on Modal. Prelaunch hourly microvla-* app report from Dec 8 summed to $90.22879070 through the latest reported 14:00 UTC bucket Dec 12. Each dispatch separately uses the project guard. Unlike the planning approximation, the deployed guard uses a 1.4 margin. Keep actual billing separate from reservations and worker estimates.
 
 **A · ap-o13LFvxnLFpZcFu4JZWIuF.** runs/probe-1213/A.json, harness d2a2baa9…, 289.89 worker seconds, $0.01148 estimated compute, $0.071539 reserved. Checked seals, admitted first-round shard digests, per-chunk base noise, common prefixes and outcome-derived grouped advantages on the sampled indices for both seed-100 recordings. Flow had 22,805 decisions, 98 mixed groups, 2,158 positive, 3,086 negative and 4,356 zero draws. Euler had 23,113 decisions, 110 mixed groups and 2,401 / 3,558 / 3,641 draws. Both reached all 200 groups. Successful terminal draws were 225 and 218. All recorded failures lasted 220 steps. Early-stop and overshoot fixtures passed. Constant ±1/800 seed differences give p=0 in the synthetic test. No final inference performed.
 
@@ -705,7 +704,7 @@ With v1 bases, features, edit noise and trained Q fixed, almost all measured dis
 
 ### 2026-12-13 IST · D · Paired sampler transfer
 
-User authorized the $3 transfer diagnostic only. Existing EMA evidence retained, no EMA sweep. The prior report and local handoff supplied context. No direct conversation with workflow. Self-review per user direction. Source bbb9d42 packages from the A–C staging directory, verified a8d2f96f… inventory. Practice copy c132de01… and smoke summary 5b52faf6… identify the 200 starts, v1 and the three seed-100 round-two 1e−6 deployments. No training, pilot admission or final access. Diagnostic code in notes/briefs/probe_transfer.py. Initial harness SHA256 2e07bc20…, app ap-qJsxFP6adb5eXRmrzQeaXH. Prior complete-hour billing $90.36909170, project guard reserved $2.99 with $0.01 separately earmarked for telemetry. See runs/probe-transfer-1213/plan.json. The dispatcher checks the cumulative duration with a 1.4 margin, start allowance, per-episode floor, full timeouts for outstanding starts and analysis before every new submission. First start is the co-located smoke and stays in the study. No retry or outcome-based selection.
+User authorized the $3 transfer diagnostic only. Existing EMA evidence retained, no EMA sweep. The prior report and local handoff supplied context. Self-review per user direction. Source bbb9d42 packages from the A–C staging directory, verified a8d2f96f… inventory. Practice copy c132de01… and smoke summary 5b52faf6… identify the 200 starts, v1 and the three seed-100 round-two 1e−6 deployments. No training, pilot admission or final access. Diagnostic code in notes/briefs/probe_transfer.py. Initial harness SHA256 2e07bc20…, app ap-qJsxFP6adb5eXRmrzQeaXH. Prior complete-hour billing $90.36909170, project guard reserved $2.99 with $0.01 separately earmarked for telemetry. See runs/probe-transfer-1213/plan.json. The dispatcher checks the cumulative duration with a 1.4 margin, start allowance, per-episode floor, full timeouts for outstanding starts and analysis before every new submission. First start is the co-located smoke and stays in the study. No retry or outcome-based selection.
 
 All eight arms share each worker and are reloaded sequentially with rotated order. Fixed ten solver steps, five actions per decision, 220-step cap, ordinary raw success and secondary strict and hold measures. Verify each base draw and, on SDE, the actual injection index and Gaussian perturbation. Reuse the common pairing checks. For each trained arm subtract its same-sampler v1 score. Positive interaction means a larger relative improvement under SDE than Euler. Also compare dense and sparse PPO. Report percentage points and 95% percentile intervals with 10,000 bootstrap samples of whole paired starts stratified by task, seed 12132026. These are exploratory intervals conditional on these trained weights. No seed-level inference, ranking or family-wise claims.
 

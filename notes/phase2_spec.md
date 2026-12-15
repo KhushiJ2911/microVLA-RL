@@ -66,7 +66,7 @@ Full method list for reference:
 6 Flow-SDE PPO       value head plus GAE, same Flow-SDE sampler as GRPO
   with a critic
 
-7   DSRL             already coded; apply review's earlier must-fix list first (it is in the log)
+7   DSRL             already coded; apply the review’s earlier must-fix list first (it is in the log)
 
 8   EXPO / EXPO-     base policy plus a small Gaussian edit policy and a Q-function, with on-the-fly
     FT               selection of the highest-Q action. Read both papers (arXiv 2507.07986 and
@@ -139,9 +139,9 @@ Process rules (these exist because phase 1 had avoidable mistakes)
       Keep notes/research_log.md up to date with dated entries: hypothesis, budget, result and
       lesson, including mistakes.
 Order of work (Stage 1 only, for now)
-  1. Phase 0 fixes, each on its own commit and reviewed by review.
+  1. Phase 0 fixes, each on its own commit and reviewed.
   2. experiments/05_comparison/PLAN.md : the shared protocol for all stages, plus the Stage 1
-     budget, power analysis, cost estimate and pre-registered analysis. review red-teams it. Show me
+     budget, power analysis, cost estimate and pre-registered analysis. Review the design. Show me
      the plan and the Stage 1 cost estimate, and wait for my approval.
   3. SFT-continue: a small change (demo-only training with the matched budget). Then its gates.
   4. The RECAP fix, then its gates (including the flip gate).
@@ -149,7 +149,7 @@ Order of work (Stage 1 only, for now)
      the equal budget. Then freeze the hyperparameters. Explain to me in simple words what each
      method did and what the gates showed before continuing.
   6. All 5 seeds. Then the Stage 1 final test, run once.
-  7. The analysis exactly as pre-registered, reviewed by review. Then
+  7. The analysis exactly as pre-registered, reviewed. Then
       experiments/05_comparison/stage1/README.md with every number, every interval, what did
      and didn't work, and a plain-language explanation of why.
   8. Stop. Wait for me to read it and decide on Stage 2.

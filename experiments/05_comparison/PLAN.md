@@ -1,6 +1,6 @@
 # Experiment 05: a fair, staged comparison of post-training methods (PLAN, pre-registered)
 
-Status: **DRAFT v2 (after review red-team, notes/briefs/probe_p0b_plan_review.md), not yet approved.** Nothing here has been run. Once the user approves, changing anything below
+Status: **DRAFT v2 (after design review, notes/briefs/probe_p0b_plan_review.md), not yet approved.** Nothing here has been run. Once the user approves, changing anything below
 requires a dated amendment at the end of this file, with the reason, written before the affected run.
 
 Spec: [notes/phase2_spec.md](../../notes/phase2_spec.md). Base policy for every stage: **v1**, the microVLA tiny
@@ -70,7 +70,7 @@ The pilot seed's pool and models are never used in the final analysis.
       budget;
     - it is deployed with the same Euler sampler as every other arm.
     So the only remaining difference in round 1 is the sampler's randomness, which DSRL's method requires. It costs
-    ≈ $0.72 more per seed. review re-checks this at Stage 3 design time.
+    ≈ $0.72 more per seed. The design review re-checks this at Stage 3 design time.
   - **Sampler disclosure:** RFT and RECAP train on Flow-SDE-collected data (v1 with one small stochastic denoising
     step, s² = 0.1 σ_t²). Every final-test arm, v1 included, is evaluated with the Euler sampler.
   - **Pool-sampler parity gate** (pilot seed, before the 8 seeds): on the practice test, v1 Euler and v1 Flow-SDE
@@ -155,7 +155,7 @@ weighted equally) between m's seed-s model and c on the same final-test starts.
   uncertainty is also estimated across seeds *and* starts within task (a two-way bootstrap over seeds and starts
   within task, keeping every arm's pairing), and reported alongside.
 - **Descriptive, not tested:** per-task differences, seed-to-seed SD of d_s (τ̂), and practice-test numbers.
-- reviews the analysis code on synthetic data **before** the final test is run, and the analysis itself before
+- Review checks the analysis code on synthetic data **before** the final test is run, and the analysis itself before
   anything is reported.
 
 ## 2. Stage 1: methods
@@ -425,7 +425,7 @@ difference is disclosed and applies to all three arms equally.)
 - **Not concluded:** anything about PPO, GRPO, DSRL or EXPO from a RECAP null; efficiency (only final success is
   measured).
 
-**Scope of claims (review fairness review, notes/briefs/probe_experiments_review.md).**
+**Scope of claims (fairness review, notes/briefs/probe_experiments_review.md).**
 - The Stage 1 comparisons estimate **deployed recipes** at fixed budgets:
   - SFT-continue draws 4× the demos and no rollouts;
   - RFT filters successes;
@@ -433,7 +433,7 @@ difference is disclosed and applies to all three arms equally.)
 - A single shared lock supports paired comparisons and a descriptive ordering. Only the pre-registered contrasts are
   inferential.
 
-**A5 (2026-12-10, before any training). Resolutions of review's A3/A4 review (notes/briefs/probe_a3a4_review.md).**
+**A5 (2026-12-10, before any training). Resolutions of the A3/A4 review (notes/briefs/probe_a3a4_review.md).**
 1. **One critic encoding for all RECAP arms.** The main-family RECAP uses the same affine soft-target encoding with
    Φ ≡ 0: q = (success + 0.7)/1.7, and so do the dense arm and time-only control. This makes D1 a pure shaping contrast.
    - Decoded V' + Φ is passed to the existing `advantage_labels`. It substitutes success when t + 3 ≥ n, which
@@ -718,7 +718,7 @@ episode line. These are planning estimates. Review measured worker time, memory 
    selection under `experiments/05_comparison/stage2/`. Import Stage 1 evidence read-only, independently of
    Stage 1's source-certification receipt.
 7. Publish fit curves, critic and advantage diagnostics, and practice and final metrics to W&B.
-8. Use descriptive arm labels. Adopt the remainder of review's reviewed design and §7 decisions for Stage 2.
+8. Use descriptive arm labels. Adopt the remainder of the reviewed design and §7 decisions for Stage 2.
 
 **A9 additions (2026-12-12, user-approved)**
 
@@ -799,7 +799,7 @@ episode line. These are planning estimates. Review measured worker time, memory 
     solve per decision with four scalar Q scores for EXPO. Report measured p50/p95 latency, episode wall time,
     prefix/expert/head calls and each arm's share of billed worker-seconds. The added methods remain descriptive.
 
-**A9 S3s amendment (2026-12-12, workflow under user-delegated authority)**
+**A9 S3s amendment (2026-12-12, under user-delegated authority)**
 
 18. The pilot smoke stopped on a cross-environment settled-observation mismatch before online fitting.
     For pilot 100 and seeds 0–4, collect both v1 samplers in the pinned Stage 2 environment. For Flow-SDE,
@@ -812,7 +812,7 @@ episode line. These are planning estimates. Review measured worker time, memory 
     Preserve all gates, starts and per-learner budgets. The S3s estimate is about $0.69 × 6 ≈ $4 extra.
     The planning table uses the existing `stage2_power.py` rate of $0.00069 × 1.3 per episode.
 
-**A9 S3y amendment (2026-12-12 workflow under delegated authority, user-approved 2026-12-12 10:45 IST)**
+**A9 S3y amendment (2026-12-12 under delegated authority, user-approved 2026-12-12 10:45 IST)**
 
 20. The paired probe in `runs/render-probe-npy.json` covered 120 containers with 8 CPU flag sets on
     Mesa 25.0.7 llvmpipe, LLVM 19.1.7. At baseline, `observation.state` varied across CPU instruction

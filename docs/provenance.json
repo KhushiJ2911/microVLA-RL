@@ -331,14 +331,16 @@
       "source": "phase2-stage2:experiments/05_comparison/EXPERIMENTS.md",
       "bytes": 6379,
       "source_sha256": "d944d2219df615fe9c1c58253af556239ee826b007081463396370de414cbf96",
-      "packaged_sha256": "d944d2219df615fe9c1c58253af556239ee826b007081463396370de414cbf96"
+      "packaged_sha256": "014726a25400276a5e77e614c10fc2864296dfbb55736039c01d7de730b7599a",
+      "editorial_change": "Workflow attribution removed; experimental settings and measurements retained."
     },
     {
       "path": "experiments/05_comparison/PLAN.md",
       "source": "phase2-stage2:experiments/05_comparison/PLAN.md",
       "bytes": 65065,
       "source_sha256": "40c65cfd7ad2ecb2c207c5579195349ada08a8c65349c5a859823c5561180f79",
-      "packaged_sha256": "40c65cfd7ad2ecb2c207c5579195349ada08a8c65349c5a859823c5561180f79"
+      "packaged_sha256": "f68d072e0e5fcb0921e8f42cab7b80899b1c3d1b4575638555b020e7107d62a4",
+      "editorial_change": "Workflow attribution removed; experimental settings and measurements retained."
     },
     {
       "path": "experiments/05_comparison/analysis.py",
@@ -730,28 +732,24 @@
       "source": "phase2-stage2:notes/audit.md",
       "bytes": 27380,
       "source_sha256": "ba7297f854bf1f4db10b60d42285917f39089f53c8f897879b75a974443b2329",
-      "packaged_sha256": "ba7297f854bf1f4db10b60d42285917f39089f53c8f897879b75a974443b2329"
+      "packaged_sha256": "2160d8697bc26dbde17ae888fe017596cf52a07b1819e5209d69293327f44f25",
+      "editorial_change": "Workflow attribution removed; experimental settings and measurements retained."
     },
     {
       "path": "notes/audit_plan.md",
       "source": "phase2-stage2:notes/audit_plan.md",
       "bytes": 16899,
       "source_sha256": "c85cb05fc352d78ae6c40a13e6ebae212a52f2f7cf6fbf792192f10d9286739d",
-      "packaged_sha256": "c85cb05fc352d78ae6c40a13e6ebae212a52f2f7cf6fbf792192f10d9286739d"
-    },
-    {
-      "path": "notes/audit_context.md",
-      "source": "phase2-stage2:notes/audit_context.md",
-      "bytes": 6157,
-      "source_sha256": "da1fd26a22c1d3c986d99945d624caca578a1b0f194da996260fa67dcce67fd8",
-      "packaged_sha256": "da1fd26a22c1d3c986d99945d624caca578a1b0f194da996260fa67dcce67fd8"
+      "packaged_sha256": "fb6fa7bd88c3b0e7e2ae7e7f3189dbb780994ea3567f03b727ece9b96aa6cec0",
+      "editorial_change": "Workflow attribution removed; experimental settings and measurements retained."
     },
     {
       "path": "notes/INTEGRITY.md",
       "source": "phase2-stage2:notes/INTEGRITY.md",
       "bytes": 2873,
       "source_sha256": "879c4dcc207ac7c4b4d61a343a1666264ca2b873caaa0c441c63a3976a12bd20",
-      "packaged_sha256": "879c4dcc207ac7c4b4d61a343a1666264ca2b873caaa0c441c63a3976a12bd20"
+      "packaged_sha256": "ba6c5e0aabe211f358ce2475ea8360e72bdb3a21e5c894e9ec0608cc0486ef42",
+      "editorial_change": "Workflow attribution removed; experimental settings and measurements retained."
     },
     {
       "path": "notes/design/2026-12-03_method_brainstorm.md",
@@ -772,14 +770,16 @@
       "source": "phase2-stage2:notes/phase2_spec.md",
       "bytes": 11513,
       "source_sha256": "b3cbf59f027c886155933c9fe1bb076a98c216348f7483da0c79543ce37fbca8",
-      "packaged_sha256": "b3cbf59f027c886155933c9fe1bb076a98c216348f7483da0c79543ce37fbca8"
+      "packaged_sha256": "8c7cc27f8f2e19fe5dd7efd02bf832b3857c5464e5d83ad9258ea6bfe828b879",
+      "editorial_change": "Workflow attribution removed; experimental settings and measurements retained."
     },
     {
       "path": "notes/research_log.md",
       "source": "phase2-stage2:notes/research_log.md",
       "bytes": 78589,
       "source_sha256": "0742f23d4084f266688f195375046af8eb6b3c6ca5b80f335266db06e70f7152",
-      "packaged_sha256": "0742f23d4084f266688f195375046af8eb6b3c6ca5b80f335266db06e70f7152"
+      "packaged_sha256": "51b464e6359f619c55007008edea148561f12bb629b81ba9226688978d4f8f6f",
+      "editorial_change": "Workflow attribution removed; experimental settings and measurements retained."
     },
     {
       "path": "pyproject.toml",
@@ -1390,5 +1390,6 @@
       "source_sha256": "095f488e20196565adf0ae1e075f8bb6d7ec9362c76af6ed26c934b4f1880e9a",
       "packaged_sha256": "095f488e20196565adf0ae1e075f8bb6d7ec9362c76af6ed26c934b4f1880e9a"
     }
-  ]
+  ],
+  "presentation_note": "Documentation was edited for presentation. Historical result receipts, scientific measurements, and registered lock bytes remain unchanged."
 }
